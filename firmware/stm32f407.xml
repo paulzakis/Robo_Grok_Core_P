@@ -1,0 +1,40 @@
+<?xml version="1.0"?>
+<EmbeddedProfile xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <ToolchainID>com.visualgdb.arm-eabi</ToolchainID>
+  <ToolchainVersion>
+    <GCC>12.2.1</GCC>
+    <GDB>12.2</GDB>
+    <Revision>2</Revision>
+  </ToolchainVersion>
+  <BspID>com.visualgdb.bsp.in-place</BspID>
+  <BspVersion>1.0</BspVersion>
+  <McuID>STM32F407VG</McuID>
+  <BSPSubdirectory>BSP</BSPSubdirectory>
+  <MCUProperties>
+    <Entries />
+  </MCUProperties>
+  <BSPSourceFolderName>Device-specific files</BSPSourceFolderName>
+  <InPlaceMCU>
+    <ID>STM32F407VG</ID>
+    <UserFriendlyName>STM32F407VGT6</UserFriendlyName>
+    <CompilationFlags>
+      <PreprocessorMacros>
+        <string>ARM_MATH_CM4</string>
+        <string>STM32F407VG</string>
+        <string>STM32F407xx</string>
+        <string>HSE_VALUE=8000000</string>
+      </PreprocessorMacros>
+      <IncludeDirectories>
+        <string>.</string>
+        <string>bsp/cmsis/Include</string>
+        <string>bsp/stm32f407/Include</string>
+      </IncludeDirectories>
+      <LDFLAGS>--specs=nano.specs --specs=nosys.specs -Wl,-Map=output.map -u _printf_float</LDFLAGS>
+      <LinkerScript>bsp/stm32f407/STM32F407VG_flash.lds</LinkerScript>
+      <COMMONFLAGS>-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard</COMMONFLAGS>
+      <EnableLinkerGroups>true</EnableLinkerGroups>
+    </CompilationFlags>
+    <AdditionalSourceFiles />
+    <AdditionalHeaderFiles />
+  </InPlaceMCU>
+</EmbeddedProfile>

@@ -1,0 +1,12 @@
+bin/
+firmware/VisualGDB/
+firmware/output.map
+firmware/_buildcheck/
+firmware/_buildcheck.bat
+*.user
+*.suo
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+.vs/

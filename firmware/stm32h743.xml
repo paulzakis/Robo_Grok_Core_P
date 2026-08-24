@@ -1,0 +1,40 @@
+<?xml version="1.0"?>
+<EmbeddedProfile xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <ToolchainID>com.visualgdb.arm-eabi</ToolchainID>
+  <ToolchainVersion>
+    <GCC>12.2.1</GCC>
+    <GDB>12.2</GDB>
+    <Revision>2</Revision>
+  </ToolchainVersion>
+  <BspID>com.visualgdb.bsp.in-place</BspID>
+  <BspVersion>1.0</BspVersion>
+  <McuID>STM32H743VG</McuID>
+  <BSPSubdirectory>BSP</BSPSubdirectory>
+  <MCUProperties>
+    <Entries />
+  </MCUProperties>
+  <BSPSourceFolderName>Device-specific files</BSPSourceFolderName>
+  <InPlaceMCU>
+    <ID>STM32H743VG</ID>
+    <UserFriendlyName>STM32H743VGT6</UserFriendlyName>
+    <CompilationFlags>
+      <PreprocessorMacros>
+        <string>ARM_MATH_CM7</string>
+        <string>STM32H743VG</string>
+        <string>STM32H743xx</string>
+        <string>HSE_VALUE=8000000</string>
+      </PreprocessorMacros>
+      <IncludeDirectories>
+        <string>.</string>
+        <string>bsp/cmsis/Include</string>
+        <string>bsp/stm32h743/Include</string>
+      </IncludeDirectories>
+      <LDFLAGS>--specs=nano.specs --specs=nosys.specs -Wl,-Map=output.map -u _printf_float</LDFLAGS>
+      <LinkerScript>bsp/stm32h743/STM32H743VG_flash.lds</LinkerScript>
+      <COMMONFLAGS>-mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard</COMMONFLAGS>
+      <EnableLinkerGroups>true</EnableLinkerGroups>
+    </CompilationFlags>
+    <AdditionalSourceFiles />
+    <AdditionalHeaderFiles />
+  </InPlaceMCU>
+</EmbeddedProfile>

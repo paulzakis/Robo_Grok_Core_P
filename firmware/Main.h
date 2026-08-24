@@ -1,0 +1,96 @@
+#pragma once
+#ifndef main_HEADER
+#define main_HEADER
+////////////////////////////////////////////////////////////////////////////////
+//
+// File:    Main.h
+//
+////////////////////////////////////////////////////////////////////////////////
+//
+// Purpose: Project-wide types, the slice scheduler globals, and the includes
+//          every module needs. Keep this file small. Peripheral-specific
+//          headers belong with those modules and are included from there.
+//
+////////////////////////////////////////////////////////////////////////////////
+
+#include <stdint.h>
+#include <stddef.h>
+
+#if defined(STM32F407xx)
+#include "stm32f4xx.h"
+#define MCU_NAME "STM32F407VGT6"
+#define FLASH_CODE_BASE   0x08000000u
+#define FLASH_CODE_SIZE   0x00080000u
+#define FLASH_DATA_BASE   0x08080000u
+#define FLASH_DATA_SIZE   0x00080000u
+#elif defined(STM32H743xx)
+#include "stm32h7xx.h"
+#define MCU_NAME "STM32H743VGT6"
+#define FLASH_CODE_BASE   0x08000000u
+#define FLASH_CODE_SIZE   0x00080000u
+#define FLASH_DATA_BASE   0x08100000u
+#define FLASH_DATA_SIZE   0x00080000u
+#else
+#error "Build config must define STM32F407xx or STM32H743xx"
+#endif
+
+#include "RevisionHistory.h"
+#include "PinOut.h"
+#include "Taskmanager.h"
+#include "display.h"
+#include "displayList.h"
+
+typedef uint8_t byte;
+typedef void (*PFUNC)(void);
+
+typedef enum {
+	FALSE = 0,
+	TRUE  = 1
+} boolean;
+
+enum {
+	HZ_1000 = 0,
+	HZ_100,
+	HZ_10,
+	HZ_1,
+	HZ_LEVELS
+};
+
+#define NUM_1000HZ              8
+#define NUM_100HZ               10
+#define NUM_10HZ                10
+#define NUM_1HZ                 10
+#define SYSTICKS_PER_SECOND     (NUM_1000HZ * NUM_100HZ * NUM_10HZ * NUM_1HZ)
+
+#define HEARTBEAT_MODE_BOOT         5
+#define HEARTBEAT_MODE_ABORT        10
+#define HEARTBEAT_MODE_PENDING_ACK  25
+#define HEARTBEAT_MODE_NORMAL       100
+
+#define LCD_SPI_PORT                3
+
+typedef struct {
+	uint8_t  _ctrlIndex[HZ_LEVELS];
+	uint32_t _sliceCnt;
+	uint32_t _sliceNum;
+	uint32_t _milliseconds;
+	struct {
+		uint8_t heartbeatState;
+		uint8_t heartbeatCount;
+	} _led;
+} globalStruct;
+
+extern globalStruct _gs;
+extern uint32_t HeartBeat;
+extern int _heartbeatRateControl;
+extern pinType HEARTBEAT_PIN;
+
+extern const PFUNC F1000HZ[];
+extern const PFUNC F100HZ[];
+extern const PFUNC F10HZ[];
+extern const PFUNC F1HZ[];
+
+void Crash_Handler(char *source);
+void processEverySlice(void);
+
+#endif
