@@ -33,23 +33,30 @@ Motors (table present, motion not generating steps)
   Do not change SysTick 8000 Hz. Do not reuse TIM6 (leftover 1 MHz / 80 us).
 
 
-Next session — F407 timer matrix (see Timer pin allocation.txt)
----------------------------------------------------------------
-  TIM1 master TRGO, PE11 CH2 scope.
-  Six slave axis timers TIM8/2/3/5/12/4. Dual mode: step/dir out or HW encoder-style count.
+Next session — timer matrices (see Timer pin allocation.txt)
+------------------------------------------------------------
+  TIM1 master TRGO, PE11 CH2 scope on both MCUs until remapped.
 
-  BLOCKER: Axis 1 TIM8 is PC6/PC7, which is live USART6 Com[1].
-  Suggested first two axes that do not hit UART/LCD/ADC:
-    Axis 2  TIM2  PA5 / PB3   (release JTAG on PB3)
-    Axis 4  TIM5  PA0 / PA1   (32-bit)
+  F407 slaves: TIM8 / TIM2 / TIM3 / TIM5 / TIM12 / TIM4
+    BLOCKER Axis 1 TIM8 PC6/PC7 = USART6 Com[1]
+    First two if UART6 stays: TIM2 PA5/PB3 (JTAG), TIM5 PA0/PA1
 
-  TIM6 stays leftover 1 MHz. TIM7 reserved. PWM/tach pins listed in the timer spec.
+  H743 slaves: TIM2 / TIM3 / TIM4 / TIM5 / TIM8 / TIM20  (TIM20 not TIM12)
+    Axis 1 TIM2 PA15/PB3 AF1  32-bit  (JTDI/JTDO)
+    Axis 2 TIM3 PB4/PB5  AF2  16-bit  (PB4 NJTRST)
+    Axis 3 TIM4 PD12/PD13 AF2 16-bit
+    Axis 4 TIM5 PA0/PA1  AF2  32-bit
+    Axis 5 TIM8 PC6/PC7  AF3 on silicon (spec said AF4)
+    Axis 6 TIM20 PE2/PE3 AF6  — TIM20 is NOT on H743VGT6; PE2 is LCD CS
+    First two if UART6 and LCD stay: TIM4 PD12/PD13, TIM5 PA0/PA1
+
+  TIM6 leftover 1 MHz. TIM7 reserved. F407 PWM/tach is F4-only.
 
   Constraints that stay:
     SysTick 8000 Hz 8/8/8/8 cascade
     TIM6 leftover only
     PA9 LCD RST (not USB VBUS)
-    PE2 LCD CS
+    PE2 LCD CS until LCD CS is moved
     register-level timers, no HAL
 
 

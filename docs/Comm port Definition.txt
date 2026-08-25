@@ -16,9 +16,9 @@ Ports
   Index     Name      Hardware
   Com[0]    USB       USB OTG FS CDC-ACM
   Com[1]    USART6    PC6 TX / PC7 RX (F407 and H743)
-              CONFLICT: F407 target Axis 1 TIM8 also wants PC6/PC7.
-              See docs/Timer pin allocation.txt. UART6 stays here until
-              the user remaps UART or TIM8.
+              CONFLICT: F407 Axis 1 TIM8 and H743 Axis 5 TIM8 both want
+              PC6/PC7. See docs/Timer pin allocation.txt. UART6 stays
+              here until UART or the TIM8 axis is remapped.
   Com[2]    USART2    PD5 TX / PD6 RX (F407 and H743)
   Com[3..6]           table { NULL }
 

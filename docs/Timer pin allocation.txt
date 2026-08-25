@@ -3,8 +3,8 @@ MULTI-AXIS MOTION COPROCESSOR MATRIX
 ================================================================================
 
 Status: TARGET SPEC ONLY. Pin macros exist in firmware/PinOut.h.
-Do not pinInit these pins and do not start the timers until the user
-confirms the map tomorrow morning (USART6 vs TIM8 on PC6/PC7 is live).
+Do not pinInit these pins and do not start the timers until pin
+conflicts below are resolved. F407 and H743 maps are different.
 
 
 1. Master Control Engine (TIM1)
@@ -108,10 +108,61 @@ Bring-up order (after pin/timer confirmation)
   2. TIM1 master TRGO + PE11 scope output.
   3. Two slave axes gated from TIM1, Mode A step/dir first.
   4. Smooth two-axis, then remaining axes and PWM.
-  5. H743 remap of the same roles (this spec is F407 only).
 
 
-H743 notes (not this spec)
---------------------------
-  User will reassign H743 pins/timers separately. H743 has TIM20; F407 does not.
-  Do not copy this F407 pin map onto the H743 until a dedicated map exists.
+================================================================================
+STM32H743VGT6 — six-axis map (TIM20 instead of TIM12)
+================================================================================
+
+  Axis  Timer   CH1 STEP/A     CH2 DIR/B     Spec AF    Notes
+  1     TIM2    PA15           PB3           AF1        32-bit tracking. PA15 JTDI, PB3 JTDO.
+  2     TIM3    PB4            PB5           AF2        16-bit. PB4 NJTRST.
+  3     TIM4    PD12           PD13          AF2        16-bit. Clean vs UART/LCD/ADC.
+  4     TIM5    PA0            PA1           AF2        32-bit tracking.
+  5     TIM8    PC6            PC7           AF4*       16-bit advanced. USART6 live here.
+  6     TIM20   PE2            PE3           AF3/AF6    16-bit advanced. PE2 is LCD CS.
+
+  * Silicon: TIM8_CH1/CH2 on PC6/PC7 is AF3 on H743 (AF4 on PC6 is DFSDM).
+    PIN_AF_TIM8 in PinOut.h stays AF3 so the pin actually connects to TIM8.
+    TIM20 on PE2/PE3 is AF6 on parts that have TIM20.
+
+  Macros (firmware/PinOut.h, H743 names):
+    PIN_H743_AXIS1_STEP_PA15 / PIN_H743_AXIS1_DIR_PB3
+    PIN_H743_AXIS2_STEP_PB4  / PIN_H743_AXIS2_DIR_PB5
+    PIN_H743_AXIS3_STEP_PD12 / PIN_H743_AXIS3_DIR_PD13
+    PIN_H743_AXIS4_STEP_PA0  / PIN_H743_AXIS4_DIR_PA1
+    PIN_H743_AXIS5_STEP_PC6  / PIN_H743_AXIS5_DIR_PC7
+    PIN_H743_AXIS6_STEP_PE2  / PIN_H743_AXIS6_DIR_PE3
+
+
+H743 blockers (must resolve before pinInit)
+-------------------------------------------
+  TIM20 does not exist on STM32H743VGT6.
+    CMSIS stm32h743xx.h has no TIM20_BASE / RCC TIM20EN.
+    TIM20 is on H723/H735/H7A3 families, not this part.
+    Axis 6 cannot be TIM20 on the H743 in this repo.
+    H743 still has TIM12 (16-bit up-only, same limit as F407 Axis 5)
+    and TIM15 (16-bit, 2 channels). Pick one of those, or another pin/timer.
+
+  PE2  SPI3 LCD CS (live). Axis 6 TIM20_CH1 cannot take PE2 unless LCD CS moves.
+
+  PC6 / PC7  USART6 Com[1] vs TIM8 Axis 5. Same UART conflict as F407 Axis 1.
+
+  PA15 / PB3 / PB4  JTAG (JTDI / JTDO / NJTRST). Release SWJ (keep SWD on
+                    PA13/PA14) before TIM2 and TIM3 on those pins.
+
+  F407 PWM/tach map (TIM9/10/11 on PE5/PB8/PB9) is F4-only. H743 has no
+  TIM9/10/11; those roles need TIM15/16/17 (or other) later. Not assigned yet.
+
+  TIM1 master TRGO + PE11 is still the intended master on both MCUs unless
+  remapped. TIM6 leftover 1 MHz stays. SysTick 8000 Hz stays.
+
+
+H743 bring-up if UART6 and LCD stay on current pins
+---------------------------------------------------
+  Start with axes that do not hit USART6, LCD CS, or missing TIM20:
+    Axis 3  TIM4  PD12 / PD13
+    Axis 4  TIM5  PA0 / PA1   (32-bit)
+  Then TIM1 master + PE11, Mode A step/dir.
+  Axis 1 TIM2 needs JTAG release. Axis 5 needs UART6 moved. Axis 6 needs
+  a timer that exists on H743 and pins that are not LCD CS.

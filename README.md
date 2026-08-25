@@ -68,7 +68,7 @@ the HSI rate.
 - ADC2 circular DMA scan of `PA2` (current sense 1), `PA3` (current sense 2), `PA4` (RTD). Input map is ROBO25 `AdcChannelTable` / `adcStruct`. Current sense `convAvg` is volts; RTD uses the 1K lookup table (°C). F407 uses IN2/IN3/IN4; H743 uses INP14/INP15/INP18.
 - COMM `Com[0]` USB CDC (TinyUSB DWC2, `PA11`/`PA12`), `Com[1]` USART6 `PC6`/`PC7`, `Com[2]` USART2 `PD5`/`PD6` 115200. Harvest_Parse in leftover; `ReadyForAtof` on LF; 1 kHz `AsciiToFloat` enqueues; `ProcessCommandQueue` calls `ProcessGcode` / `ProcessMcode`.
 - Com[2] also drives the remote SSD: `sendDiagLines()` MEG407 `L10*` packets, values at column 12, unused rows a space. `0x0B` on Com[2] toggles `UpdateDiagLcdFlag`. `0x0F`/`0x10` change `DisplayIndex` on USB, UART6, and UART2.
-- `Motors[6]` and `motionQ` exist (`InitializeMotorParameters`). No step pulses yet. F407 target matrix is in `docs/Timer pin allocation.txt` (TIM1 master, six slave timers). **Axis 1 TIM8 PC6/PC7 conflicts with USART6.** PE2 remains LCD CS.
+- `Motors[6]` and `motionQ` exist (`InitializeMotorParameters`). No step pulses yet. Target matrices are in `docs/Timer pin allocation.txt`. **F407 Axis 1 TIM8 and H743 Axis 5 TIM8 both want PC6/PC7 (USART6).** H743 Axis 6 wants TIM20 on PE2/PE3 — TIM20 is not on H743VGT6, and PE2 is LCD CS.
 - LCD RST stays `PA9` (not USB VBUS). Do not change SysTick 8000 Hz or TIM6 leftover.
 
 ## How to move the next ROBO25 section
@@ -79,7 +79,7 @@ one slot in the `F1000HZ` / `F100HZ` / `F10HZ` / `F1HZ` tables.
 
 Suggested order:
 
-1. Resolve USART6 vs TIM8 on PC6/PC7, or start with TIM2 (PA5/PB3) and TIM5 (PA0/PA1).
+1. Resolve USART6 vs TIM8 on PC6/PC7. H743 also needs a real Axis 6 timer (no TIM20) and must not steal PE2 LCD CS. Start F407 with TIM2+TIM5, H743 with TIM4+TIM5.
 2. TIM1 master TRGO + two slave axes Mode A step/dir.
 3. Fill `G_Code_G0` / `G_Code_G1` using `motionQ`.
 4. CAN / FDCAN
