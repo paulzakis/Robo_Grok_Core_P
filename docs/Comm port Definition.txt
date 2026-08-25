@@ -15,12 +15,8 @@ Ports
 -----
   Index     Name      Hardware
   Com[0]    USB       USB OTG FS CDC-ACM
-  Com[1]    USART1    table[0] NULL
-  Com[2]    USART2    PD5 TX / PD6 RX, DMA RX  (MEG407 default)
-  Com[3]    USART3    table placeholder
-  Com[4]    UART4     table placeholder
-  Com[5]    UART5     table placeholder
-  Com[6]    USART6    PC6 TX / PC7 RX, DMA RX  (MEG407 default)
+  Com[1]    USART6    PC6 TX / PC7 RX (F407 and H743)
+  Com[2..6]           table { NULL } until more UARTs are enabled
 
   MasterCommPort = &Com[COM_USB]  (Com[0])
   Com[0].HwKind  = COM_HW_USB
@@ -103,12 +99,9 @@ Hardware Access Layer
 
   UART (6-slot MEG407 table in Serial.c)
     Uart_Configurations[SERIAL_UART_NUM]  // MUST be 6 rows
-      [0] SERIAL_UART1  uart=NULL  (USB occupies Com[0])
-      [1] SERIAL_UART2  USART2 PD5/PD6 DMA1 Stream5 -> Com[2]
-      [2] SERIAL_UART3  { NULL } placeholder
-      [3] SERIAL_UART4  { NULL } placeholder
-      [4] SERIAL_UART5  { NULL }
-      [5] SERIAL_UART6  USART6 PC6/PC7 DMA2 Stream1 -> Com[6]
+      [0..4]  { NULL }
+      [5]     USART6 PC6/PC7 -> Com[1]
+              F407 DMA2 Stream1 Ch5; H743 DMA2 Stream1 DMAMUX 71, AF7
 
     Board bring-up: fill a row or put { NULL }. F4 and H7 each have a table
     (RCC bits and H7 DMAMUX request IDs differ; pins/streams match MEG407).

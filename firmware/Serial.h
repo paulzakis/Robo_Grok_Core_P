@@ -22,10 +22,31 @@
 #define SERIAL_CMD_BUFFER_SIZE           0x400u   /* 1K CommandBuffer */
 #define PROCESS_MAX_CHARS_PER_SLICE      50u
 #define SLICE_LEFTOVER_USEC              80u
-#define KEY_CHAR_LIMIT                   0x1Fu
-#define EOL_LF                           0x0Au
-#define EOL_CR                           0x0Du
-#define ASCII_ACK                        6u
+
+/* MEG407 / ROBO25 control chars — classified while copying RxBuffer -> CommandBuffer. */
+#define NULL_CHAR                        0
+#define BOOT_NOTIFIY_CHAR                1
+#define PAUSE_AT_END_OF_MOVE_CHAR        2
+#define PAUSE_AT_END_OF_LAYER_CHAR       3
+#define AVAILABLE_4                      4
+#define SEND_STATUS_CHAR                 5
+#define ASCII_ACK                        6
+#define PING_CHAR                        7
+#define ABORT_CHAR                       8
+#define URGENT_911_CMD_CHAR              9
+#define CMD_END_CHAR                     10
+#define LF_CHAR                          10
+#define TOGGLE_DIAG_DISPLAY              11
+#define DIAG_DISPLAY_CLEAR               12
+#define CR_CHAR                          13
+#define REPETREL_COMM_WATCHDOG_CHAR      14
+#define JOG_DISPLAYplus                  0x0Fu  /* SI — increment DisplayIndex */
+#define JOG_DISPLAYminus                 0x10u  /* DLE — decrement DisplayIndex */
+#define VARIABLE_RESET                   17
+#define LARGEST_SPECIAL_CHAR             0x1Fu
+#define EOL_LF                           CMD_END_CHAR
+#define EOL_CR                           CR_CHAR
+#define DISPLAY_PAGE_CHAR                PING_CHAR
 
 #define DMA_BUF  __attribute__((section(".dma_buffers"), aligned(32)))
 
@@ -53,6 +74,61 @@ typedef enum {
 } SERIAL_TYPE;
 
 #define UART_TX_MAX_PER_SLICE  8u
+
+#define MAX_CHARS_FOR_PARAMETER   20
+#define COMMENT_STRING_LENGTH     (256 + 3)
+#define LAST_RX_LINE_SIZE         40
+#define COMMAND_QUEUE_SIZE        16u
+
+#define GCODE_PRESENT_G  (1u << 6)
+#define GCODE_PRESENT_M  (1u << 12)
+#define GCODE_PRESENT_S  (1u << 18)
+#define GCODE_PRESENT_T  (1u << 19)
+#define GCODE_PRESENT_X  (1u << 23)
+#define GCODE_PRESENT_Y  (1u << 24)
+#define GCODE_PRESENT_Z  (1u << 25)
+
+typedef struct {
+	uint32_t Present;
+	float G;
+	float M;
+	float X;
+	float Y;
+	float Z;
+	float S;
+	float T;
+} GCodeCommand;
+
+typedef struct {
+	char GCodeArgA[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgB[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgC[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgD[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgE[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgF[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgG[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgH[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgI[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgJ[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgK[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgL[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgM[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgN[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgO[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgP[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgQ[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgR[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgS[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgT[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgU[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgV[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgW[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgX[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgY[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgZ[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgSplat[MAX_CHARS_FOR_PARAMETER];
+	char GCodeArgComment[COMMENT_STRING_LENGTH];
+} AsciiArgs;
 
 typedef struct COMPORT COMPORT;
 
@@ -114,10 +190,44 @@ struct COMPORT {
 	uint32_t       NumberOfCharactersReceived;
 	ComPortType    ComType;
 	ComHwType      HwKind;
+	AsciiArgs      AsciiArgs;
+	char          *GCodeArgPtr;
+	uint16_t       ArgumentLength;
+	uint16_t       CommentFlag;
+	uint16_t       ReadyForAtof;
+	uint16_t       ParseStarted; /* 1 after "Parsing" sent for this line */
 };
 
 extern COMPORT Com[NUM_COM_PORTS];
 extern COMPORT *MasterCommPort;
+extern uint32_t TestHeartbeatEnable; /* 0 = off (default). Set 1 to send Test\n on COMs. */
+extern uint32_t ParseLineCount;
+extern uint32_t ParseCharCount; /* chars fed to AddCharacterToAsciiArgs */
+extern uint32_t ParseLastByte;
+extern uint32_t ParseReadyForAtof; /* 1 after ReadyForAtof has triggered */
+extern uint32_t ParseAtofCount;
+extern char LastRxLine[LAST_RX_LINE_SIZE]; /* last command, built in harvest */
+extern uint16_t LastRxLineLen;
+extern uint16_t LastRxLineComplete;
+extern char ParseArgG[MAX_CHARS_FOR_PARAMETER];
+extern char ParseArgM[MAX_CHARS_FOR_PARAMETER];
+extern char ParseArgX[MAX_CHARS_FOR_PARAMETER];
+extern char ParseArgY[MAX_CHARS_FOR_PARAMETER];
+extern char ParseArgZ[MAX_CHARS_FOR_PARAMETER];
+extern char ParseArgS[MAX_CHARS_FOR_PARAMETER];
+extern char ParseArgT[MAX_CHARS_FOR_PARAMETER];
+extern float ParseValG;
+extern float ParseValM;
+extern float ParseValX;
+extern float ParseValY;
+extern float ParseValZ;
+extern float ParseValS;
+extern float ParseValT;
+extern GCodeCommand WorkingCommand;
+extern uint16_t CommandQueueHead;
+extern uint16_t CommandQueueTail;
+extern uint32_t CommandsQueued;
+extern uint32_t CommandsProcessed;
 
 extern uint8_t Rx_Buffer[NUM_COM_PORTS][SERIAL_RX_BUFFER_SIZE];
 extern uint8_t Tx_Buffer[NUM_COM_PORTS][SERIAL_TX_BUFFER_SIZE];
@@ -132,9 +242,23 @@ void InitCom_Buffers(COMPORT *com, uint8_t *rx_buffer, size_t rx_size,
 void AddSerialCharToBuffer(ComBuffer *targetBuffer, uint8_t RawChar);
 void AddSerialBufferToBuffer(ComBuffer *targetBuffer, uint8_t *buf, uint16_t size);
 void AddSerialStringToBuffer(ComBuffer *targetBuffer, char *SourceString);
-void HarvestDmaRx(COMPORT *com);
+void Harvest_Parse(COMPORT *com); /* RxBuffer -> parse; EOL sets ReadyForAtof */
+void HarvestDmaRx(COMPORT *com);  /* alias of Harvest_Parse */
+void ProcessRawRxChar(COMPORT *com, uint8_t rawChar);
+void sendRevisionString(COMPORT *com, char *reason);
+void pingReply(COMPORT *com);
 void ProcessSliceLeftover(void);
 void ProcessWaitingCommands(void);
+void ProcessCommandQueue(void);
+void InitGcodeCommandQueue(void);
+void ResetGcodeParseBuffer(COMPORT *com);
+void AddCharacterToAsciiArgs(COMPORT *com, uint8_t rawChar);
+void AsciiToArgs(COMPORT *com);
+void ParseRawLine(COMPORT *com, const char *line);
+void ConvertArgs2Float(COMPORT *com);
+void AsciiToFloat(COMPORT *com); /* ReadyForAtof -> floats -> CommandQueue Head++ */
+void SnapshotParseDisplay(COMPORT *com);
+void FinishParsedLine(COMPORT *com);
 void ComHw_PushRx(COMPORT *com, const uint8_t *data, uint16_t len);
 void ComHw_TryTx(COMPORT *com);
 void InitComHardware(void);

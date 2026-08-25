@@ -11,6 +11,7 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 #include <string.h>
+#include <stdio.h>
 #include "Main.h"
 
 uint8_t DMA_BUF Rx_Buffer[NUM_COM_PORTS][SERIAL_RX_BUFFER_SIZE];
@@ -20,6 +21,7 @@ uint8_t Command_Buffer[NUM_COM_PORTS][SERIAL_CMD_BUFFER_SIZE];
 
 COMPORT Com[NUM_COM_PORTS];
 COMPORT *MasterCommPort;
+uint32_t TestHeartbeatEnable;
 
 static void init_one_combuffer(ComBuffer *cb, uint8_t *buf, size_t size)
 {
@@ -54,6 +56,7 @@ void InitCom_Buffers(COMPORT *com, uint8_t *rx_buffer, size_t rx_size,
 	com->NumberOfCharactersSent = 0;
 	com->NumberOfCharactersReceived = 0;
 	com->HwKind = COM_HW_NONE;
+	ResetGcodeParseBuffer(com);
 }
 
 void InitSerialBuffers(void)
@@ -61,8 +64,7 @@ void InitSerialBuffers(void)
 	uint32_t i;
 
 	Com[COM_USB].ComType = COMTYPE_MAIN;
-	Com[COM_UART2].ComType = COMTYPE_CUSTOM;
-	Com[COM_UART6].ComType = COMTYPE_EQUIP;
+	Com[COM_UART1].ComType = COMTYPE_MAIN; /* F407 USART6 */
 
 	for (i = 0; i < (uint32_t)NUM_COM_PORTS; i++)
 	{
@@ -75,6 +77,7 @@ void InitSerialBuffers(void)
 
 	MasterCommPort = &Com[COM_USB];
 	Com[COM_USB].HwKind = COM_HW_USB;
+	InitGcodeCommandQueue();
 }
 
 void AddSerialCharToBuffer(ComBuffer *targetBuffer, uint8_t RawChar)
@@ -141,46 +144,293 @@ static void update_dma_head(COMPORT *com)
 	com->RxBuffer.Head = (uint16_t)((size - ndtr) & (size - 1u));
 }
 
-void HarvestDmaRx(COMPORT *com)
+void sendRevisionString(COMPORT *com, char *reason)
+{
+	char line[96];
+	const char *port;
+
+	if ((com == 0) || (reason == 0))
+		return;
+	if (com->HwKind == COM_HW_USB)
+		port = "USB";
+	else if (com == &Com[COM_UART1])
+		port = "UART6";
+	else
+		port = "UART";
+	sprintf(line, ">Hy: %s :%s:%s:%s:%s\n",
+		reason, HB_STRING, MajorStep, MCU_NAME, port);
+	AddSerialStringToBuffer(&com->TxBuffer, line);
+}
+
+void pingReply(COMPORT *com)
+{
+	sendRevisionString(com, "PingReply");
+}
+
+void ProcessRawRxChar(COMPORT *com, uint8_t rawChar)
+{
+	ComBuffer *cmd;
+
+	/* ROBO25 ProcessRawRxChar: specials first, then copy printable + CMD_END. */
+	switch (rawChar)
+	{
+	case NULL_CHAR:
+		break;
+	case BOOT_NOTIFIY_CHAR:
+		break;
+	case PAUSE_AT_END_OF_MOVE_CHAR:
+		break;
+	case PAUSE_AT_END_OF_LAYER_CHAR:
+		break;
+	case AVAILABLE_4:
+		break;
+	case SEND_STATUS_CHAR:
+		break;
+	case ASCII_ACK:
+		break;
+	case PING_CHAR:
+		TestHeartbeatEnable = 0u;
+		pingReply(com);
+		break;
+	case ABORT_CHAR:
+		break;
+	case URGENT_911_CMD_CHAR:
+		com->UrgentFlag = 1u;
+		break;
+	case CMD_END_CHAR:
+		break;
+	case TOGGLE_DIAG_DISPLAY: /* 11 */
+		DisplayIndexIncrement();
+		break;
+	case DIAG_DISPLAY_CLEAR:
+		break;
+	case CR_CHAR:
+		break;
+	case REPETREL_COMM_WATCHDOG_CHAR:
+		break;
+	case JOG_DISPLAYplus: /* 0x0F */
+		DisplayIndexIncrement();
+		break;
+	case JOG_DISPLAYminus: /* 0x10 */
+		DisplayIndexDecrement();
+		break;
+	case VARIABLE_RESET:
+		break;
+	default:
+		break;
+	}
+
+	if ((rawChar > LARGEST_SPECIAL_CHAR) || (rawChar == CMD_END_CHAR) || (rawChar == CR_CHAR))
+	{
+		cmd = com->UrgentFlag ? &com->RxUrgentCommandBuffer : &com->CommandBuffer;
+		if (rawChar == CR_CHAR)
+			rawChar = CMD_END_CHAR;
+		if (com->ReadyForAtof)
+		{
+			AddSerialCharToBuffer(cmd, rawChar);
+			return;
+		}
+		if (rawChar != CMD_END_CHAR)
+		{
+			if (LastRxLineComplete)
+			{
+				LastRxLineLen = 0;
+				LastRxLine[0] = 0;
+				LastRxLineComplete = 0;
+			}
+			if (LastRxLineLen < (uint16_t)(LAST_RX_LINE_SIZE - 1u))
+			{
+				LastRxLine[LastRxLineLen++] = (char)rawChar;
+				LastRxLine[LastRxLineLen] = 0;
+			}
+		}
+		else
+		{
+			LastRxLine[LastRxLineLen] = 0;
+			LastRxLineComplete = 1u;
+			com->CommandBuffer.CommandWaiting++;
+			com->CommandBuffer.RxLineCount++;
+			com->UrgentFlag = 0;
+		}
+		AddCharacterToAsciiArgs(com, rawChar);
+	}
+}
+
+void Harvest_Parse(COMPORT *com)
 {
 	uint32_t n;
 	uint8_t ch;
 	ComBuffer *raw;
-	ComBuffer *cmd;
+	ComBuffer *parked;
+	ComBuffer *dst;
+	char *slot;
 
-	if (com == 0)
-		return;
-	if (com->RxBuffer.buffer == 0)
+	if ((com == 0) || (com->RxBuffer.buffer == 0))
 		return;
 
 	update_dma_head(com);
-
 	raw = &com->RxBuffer;
-	cmd = com->UrgentFlag ? &com->RxUrgentCommandBuffer : &com->CommandBuffer;
+	parked = &com->CommandBuffer;
 
 	for (n = 0; n < PROCESS_MAX_CHARS_PER_SLICE; n++)
 	{
-		if (raw->Tail == raw->Head)
+		if ((parked->Tail != parked->Head) && (com->ReadyForAtof == 0u))
+		{
+			ch = parked->buffer[parked->Tail];
+			parked->Tail++;
+			parked->Tail &= (uint16_t)(parked->Buffer_Size - 1u);
+		}
+		else if (raw->Tail != raw->Head)
+		{
+			ch = raw->buffer[raw->Tail];
+			raw->Tail++;
+			raw->Tail &= (uint16_t)(raw->Buffer_Size - 1u);
+			com->NumberOfCharactersReceived++;
+		}
+		else
 			break;
 
-		ch = raw->buffer[raw->Tail];
-		raw->Tail++;
-		raw->Tail &= (uint16_t)(raw->Buffer_Size - 1u);
-		com->NumberOfCharactersReceived++;
+		ParseLastByte = ch;
 
-		if (ch >= KEY_CHAR_LIMIT)
+		if ((ch <= (uint8_t)LARGEST_SPECIAL_CHAR) &&
+			(ch != (uint8_t)CMD_END_CHAR) && (ch != (uint8_t)CR_CHAR))
 		{
-			AddSerialCharToBuffer(cmd, ch);
+			if (ch == (uint8_t)PING_CHAR)
+			{
+				TestHeartbeatEnable = 0u;
+				pingReply(com);
+			}
+			else if (ch == (uint8_t)URGENT_911_CMD_CHAR)
+				com->UrgentFlag = 1u;
+			else if ((ch == (uint8_t)TOGGLE_DIAG_DISPLAY) ||
+				(ch == (uint8_t)JOG_DISPLAYplus))
+				DisplayIndexIncrement();
+			else if (ch == (uint8_t)JOG_DISPLAYminus)
+				DisplayIndexDecrement();
 			continue;
 		}
 
-		if ((ch == EOL_LF) || (ch == EOL_CR))
+		if (ch == (uint8_t)CR_CHAR)
+			ch = (uint8_t)CMD_END_CHAR;
+
+		if (com->ReadyForAtof)
 		{
-			AddSerialCharToBuffer(cmd, ch);
-			cmd->CommandWaiting++;
-			cmd->RxLineCount++;
+			dst = com->UrgentFlag ? &com->RxUrgentCommandBuffer : parked;
+			if ((dst->buffer != 0) && (dst->Buffer_Size != 0u))
+			{
+				dst->buffer[dst->Head] = ch;
+				dst->Head++;
+				dst->Head &= (uint16_t)(dst->Buffer_Size - 1u);
+			}
+			continue;
+		}
+
+		ParseCharCount++;
+
+		if (ch != (uint8_t)CMD_END_CHAR)
+		{
+			if (LastRxLineComplete)
+			{
+				LastRxLineLen = 0;
+				LastRxLine[0] = 0;
+				LastRxLineComplete = 0;
+			}
+			if (LastRxLineLen < (uint16_t)(LAST_RX_LINE_SIZE - 1u))
+			{
+				LastRxLine[LastRxLineLen++] = (char)ch;
+				LastRxLine[LastRxLineLen] = 0;
+			}
+		}
+		else
+		{
+			LastRxLine[LastRxLineLen] = 0;
+			LastRxLineComplete = 1u;
+			com->CommandBuffer.CommandWaiting++;
+			com->CommandBuffer.RxLineCount++;
+			com->UrgentFlag = 0;
+		}
+
+		if (com->GCodeArgPtr == 0)
+			com->GCodeArgPtr = &com->AsciiArgs.GCodeArgComment[0];
+		if ((ch >= (uint8_t)'a') && (ch <= (uint8_t)'z'))
+			ch = (uint8_t)(ch - 32u);
+
+		if ((com->ParseStarted == 0u) && (ch != (uint8_t)CMD_END_CHAR) &&
+			(ch != (uint8_t)' '))
+		{
+			com->ParseStarted = 1u;
+			AddSerialStringToBuffer(&com->TxBuffer, "Parsing");
+		}
+
+		if (com->CommentFlag)
+		{
+			if (ch == (uint8_t)CMD_END_CHAR)
+			{
+				*com->GCodeArgPtr = 0;
+				com->CommentFlag = 0;
+				com->ReadyForAtof = 1u;
+				ParseReadyForAtof = 1u;
+				ParseAtofCount++;
+				com->AcksWaiting++;
+			}
+			else
+			{
+				*com->GCodeArgPtr++ = (char)ch;
+				*com->GCodeArgPtr = 0;
+			}
+			continue;
+		}
+
+		if (ch == (uint8_t)CMD_END_CHAR)
+		{
+			*com->GCodeArgPtr = 0;
+			com->ReadyForAtof = 1u;
+			ParseReadyForAtof = 1u;
+			ParseAtofCount++;
+			com->AcksWaiting++;
+			continue;
+		}
+		if (ch == (uint8_t)' ')
+			continue;
+		if (((ch >= (uint8_t)'0') && (ch <= (uint8_t)'9')) ||
+			(ch == (uint8_t)'.') || (ch == (uint8_t)'-') || (ch == (uint8_t)'+'))
+		{
+			*com->GCodeArgPtr = (char)ch;
+			com->GCodeArgPtr++;
+			*com->GCodeArgPtr = 0;
+			com->ArgumentLength++;
+			continue;
+		}
+		if ((ch >= (uint8_t)'A') && (ch <= (uint8_t)'Z'))
+		{
+			slot = ((char *)&com->AsciiArgs.GCodeArgA) +
+				((uint32_t)(ch - (uint8_t)'A') * (uint32_t)MAX_CHARS_FOR_PARAMETER);
+			com->GCodeArgPtr = slot;
+			*com->GCodeArgPtr++ = (char)ch;
+			*com->GCodeArgPtr = 0;
+			com->ArgumentLength = 0;
+			continue;
+		}
+		if (ch == (uint8_t)'*')
+		{
+			com->GCodeArgPtr = com->AsciiArgs.GCodeArgSplat;
+			*com->GCodeArgPtr++ = '*';
+			*com->GCodeArgPtr = 0;
+			com->ArgumentLength = 0;
+			continue;
+		}
+		if ((ch == (uint8_t)';') || (ch == (uint8_t)'/'))
+		{
+			com->GCodeArgPtr = com->AsciiArgs.GCodeArgComment;
+			com->CommentFlag = 1u;
+			com->ArgumentLength = 0;
 		}
 	}
+}
+
+void HarvestDmaRx(COMPORT *com)
+{
+	Harvest_Parse(com);
 }
 
 void ComHw_PushRx(COMPORT *com, const uint8_t *data, uint16_t len)
@@ -209,7 +459,7 @@ void ProcessSliceLeftover(void)
 	{
 		if (TIM6->CNT >= SLICE_LEFTOVER_USEC)
 			return;
-		HarvestDmaRx(&Com[i]);
+		Harvest_Parse(&Com[i]);
 		if (TIM6->CNT >= SLICE_LEFTOVER_USEC)
 			return;
 		ComHw_TryTx(&Com[i]);
@@ -221,48 +471,37 @@ void ProcessWaitingCommands(void)
 	uint32_t i;
 
 	for (i = 0; i < (uint32_t)NUM_COM_PORTS; i++)
-	{
-		if (Com[i].CommandBuffer.CommandWaiting == 0u)
-			continue;
-		Com[i].CommandBuffer.CommandWaiting--;
-		Com[i].AcksWaiting++;
-		break;
-	}
+		AsciiToFloat(&Com[i]);
 }
 
 /* The table MUST have SERIAL_UART_NUM (6) entries. Index 0 is USB.
    To enable USART3/4: comment the { NULL } and uncomment the construct.
    F4 dma_channel = CHSEL. H7 dma_channel = DMAMUX request ID. */
 #if defined(STM32H743xx)
-#define UART_DMAMUX_USART2_RX  43u
 #define UART_DMAMUX_USART6_RX  71u
+/* Same bring-up as F407: USART6 PC6/PC7 -> Com[1] only. */
 static const Uart_configuration Uart_Configurations[SERIAL_UART_NUM] = {
 	{ NULL },
-	{ USART2, 115200, &RCC->APB1LENR, RCC_APB1LENR_USART2EN,
-		PIN_NUM_05, PIN_NUM_06, PIN_PORT_D, PIN_AF_USART2, &RCC->AHB4ENR, RCC_AHB4ENR_GPIODEN,
-		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, UART_DMAMUX_USART2_RX, DMA1_Stream5, &Com[COM_UART2],
-		100000000u, &DMA1->HIFCR, (0xFCu << 4), &DMAMUX1_Channel5->CCR },
-	{ NULL }, /* UART3 placeholder */
-	{ NULL }, /* UART4 placeholder */
-	{ NULL }, /* UART5 */
+	{ NULL },
+	{ NULL },
+	{ NULL },
+	{ NULL },
 	{ USART6, 115200, &RCC->APB2ENR, RCC_APB2ENR_USART6EN,
 		PIN_NUM_06, PIN_NUM_07, PIN_PORT_C, PIN_AF_USART6, &RCC->AHB4ENR, RCC_AHB4ENR_GPIOCEN,
-		&RCC->AHB1ENR, RCC_AHB1ENR_DMA2EN, UART_DMAMUX_USART6_RX, DMA2_Stream1, &Com[COM_UART6],
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA2EN, UART_DMAMUX_USART6_RX, DMA2_Stream1, &Com[COM_UART1],
 		100000000u, &DMA2->LIFCR, (0xFCu << 4), &DMAMUX1_Channel9->CCR },
 };
 #else
+/* F407 bring-up: USART6 PC6/PC7 DMA2 Stream1 Channel 5 -> Com[1] only. */
 static const Uart_configuration Uart_Configurations[SERIAL_UART_NUM] = {
 	{ NULL },
-	{ USART2, 115200, &RCC->APB1ENR, RCC_APB1ENR_USART2EN,
-		PIN_NUM_05, PIN_NUM_06, PIN_PORT_D, PIN_AF_USART2, &RCC->AHB1ENR, RCC_AHB1ENR_GPIODEN,
-		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, 4, DMA1_Stream5, &Com[COM_UART2],
-		42000000u, &DMA1->HIFCR, (0xFCu << 4), 0 },
-	{ NULL }, /* UART3 placeholder */
-	{ NULL }, /* UART4 placeholder */
+	{ NULL }, /* UART2 */
+	{ NULL }, /* UART3 */
+	{ NULL }, /* UART4 */
 	{ NULL }, /* UART5 */
 	{ USART6, 115200, &RCC->APB2ENR, RCC_APB2ENR_USART6EN,
 		PIN_NUM_06, PIN_NUM_07, PIN_PORT_C, PIN_AF_USART6, &RCC->AHB1ENR, RCC_AHB1ENR_GPIOCEN,
-		&RCC->AHB1ENR, RCC_AHB1ENR_DMA2EN, 5, DMA2_Stream1, &Com[COM_UART6],
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA2EN, 5, DMA2_Stream1, &Com[COM_UART1],
 		84000000u, &DMA2->LIFCR, (0xFCu << 4), 0 },
 };
 #endif
@@ -408,6 +647,8 @@ void PingUarts(void)
 {
 	uint32_t i;
 
+	if (TestHeartbeatEnable == 0u)
+		return;
 	for (i = 0; i < (uint32_t)NUM_COM_PORTS; i++)
 	{
 		if (Com[i].HwKind != COM_HW_UART)

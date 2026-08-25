@@ -132,7 +132,11 @@ typedef union {
 #define PIN_AF_USART3          (PIN_MODE_AF | (7u << PIN_AF_SHIFT) | PIN_OTYPE_PUSHPULL | PIN_OSPEED_50MHZ)
 #define PIN_AF_UART4           (PIN_MODE_AF | (8u << PIN_AF_SHIFT) | PIN_OTYPE_PUSHPULL | PIN_OSPEED_50MHZ)
 #define PIN_AF_UART5           (PIN_MODE_AF | (8u << PIN_AF_SHIFT) | PIN_OTYPE_PUSHPULL | PIN_OSPEED_50MHZ)
+#if defined(STM32H743xx)
+#define PIN_AF_USART6          (PIN_MODE_AF | (7u << PIN_AF_SHIFT) | PIN_OTYPE_PUSHPULL | PIN_OSPEED_50MHZ)
+#else
 #define PIN_AF_USART6          (PIN_MODE_AF | (8u << PIN_AF_SHIFT) | PIN_OTYPE_PUSHPULL | PIN_OSPEED_50MHZ)
+#endif
 #define PIN_AF_OTG_FS          (PIN_MODE_AF | (10u << PIN_AF_SHIFT))
 
 #define pinExtractPinMask(pin)      (1u << (uint32_t)(((pinUnion_t)(pin)).b.pinNum))

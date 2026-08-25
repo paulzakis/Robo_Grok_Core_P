@@ -126,7 +126,8 @@ void DrawChar(uint16_t X, uint16_t Y, uint8_t chr, uint16_t color)
 			{
 				uint16_t yindex = (uint16_t)(y0 + count);
 				uint16_t xindex = (uint16_t)(x0 + t / 2);
-				GUI_BUF[yindex][xindex] = color;
+				if ((yindex < LCD_LINESIZE) && (xindex < MAX_LCD_SIZE))
+					GUI_BUF[yindex][xindex] = color;
 			}
 			count++;
 			if (count >= GUI_FONT_SIZE)

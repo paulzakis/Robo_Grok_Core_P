@@ -17,7 +17,7 @@
 #include "colortables.h"
 #include "LcdDefinitions.h"
 
-int DisplayIndex = 2; /* USB COM0 page; 0x07 on USB RX advances it */
+int DisplayIndex = 0; /* home page now includes parse G/X/Y/Z */
 
 static void WriteGuiBuffer(int row)
 {
@@ -39,6 +39,19 @@ static void Format_Hex32(void *info, uint16_t *colorTable)
 	char strTempVal[40];
 	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
 	sprintf(strTempVal, "%08X ", (unsigned)(*((uint32_t *)varInfo->VariablePointer)));
+	DrawString(VALUE_POS, PADDING, strTempVal, colorTable[varInfo->Color_2]);
+}
+
+static void Format_Ascii(void *info, uint16_t *colorTable)
+{
+	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
+	const char *s = (char *)varInfo->VariablePointer;
+	char strTempVal[40];
+
+	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
+	if ((s == 0) || (s[0] == 0))
+		s = "-";
+	snprintf(strTempVal, sizeof(strTempVal), "%-16s", s);
 	DrawString(VALUE_POS, PADDING, strTempVal, colorTable[varInfo->Color_2]);
 }
 
@@ -123,10 +136,14 @@ void UpdateScreen(SPI_LCD_HandleTypeDef *LcdHandler, LcdVariableInfo *table)
 		return;
 
 	colorTable = LcdHandler->ColorTable;
+	if (colorTable == 0)
+		return;
 	for (i = 0; i <= LCD_HEIGHT; i = (uint16_t)(i + LCD_LINESIZE))
 	{
 		ResetGuiBuffer(colorTable[COLOR_BLACK]);
-		if (isValid && table[row].VariablePointer > 0)
+		if (isValid && (table[row].VariablePointer > 0) &&
+			(table[row].Color_1 < COLOR_INDEX_SIZE) &&
+			(table[row].Color_2 < COLOR_INDEX_SIZE))
 		{
 			switch (table[row].FuncType)
 			{
@@ -138,6 +155,9 @@ void UpdateScreen(SPI_LCD_HandleTypeDef *LcdHandler, LcdVariableInfo *table)
 				break;
 			case FUNC_HEX32:
 				Format_Hex32(&table[row], colorTable);
+				break;
+			case FUNC_ASCII:
+				Format_Ascii(&table[row], colorTable);
 				break;
 			case FUNC_INT16:
 				Format_Int16(&table[row], colorTable);

@@ -19,6 +19,7 @@ uint32_t UsbCdcConfigured;
 uint32_t UsbGsnpsid;
 uint32_t UsbGccfg;
 uint32_t UsbIrqCount;
+static uint32_t usb_was_mounted;
 
 void OTG_FS_IRQHandler(void)
 {
@@ -113,6 +114,7 @@ static void usb_clock_pins(void)
 void InitUsbCdc(void)
 {
 	UsbCdcConfigured = 0;
+	usb_was_mounted = 0;
 	UsbGsnpsid = 0;
 	UsbGccfg = 0;
 	UsbIrqCount = 0;
@@ -146,14 +148,14 @@ void UsbCdc_Service(void)
 	UsbGsnpsid = *(volatile uint32_t *)((uint32_t)USB_OTG_FS + 0x40u);
 	UsbGccfg = USB_OTG_FS->GCCFG;
 
-	/* Drain CDC RX into the COMM raw ring. Bounded: 4 x 64 = 256 bytes.
-	   0x07 is a page command: consume it, do not leave it in RxBuffer. */
+	/* Same as UART: announce when the host attaches (ROBO25 BOOTUP -> master). */
+	if ((UsbCdcConfigured != 0u) && (usb_was_mounted == 0u))
+		sendRevisionString(com, "PingReply");
+	usb_was_mounted = UsbCdcConfigured;
+
+	/* Drain CDC RX into Com[0].RxBuffer. Harvest_Parse classifies and parses. */
 	for (i = 0; i < 4u; i++)
 	{
-		uint8_t kept[64];
-		uint16_t nk = 0;
-		uint32_t k;
-
 		n = tud_cdc_available();
 		if (n == 0u)
 			break;
@@ -162,18 +164,11 @@ void UsbCdc_Service(void)
 		n = tud_cdc_read(buf, n);
 		if (n == 0u)
 			break;
-		for (k = 0; k < n; k++)
-		{
-			if (buf[k] == 0x07u)
-				DisplayIndexIncrement();
-			else
-				kept[nk++] = buf[k];
-		}
-		if (nk)
-			ComHw_PushRx(com, kept, nk);
+		ComHw_PushRx(com, buf, (uint16_t)n);
 	}
 
-	if (!tud_ready())
+	/* Many terminals never assert DTR, so tud_ready() stays 0. TX if enumerated. */
+	if (UsbCdcConfigured == 0u)
 		return;
 
 	room = tud_cdc_write_available();
@@ -215,8 +210,8 @@ void UsbCdc_Service(void)
 
 void PingUsb(void)
 {
-	/* Many terminals never assert DTR, so tud_cdc_connected() stays 0 after
-	   enumeration. Ping on registered/mounted (UsbCdcConfigured). */
+	if (TestHeartbeatEnable == 0u)
+		return;
 	if (UsbCdcConfigured == 0u)
 		return;
 	AddSerialStringToBuffer(&Com[COM_USB].TxBuffer, "Test\n");

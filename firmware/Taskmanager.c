@@ -66,8 +66,8 @@ const PFUNC F1000HZ[NUM_1000HZ] =
 	Spare, /* slot 0: next slower table — never called */
 	Spare,
 	Spare, /* CheckCanRxMessages */
-	ProcessWaitingCommands, /* one complete line -> AcksWaiting */
-	Spare, /* ProcessCanRxMessage */
+	ProcessWaitingCommands, /* ReadyForAtof -> AsciiToFloat -> CommandQueue Head++ */
+	ProcessCommandQueue, /* one queued command, later G/M switch */
 	Spare,
 	Spare,
 	Spare, /* ProcessCanTxMessage */

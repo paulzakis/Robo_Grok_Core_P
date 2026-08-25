@@ -124,6 +124,7 @@
     <ClCompile Include="adc.c" />
     <ClCompile Include="adc_table.c" />
     <ClCompile Include="Serial.c" />
+    <ClCompile Include="parser.c" />
     <ClCompile Include="usb_otg_cdc.c" />
     <ClCompile Include="usb_descriptors.c" />
     <ClCompile Include="tinyusb\src\tusb.c" />
