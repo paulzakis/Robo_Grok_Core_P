@@ -33,26 +33,23 @@ Motors (table present, motion not generating steps)
   Do not change SysTick 8000 Hz. Do not reuse TIM6 (leftover 1 MHz / 80 us).
 
 
-Next session — two-axis TIM bring-up (pins TBD morning-of)
-----------------------------------------------------------
-  Planned approach (subject to new pin/timer picks):
+Next session — F407 timer matrix (see Timer pin allocation.txt)
+---------------------------------------------------------------
+  TIM1 master TRGO, PE11 CH2 scope.
+  Six slave axis timers TIM8/2/3/5/12/4. Dual mode: step/dir out or HW encoder-style count.
 
-    TIM1              master acceleration / velocity for multi-axis
-    TIM5 CH2 PA1      first axis step (PA1 is free; ADC is PA2/PA3/PA4)
-    TIM20 PE2         second axis, H743 only
+  BLOCKER: Axis 1 TIM8 is PC6/PC7, which is live USART6 Com[1].
+  Suggested first two axes that do not hit UART/LCD/ADC:
+    Axis 2  TIM2  PA5 / PB3   (release JTAG on PB3)
+    Axis 4  TIM5  PA0 / PA1   (32-bit)
 
-  F407 has no TIM20.
-
-  CONFLICT if TIM20 stays on PE2: PE2 is SPI3_LCD_CS (ST7789 chip select).
-  LCD and TIM20 cannot share PE2. Pick another TIM20 channel pin, or move
-  LCD CS, before enabling axis 2 on H743.
-
-  After two axes move smoothly, reassign timers and pins for the real PCB.
+  TIM6 stays leftover 1 MHz. TIM7 reserved. PWM/tach pins listed in the timer spec.
 
   Constraints that stay:
     SysTick 8000 Hz 8/8/8/8 cascade
     TIM6 leftover only
     PA9 LCD RST (not USB VBUS)
+    PE2 LCD CS
     register-level timers, no HAL
 
 

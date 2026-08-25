@@ -107,6 +107,8 @@ void pinInitAll(void)
 	pinInit(SPI3_LCD_RST);
 	pinInit(SPI3_LCD_SCK);
 	pinInit(SPI3_LCD_MOSI);
+	/* F407 TIM1/axis/PWM macros in PinOut.h are not inited here.
+	   TIM8 PC6/PC7 conflicts with USART6. Wait for pin confirmation. */
 }
 
 void pinClear(pinType pin)
