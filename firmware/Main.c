@@ -5,14 +5,20 @@
 ////////////////////////////////////////////////////////////////////////////////
 //
 // Purpose: Bring-up, SysTick slice dispatcher, and foreground display loop.
-//          Move ROBO25 main() sections here one block at a time (UART, CAN,
-//          USB, motors, ...) after their modules compile.
+//          Move ROBO25 main() sections here one block at a time (COMM, CAN,
+//          motors, ...) after their modules compile.
 //
 ////////////////////////////////////////////////////////////////////////////////
 
 #include "Main.h"
 
-globalStruct _gs;
+uint32_t SliceCnt;
+uint32_t tickCount;
+uint32_t SliceOffset;
+uint16_t TaskTime[32];
+volatile uint32_t milliseconds;
+uint8_t  heartbeatState;
+uint8_t  heartbeatCount;
 uint32_t HeartBeat = 0;
 int _heartbeatRateControl = HEARTBEAT_MODE_NORMAL;
 pinType HEARTBEAT_PIN = PIN_UNDEFINED;
@@ -20,45 +26,66 @@ SPI_LCD_HandleTypeDef LCDSpi1;
 
 void processEverySlice(void)
 {
-	_gs._sliceCnt++;
+}
+
+static void Init_TIM6(void)
+{
+	uint32_t timclk;
+
+#if defined(STM32H743xx)
+	timclk = 200000000u;
+	RCC->APB1LENR |= RCC_APB1LENR_TIM6EN;
+	(void)RCC->APB1LENR;
+#else
+	timclk = 84000000u;
+	RCC->APB1ENR |= RCC_APB1ENR_TIM6EN;
+	(void)RCC->APB1ENR;
+#endif
+
+	TIM6->CR1 = 0;
+	TIM6->PSC = (timclk / 1000000u) - 1u;
+	TIM6->ARR = 0xFFFFu;
+	TIM6->EGR = TIM_EGR_UG;
+	TIM6->CNT = 0;
+	TIM6->CR1 = TIM_CR1_CEN;
 }
 
 void SysTick_Handler(void)
 {
 	processEverySlice();
-	if (++_gs._ctrlIndex[HZ_1000] == NUM_1000HZ)
+	TIM6->CNT = 0;
+
+	SliceCnt++;
+	tickCount++;
+	if ((SliceCnt & 7u) == 0u)
+		milliseconds++;
+
+	SliceOffset = SliceCnt & 0x0007u;
+	if (SliceOffset)
+		F1000HZ[SliceOffset]();
+	else if (SliceCnt & 0x0038u)
 	{
-		_gs._ctrlIndex[HZ_1000] = 0;
-		if (++_gs._ctrlIndex[HZ_100] == NUM_100HZ)
-		{
-			_gs._ctrlIndex[HZ_100] = 0;
-			if (++_gs._ctrlIndex[HZ_10] == NUM_10HZ)
-			{
-				_gs._ctrlIndex[HZ_10] = 0;
-				if (++_gs._ctrlIndex[HZ_1] == NUM_1HZ)
-				{
-					_gs._ctrlIndex[HZ_1] = 0;
-				}
-				_gs._sliceNum = _gs._ctrlIndex[HZ_1] * 1000u;
-				F1HZ[_gs._ctrlIndex[HZ_1]]();
-			}
-			else
-			{
-				_gs._sliceNum = _gs._ctrlIndex[HZ_10] * 100u;
-				F10HZ[_gs._ctrlIndex[HZ_10]]();
-			}
-		}
-		else
-		{
-			_gs._sliceNum = _gs._ctrlIndex[HZ_100] * 10u;
-			F100HZ[_gs._ctrlIndex[HZ_100]]();
-		}
+		SliceOffset = (SliceCnt >> 3) & 0x0007u;
+		F100HZ[SliceOffset]();
+		SliceOffset += 8u;
+	}
+	else if (SliceCnt & 0x01C0u)
+	{
+		SliceOffset = (SliceCnt >> 6) & 0x0007u;
+		F10HZ[SliceOffset]();
+		SliceOffset += 16u;
 	}
 	else
 	{
-		_gs._sliceNum = _gs._ctrlIndex[HZ_1000];
-		F1000HZ[_gs._ctrlIndex[HZ_1000]]();
+		SliceOffset = (SliceCnt >> 9) & 0x0007u;
+		F1HZ[SliceOffset]();
+		SliceOffset += 24u;
 	}
+
+	if (TIM6->CNT > TaskTime[SliceOffset])
+		TaskTime[SliceOffset] = (uint16_t)TIM6->CNT;
+
+	ProcessSliceLeftover();
 }
 
 void Crash_Handler(char *source)
@@ -95,15 +122,31 @@ int main(void)
 	}
 
 	_heartbeatRateControl = HEARTBEAT_MODE_NORMAL;
+
+	Init_ADC();
+	Start_ADC();
+	InitSerialBuffers();
+	Init_TIM6();
+
 	SysTick_Config(SystemCoreClock / SYSTICKS_PER_SECOND);
 	NVIC_SetPriority(SysTick_IRQn, (1u << __NVIC_PRIO_BITS) - 1u);
 
+	InitComHardware();
 	Init_Display(&LCDSpi1, LCD_SPI_PORT, COLOR_MODE_INVERT);
 
 	while (1)
 	{
 		switch (DisplayIndex)
 		{
+		case 0:
+			UpdateScreen(&LCDSpi1, LcdVarsTable);
+			break;
+		case 1:
+			UpdateScreen(&LCDSpi1, AdcValueTable);
+			break;
+		case 2:
+			UpdateScreen(&LCDSpi1, ComUsbTable);
+			break;
 		default:
 			UpdateScreen(&LCDSpi1, LcdVarsTable);
 			break;

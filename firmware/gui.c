@@ -150,8 +150,16 @@ void DrawChar(uint16_t X, uint16_t Y, uint8_t chr, uint16_t color)
 void DrawString(uint16_t X, uint16_t Y, char *str, uint16_t color)
 {
 	uint16_t x0 = X;
-	while ((*str <= '~') && (*str >= ' '))
+	uint16_t n;
+	char ch;
+
+	if (str == 0)
+		return;
+	for (n = 0; n < LCD_WIDTH; n++)
 	{
+		ch = str[n];
+		if ((ch < ' ') || (ch > '~'))
+			break;
 		if (X >= LCD_WIDTH)
 		{
 			X = x0;
@@ -159,8 +167,7 @@ void DrawString(uint16_t X, uint16_t Y, char *str, uint16_t color)
 		}
 		if (Y >= LCD_LINESIZE)
 			break;
-		DrawChar(X, Y, (uint8_t)*str, color);
+		DrawChar(X, Y, (uint8_t)ch, color);
 		X = (uint16_t)(X + GUI_FONT_SIZE / 2);
-		str++;
 	}
 }

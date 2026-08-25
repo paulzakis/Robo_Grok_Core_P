@@ -8,13 +8,13 @@
 ////////////////////////////////////////////////////////////////////////////////
 //
 // Purpose: Variable tables the display formatter walks. Same LcdVariableInfo
-//          layout as ROBO25 so existing tables can be pasted in.
+//          layout as ROBO25. Multiple pages; analog is the last screen.
 //
 ////////////////////////////////////////////////////////////////////////////////
 
 #include <stdint.h>
 
-#define NUMBER_OF_DISPLAY_LISTS 1
+#define NUMBER_OF_DISPLAY_LISTS 3
 
 typedef enum {
 	FUNC_INT,
@@ -26,7 +26,9 @@ typedef enum {
 	FUNC_HEX32,
 	FUNC_TITLE,
 	FUNC_ASCII,
-	FUNC_BOOLEAN
+	FUNC_BOOLEAN,
+	FUNC_MOTOR_STATUS,
+	FUNC_BUFFER_STATUS
 } DISPLAYFUNCTYPE;
 
 typedef struct {
@@ -38,6 +40,15 @@ typedef struct {
 	uint32_t        Offset;
 } LcdVariableInfo;
 
+/* Same idea as ROBO25 MotorStatusStruct: one row reads a small status object. */
+typedef struct {
+	int *head;
+	int *tail;
+	int *available;
+} BufferStatusStruct;
+
 extern LcdVariableInfo LcdVarsTable[];
+extern LcdVariableInfo AdcValueTable[];
+extern LcdVariableInfo ComUsbTable[];
 
 #endif

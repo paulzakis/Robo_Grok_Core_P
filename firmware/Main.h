@@ -7,7 +7,7 @@
 //
 ////////////////////////////////////////////////////////////////////////////////
 //
-// Purpose: Project-wide types, the slice scheduler globals, and the includes
+// Purpose: Project-wide types, scheduler variables, and the includes
 //          every module needs. Keep this file small. Peripheral-specific
 //          headers belong with those modules and are included from there.
 //
@@ -37,6 +37,8 @@
 #include "RevisionHistory.h"
 #include "PinOut.h"
 #include "Taskmanager.h"
+#include "adc.h"
+#include "Serial.h"
 #include "display.h"
 #include "displayList.h"
 
@@ -57,10 +59,10 @@ enum {
 };
 
 #define NUM_1000HZ              8
-#define NUM_100HZ               10
-#define NUM_10HZ                10
-#define NUM_1HZ                 10
-#define SYSTICKS_PER_SECOND     (NUM_1000HZ * NUM_100HZ * NUM_10HZ * NUM_1HZ)
+#define NUM_100HZ               8
+#define NUM_10HZ                8
+#define NUM_1HZ                 8
+#define SYSTICKS_PER_SECOND     8000u
 
 #define HEARTBEAT_MODE_BOOT         5
 #define HEARTBEAT_MODE_ABORT        10
@@ -69,18 +71,13 @@ enum {
 
 #define LCD_SPI_PORT                3
 
-typedef struct {
-	uint8_t  _ctrlIndex[HZ_LEVELS];
-	uint32_t _sliceCnt;
-	uint32_t _sliceNum;
-	uint32_t _milliseconds;
-	struct {
-		uint8_t heartbeatState;
-		uint8_t heartbeatCount;
-	} _led;
-} globalStruct;
-
-extern globalStruct _gs;
+extern uint32_t SliceCnt;
+extern uint32_t tickCount;
+extern uint32_t SliceOffset;
+extern uint16_t TaskTime[32];
+extern volatile uint32_t milliseconds;
+extern uint8_t  heartbeatState;
+extern uint8_t  heartbeatCount;
 extern uint32_t HeartBeat;
 extern int _heartbeatRateControl;
 extern pinType HEARTBEAT_PIN;

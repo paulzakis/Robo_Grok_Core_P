@@ -68,7 +68,7 @@
 
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='F407|VisualGDB'">
     <ClCompile>
-      <AdditionalIncludeDirectories>.;bsp/cmsis/Include;bsp/stm32f407/Include;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>.;tinyusb/src;bsp/cmsis/Include;bsp/stm32f407/Include;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>DEBUG=1;STM32F407xx;%(ClCompile.PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
@@ -80,7 +80,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='F407_Release|VisualGDB'">
     <ClCompile>
-      <AdditionalIncludeDirectories>.;bsp/cmsis/Include;bsp/stm32f407/Include;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>.;tinyusb/src;bsp/cmsis/Include;bsp/stm32f407/Include;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>DEBUG=0;STM32F407xx;%(ClCompile.PreprocessorDefinitions)</PreprocessorDefinitions>
       <Optimization>O2</Optimization>
     </ClCompile>
@@ -93,7 +93,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='H743|VisualGDB'">
     <ClCompile>
-      <AdditionalIncludeDirectories>.;bsp/cmsis/Include;bsp/stm32h743/Include;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>.;tinyusb/src;bsp/cmsis/Include;bsp/stm32h743/Include;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>DEBUG=1;STM32H743xx;%(ClCompile.PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
@@ -105,7 +105,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='H743_Release|VisualGDB'">
     <ClCompile>
-      <AdditionalIncludeDirectories>.;bsp/cmsis/Include;bsp/stm32h743/Include;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>.;tinyusb/src;bsp/cmsis/Include;bsp/stm32h743/Include;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>DEBUG=0;STM32H743xx;%(ClCompile.PreprocessorDefinitions)</PreprocessorDefinitions>
       <Optimization>O2</Optimization>
     </ClCompile>
@@ -121,6 +121,17 @@
     <ClCompile Include="Main.c" />
     <ClCompile Include="Taskmanager.c" />
     <ClCompile Include="PinOut.c" />
+    <ClCompile Include="adc.c" />
+    <ClCompile Include="adc_table.c" />
+    <ClCompile Include="Serial.c" />
+    <ClCompile Include="usb_otg_cdc.c" />
+    <ClCompile Include="usb_descriptors.c" />
+    <ClCompile Include="tinyusb\src\tusb.c" />
+    <ClCompile Include="tinyusb\src\common\tusb_fifo.c" />
+    <ClCompile Include="tinyusb\src\device\usbd.c" />
+    <ClCompile Include="tinyusb\src\device\usbd_control.c" />
+    <ClCompile Include="tinyusb\src\class\cdc\cdc_device.c" />
+    <ClCompile Include="tinyusb\src\portable\synopsys\dwc2\dcd_dwc2.c" />
     <ClCompile Include="display.c" />
     <ClCompile Include="displayList.c" />
     <ClCompile Include="lcdspi.c" />
@@ -146,6 +157,11 @@
     <ClInclude Include="Main.h" />
     <ClInclude Include="Taskmanager.h" />
     <ClInclude Include="PinOut.h" />
+    <ClInclude Include="adc.h" />
+    <ClInclude Include="adc_table.h" />
+    <ClInclude Include="Serial.h" />
+    <ClInclude Include="usb_otg_cdc.h" />
+    <ClInclude Include="tusb_config.h" />
     <ClInclude Include="display.h" />
     <ClInclude Include="displayList.h" />
     <ClInclude Include="lcdspi.h" />

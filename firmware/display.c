@@ -17,7 +17,7 @@
 #include "colortables.h"
 #include "LcdDefinitions.h"
 
-int DisplayIndex = 0;
+int DisplayIndex = 2; /* USB COM0 page; 0x07 on USB RX advances it */
 
 static void WriteGuiBuffer(int row)
 {
@@ -33,12 +33,83 @@ static void Format_Int32(void *info, uint16_t *colorTable)
 	DrawString(VALUE_POS, PADDING, strTempVal, colorTable[varInfo->Color_2]);
 }
 
+static void Format_Hex32(void *info, uint16_t *colorTable)
+{
+	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
+	char strTempVal[40];
+	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
+	sprintf(strTempVal, "%08X ", (unsigned)(*((uint32_t *)varInfo->VariablePointer)));
+	DrawString(VALUE_POS, PADDING, strTempVal, colorTable[varInfo->Color_2]);
+}
+
+static void Format_Int16(void *info, uint16_t *colorTable)
+{
+	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
+	char strTempVal[40];
+	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
+	sprintf(strTempVal, "%d ", (int)(*((uint16_t *)varInfo->VariablePointer)));
+	DrawString(VALUE_POS, PADDING, strTempVal, colorTable[varInfo->Color_2]);
+}
+
+static void Format_Float3_3(void *info, uint16_t *colorTable)
+{
+	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
+	char strTempVal[40];
+	float v = *((float *)varInfo->VariablePointer);
+	int ip;
+	int frac;
+	int neg = 0;
+
+	if (v < 0.0f)
+	{
+		neg = 1;
+		v = -v;
+	}
+	ip = (int)v;
+	frac = (int)((v - (float)ip) * 1000.0f + 0.5f);
+	if (frac >= 1000)
+	{
+		ip++;
+		frac = 0;
+	}
+	if (neg)
+		sprintf(strTempVal, "-%d.%03d ", ip, frac);
+	else
+		sprintf(strTempVal, "%d.%03d ", ip, frac);
+	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
+	DrawString(VALUE_POS, PADDING, strTempVal, colorTable[varInfo->Color_2]);
+}
+
 static void Format_Title(void *info, uint16_t *colorTable)
 {
 	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
 	DrawString(30, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
 	DrawHLine(0, 20, LCD_LINESIZE / 2, colorTable[varInfo->Color_2]);
 	DrawHLine((uint16_t)(LCD_WIDTH - 20), LCD_WIDTH - 1, LCD_LINESIZE / 2, colorTable[varInfo->Color_2]);
+}
+
+/* Same pattern as ROBO25 Format_MotorStatus: label plus a packed status object. */
+static void Format_BufferStatus(void *info, uint16_t *colorTable)
+{
+	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
+	BufferStatusStruct *buf = (BufferStatusStruct *)varInfo->VariablePointer;
+	char strTempVal[40];
+	int head = 0;
+	int tail = 0;
+	int avail = 0;
+
+	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
+	if (buf != 0)
+	{
+		if (buf->head != 0)
+			head = *buf->head;
+		if (buf->tail != 0)
+			tail = *buf->tail;
+		if (buf->available != 0)
+			avail = *buf->available;
+	}
+	sprintf(strTempVal, "H:%d T:%d A:%d", head, tail, avail);
+	DrawString(VALUE_POS, PADDING, strTempVal, colorTable[varInfo->Color_2]);
 }
 
 void UpdateScreen(SPI_LCD_HandleTypeDef *LcdHandler, LcdVariableInfo *table)
@@ -65,6 +136,18 @@ void UpdateScreen(SPI_LCD_HandleTypeDef *LcdHandler, LcdVariableInfo *table)
 			case FUNC_INT32:
 				Format_Int32(&table[row], colorTable);
 				break;
+			case FUNC_HEX32:
+				Format_Hex32(&table[row], colorTable);
+				break;
+			case FUNC_INT16:
+				Format_Int16(&table[row], colorTable);
+				break;
+			case FUNC_FLOAT:
+				Format_Float3_3(&table[row], colorTable);
+				break;
+			case FUNC_BUFFER_STATUS:
+				Format_BufferStatus(&table[row], colorTable);
+				break;
 			default:
 				break;
 			}
@@ -78,7 +161,8 @@ void UpdateScreen(SPI_LCD_HandleTypeDef *LcdHandler, LcdVariableInfo *table)
 
 void DisplayIndexIncrement(void)
 {
-	if (++DisplayIndex >= NUMBER_OF_DISPLAY_LISTS)
+	DisplayIndex++;
+	if (DisplayIndex >= NUMBER_OF_DISPLAY_LISTS)
 		DisplayIndex = 0;
 }
 

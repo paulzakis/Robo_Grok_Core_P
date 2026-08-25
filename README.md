@@ -24,7 +24,12 @@ firmware/
   Main.c / Main.h              entry, SysTick slice dispatcher
   Taskmanager.c / .h           1/10/100/1000 Hz tables (ROBO25 sizes)
   PinOut.c / .h                packed pin descriptors, register GPIO
-  display.c / .h               foreground UpdateScreen (LCD stub)
+  adc.c / .h                   ADC2 + circular DMA
+  adc_table.c / .h             ROBO25 channel map + RTD table
+  Serial.c / .h                Com[] rings, harvest, command wait
+  usb_otg_cdc.c / .h           Com[0] TinyUSB DWC2 CDC
+  tinyusb/                     vendored TinyUSB 0.17 (CDC + DWC2)
+  display.c / .h               foreground UpdateScreen
   displayList.c / .h           LcdVariableInfo pages
   RevisionHistory.h            version / HB_STRING
   sysmem.c                     newlib _sbrk
@@ -54,8 +59,11 @@ the HSI rate.
 - Vector table / `.data` / `.bss` (VisualGDB startup)
 - Clock tree
 - PC13 heartbeat LED (same pin as ROBO25 `HEARTBEAT`)
-- 8000 Hz SysTick slice dispatcher (`NUM_1000HZ=8`, tens = 10)
+- 8000 Hz binary slice dispatcher (`func_SystickCallback` style: `SliceCnt` bit masks). Tables are 8 deep. Unported work is `Spare`.
 - SPI3 ST7789 240x320 (`PC10` SCK, `PC12` MOSI, `PC11` RS, `PA9` RST, `PE2` CS). Screen shows `RGC_001`, heartbeat count, and `SysClk`.
+- ADC2 circular DMA scan of `PA2` (current sense 1), `PA3` (current sense 2), `PA4` (RTD). Input map is ROBO25 `AdcChannelTable` / `adcStruct`. Current sense `convAvg` is volts; RTD uses the 1K lookup table (°C). F407 uses IN2/IN3/IN4; H743 uses INP14/INP15/INP18.
+- COMM `Com[0]` is USB CDC (TinyUSB DWC2, `PA11`/`PA12`). F407 and H743 enumerate, ping `Test\n` when registered, and `0x07` on RX advances the LCD page. UART `Com[1..3]` is not started yet.
+- LCD RST stays `PA9` (not USB VBUS).
 
 ## How to move the next ROBO25 section
 
@@ -66,11 +74,9 @@ one slot in the `F1000HZ` / `F100HZ` / `F10HZ` / `F1HZ` tables.
 Suggested order:
 
 1. Paste pin `#define`s into `PinOut.h` and `pinInit(...)` lines into `pinInitAll()`.
-2. UART (`HardwareInit` + `Serial`) — register USART, no HAL.
-3. USB CDC (ROBO25 `usb_lib`, F4 OTG FS; H7 needs its own register port).
-4. CAN / FDCAN
-5. LCD SPI + ST7789 + the rest of `display.c`
-6. ADC, timers, motion
+2. UART `Com[1..3]` (DMA RX into the same rings as USB).
+3. CAN / FDCAN
+4. Timers, motion
 
 Do not bring `cmsis_lib` (`stm32f4xx_gpio.c` and friends) or any
 `stm32*_hal_*.c`. GPIO, RCC, and later USART/TIM should stay register writes
@@ -84,5 +90,5 @@ and add board pins in `PinOut.h`. Keep the four VisualGDB configurations.
 ## License notes
 
 `bsp/cmsis` and `bsp/stm32f407|h743/Include` are ST / ARM CMSIS files and keep
-their original copyright. Application sources in `firmware/*.c` are the
-project template.
+their original copyright. `firmware/tinyusb` is TinyUSB (MIT). Application
+sources in `firmware/*.c` are the project template.

@@ -120,6 +120,14 @@ SECTIONS
 		PROVIDE(__bss_end__ = _ebss);
 	} > SRAM
 
+	/* DMA-capable SRAM only (not CCM). 32-byte align for future H7-style cache ops. */
+	.dma_buffers (NOLOAD) :
+	{
+		. = ALIGN(32);
+		KEEP(*(.dma_buffers .dma_buffers.*))
+		. = ALIGN(32);
+	} > SRAM
+
 	PROVIDE(end = .);
 	PROVIDE(_end = .);
 

@@ -10,12 +10,31 @@
     <Filter Include="BSP_H743">
       <UniqueIdentifier>{1A2B3C4D-7777-8888-9999-AAAA00001111}</UniqueIdentifier>
     </Filter>
+    <Filter Include="tinyusb">
+      <UniqueIdentifier>{A1B2C3D4-1111-2222-3333-444455556666}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Main.c"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="Taskmanager.c"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="PinOut.c"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="adc.c"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="adc_table.c"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="Serial.c"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="usb_otg_cdc.c"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="usb_descriptors.c"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="tinyusb\src\tusb.c"><Filter>tinyusb</Filter></ClCompile>
+    <ClCompile Include="tinyusb\src\common\tusb_fifo.c"><Filter>tinyusb</Filter></ClCompile>
+    <ClCompile Include="tinyusb\src\device\usbd.c"><Filter>tinyusb</Filter></ClCompile>
+    <ClCompile Include="tinyusb\src\device\usbd_control.c"><Filter>tinyusb</Filter></ClCompile>
+    <ClCompile Include="tinyusb\src\class\cdc\cdc_device.c"><Filter>tinyusb</Filter></ClCompile>
+    <ClCompile Include="tinyusb\src\portable\synopsys\dwc2\dcd_dwc2.c"><Filter>tinyusb</Filter></ClCompile>
     <ClCompile Include="display.c"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="lcdspi.c"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="st7789.c"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="gui.c"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="colortables.c"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="font16.c"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="displayList.c"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="sysmem.c"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="bsp\stm32f407\startup_stm32f407xx.c"><Filter>BSP_F407</Filter></ClCompile>
@@ -27,7 +46,18 @@
     <ClInclude Include="Main.h"><Filter>Source</Filter></ClInclude>
     <ClInclude Include="Taskmanager.h"><Filter>Source</Filter></ClInclude>
     <ClInclude Include="PinOut.h"><Filter>Source</Filter></ClInclude>
+    <ClInclude Include="adc.h"><Filter>Source</Filter></ClInclude>
+    <ClInclude Include="adc_table.h"><Filter>Source</Filter></ClInclude>
+    <ClInclude Include="Serial.h"><Filter>Source</Filter></ClInclude>
+    <ClInclude Include="usb_otg_cdc.h"><Filter>Source</Filter></ClInclude>
+    <ClInclude Include="tusb_config.h"><Filter>Source</Filter></ClInclude>
     <ClInclude Include="display.h"><Filter>Source</Filter></ClInclude>
+    <ClInclude Include="lcdspi.h"><Filter>Source</Filter></ClInclude>
+    <ClInclude Include="st7789.h"><Filter>Source</Filter></ClInclude>
+    <ClInclude Include="gui.h"><Filter>Source</Filter></ClInclude>
+    <ClInclude Include="colortables.h"><Filter>Source</Filter></ClInclude>
+    <ClInclude Include="LcdDefinitions.h"><Filter>Source</Filter></ClInclude>
+    <ClInclude Include="font16.h"><Filter>Source</Filter></ClInclude>
     <ClInclude Include="displayList.h"><Filter>Source</Filter></ClInclude>
     <ClInclude Include="RevisionHistory.h"><Filter>Source</Filter></ClInclude>
   </ItemGroup>

@@ -1,0 +1,240 @@
+////////////////////////////////////////////////////////////////////////////////
+//
+// File:    usb_otg_cdc.c
+//
+////////////////////////////////////////////////////////////////////////////////
+//
+// Purpose: COMM Hardware Access Layer for Com[0] using TinyUSB DWC2 CDC.
+//          Runtime is non-blocking. F100HZ calls UsbCdc_Service() which
+//          runs tud_task_ext(0) and ComHw_PushRx() into Com[0].RxBuffer.
+//          IRQ only queues events. Blocking waits only in InitUsbCdc().
+//
+////////////////////////////////////////////////////////////////////////////////
+
+#include "Main.h"
+#include "usb_otg_cdc.h"
+#include "tusb.h"
+
+uint32_t UsbCdcConfigured;
+uint32_t UsbGsnpsid;
+uint32_t UsbGccfg;
+uint32_t UsbIrqCount;
+
+void OTG_FS_IRQHandler(void)
+{
+	UsbIrqCount++;
+	tud_int_handler(0);
+}
+
+static void usb_clock_pins(void)
+{
+	uint32_t n;
+
+	pinInit(PIN_USB_DM);
+	pinInit(PIN_USB_DP);
+
+#if defined(STM32H743xx)
+	/* VDD33USB is supplied from the board 3.3 V. Detector only; USBREGEN
+	   is the 5 V->3.3 V PHY regulator and is not used in FS (AN2606). */
+	PWR->CR3 &= ~PWR_CR3_USBREGEN;
+	PWR->CR3 |= PWR_CR3_USB33DEN;
+	for (n = 0; n < 100000u; n++)
+	{
+		if (PWR->CR3 & PWR_CR3_USB33RDY)
+			break;
+	}
+
+	SYSCFG->CCCSR |= SYSCFG_CCCSR_EN;
+
+	/* PLL3: HSE 8 MHz / M=1 * N=24 / Q=4 = 48 MHz.
+	   Input 8 MHz (RGE 8-16), VCO 192 MHz (medium 150-420). */
+	RCC->CR &= ~RCC_CR_PLL3ON;
+	for (n = 0; n < 10000u; n++)
+	{
+		if ((RCC->CR & RCC_CR_PLL3RDY) == 0u)
+			break;
+	}
+	RCC->PLLCKSELR = (RCC->PLLCKSELR & ~RCC_PLLCKSELR_DIVM3_Msk)
+		| (1u << RCC_PLLCKSELR_DIVM3_Pos);
+	RCC->PLLCFGR = (RCC->PLLCFGR
+		& ~(RCC_PLLCFGR_PLL3RGE | RCC_PLLCFGR_PLL3VCOSEL | RCC_PLLCFGR_PLL3FRACEN))
+		| RCC_PLLCFGR_DIVQ3EN
+		| RCC_PLLCFGR_PLL3VCOSEL
+		| RCC_PLLCFGR_PLL3RGE_3;
+	RCC->PLL3FRACR = 0;
+	RCC->PLL3DIVR = ((24u - 1u) << RCC_PLL3DIVR_N3_Pos)
+		| ((2u - 1u) << RCC_PLL3DIVR_P3_Pos)
+		| ((4u - 1u) << RCC_PLL3DIVR_Q3_Pos)
+		| ((2u - 1u) << RCC_PLL3DIVR_R3_Pos);
+	RCC->CR |= RCC_CR_PLL3ON;
+	for (n = 0; n < 100000u; n++)
+	{
+		if (RCC->CR & RCC_CR_PLL3RDY)
+			break;
+	}
+
+	RCC->CR |= RCC_CR_HSI48ON;
+	for (n = 0; n < 100000u; n++)
+	{
+		if (RCC->CR & RCC_CR_HSI48RDY)
+			break;
+	}
+
+	if (RCC->CR & RCC_CR_PLL3RDY)
+		RCC->D2CCIP2R = (RCC->D2CCIP2R & ~RCC_D2CCIP2R_USBSEL)
+			| RCC_D2CCIP2R_USBSEL_1; /* pll3_q = 48 MHz */
+	else
+		RCC->D2CCIP2R = (RCC->D2CCIP2R & ~RCC_D2CCIP2R_USBSEL)
+			| (3u << RCC_D2CCIP2R_USBSEL_Pos); /* HSI48 fallback */
+
+	RCC->AHB1ENR |= RCC_AHB1ENR_USB2OTGFSEN;
+	(void)RCC->AHB1ENR;
+	RCC->AHB1RSTR |= RCC_AHB1RSTR_USB2OTGFSRST;
+	for (n = 0; n < 100u; n++)
+		(void)RCC->AHB1RSTR;
+	RCC->AHB1RSTR &= ~RCC_AHB1RSTR_USB2OTGFSRST;
+	for (n = 0; n < 1000u; n++)
+		(void)RCC->AHB1ENR;
+#if defined(RCC_AHB1LPENR_USB2OTGFSULPILPEN)
+	RCC->AHB1LPENR &= ~RCC_AHB1LPENR_USB2OTGFSULPILPEN;
+#endif
+
+	RCC->APB1HENR |= RCC_APB1HENR_CRSEN;
+	(void)RCC->APB1HENR;
+	CRS->CFGR = (CRS->CFGR & ~CRS_CFGR_SYNCSRC) | CRS_CFGR_SYNCSRC_1;
+	CRS->CR |= CRS_CR_AUTOTRIMEN | CRS_CR_CEN;
+#else
+	(void)n;
+	RCC->AHB2ENR |= RCC_AHB2ENR_OTGFSEN;
+	(void)RCC->AHB2ENR;
+#endif
+}
+
+void InitUsbCdc(void)
+{
+	UsbCdcConfigured = 0;
+	UsbGsnpsid = 0;
+	UsbGccfg = 0;
+	UsbIrqCount = 0;
+	usb_clock_pins();
+	NVIC_SetPriority(OTG_FS_IRQn, 5u);
+	tud_init(BOARD_TUD_RHPORT);
+#if defined(STM32H743xx)
+	/* PA9 is LCD RST, not OTG_FS_VBUS. Disable analog VBUS detect and
+	   force B-session / VBUS-valid. Cube waits after FDMOD. */
+	USB_OTG_FS->GCCFG &= ~USB_OTG_GCCFG_VBDEN;
+	USB_OTG_FS->GOTGCTL |= USB_OTG_GOTGCTL_BVALOEN | USB_OTG_GOTGCTL_BVALOVAL
+		| USB_OTG_GOTGCTL_VBVALOEN | USB_OTG_GOTGCTL_VBVALOVAL;
+	WaitMsec(25u);
+#endif
+	UsbGsnpsid = *(volatile uint32_t *)((uint32_t)USB_OTG_FS + 0x40u);
+	UsbGccfg = USB_OTG_FS->GCCFG;
+}
+
+void UsbCdc_Service(void)
+{
+	uint8_t buf[64];
+	uint32_t n;
+	uint32_t i;
+	uint32_t room;
+	COMPORT *com = &Com[COM_USB];
+
+	/* timeout 0: return immediately if the event queue is empty. */
+	tud_task_ext(0, false);
+
+	UsbCdcConfigured = tud_mounted() ? 1u : 0u;
+	UsbGsnpsid = *(volatile uint32_t *)((uint32_t)USB_OTG_FS + 0x40u);
+	UsbGccfg = USB_OTG_FS->GCCFG;
+
+	/* Drain CDC RX into the COMM raw ring. Bounded: 4 x 64 = 256 bytes.
+	   0x07 is a page command: consume it, do not leave it in RxBuffer. */
+	for (i = 0; i < 4u; i++)
+	{
+		uint8_t kept[64];
+		uint16_t nk = 0;
+		uint32_t k;
+
+		n = tud_cdc_available();
+		if (n == 0u)
+			break;
+		if (n > sizeof(buf))
+			n = sizeof(buf);
+		n = tud_cdc_read(buf, n);
+		if (n == 0u)
+			break;
+		for (k = 0; k < n; k++)
+		{
+			if (buf[k] == 0x07u)
+				DisplayIndexIncrement();
+			else
+				kept[nk++] = buf[k];
+		}
+		if (nk)
+			ComHw_PushRx(com, kept, nk);
+	}
+
+	if (!tud_ready())
+		return;
+
+	room = tud_cdc_write_available();
+	if (room > sizeof(buf))
+		room = sizeof(buf);
+
+	n = 0;
+	if (com->AcksWaiting && (room > 0u))
+	{
+		buf[n++] = (uint8_t)ASCII_ACK;
+		com->AcksWaiting--;
+	}
+	if ((com->TxBuffer.buffer != 0) && (n < room))
+	{
+		for (i = n; i < room; i++)
+		{
+			if (com->TxBuffer.Head == com->TxBuffer.Tail)
+				break;
+			buf[i] = com->TxBuffer.buffer[com->TxBuffer.Tail];
+			com->TxBuffer.Tail++;
+			com->TxBuffer.Tail &= (uint16_t)(com->TxBuffer.Buffer_Size - 1u);
+			n++;
+			com->NumberOfCharactersSent++;
+		}
+	}
+	if (n)
+	{
+		uint32_t wr = tud_cdc_write(buf, n);
+		if (wr < n)
+		{
+			/* Put unsent bytes back so UsbTx only counts what USB accepted. */
+			com->TxBuffer.Tail = (uint16_t)((com->TxBuffer.Tail + com->TxBuffer.Buffer_Size - (n - wr))
+				& (com->TxBuffer.Buffer_Size - 1u));
+			com->NumberOfCharactersSent -= (n - wr);
+		}
+	}
+	(void)tud_cdc_write_flush();
+}
+
+void PingUsb(void)
+{
+	/* Many terminals never assert DTR, so tud_cdc_connected() stays 0 after
+	   enumeration. Ping on registered/mounted (UsbCdcConfigured). */
+	if (UsbCdcConfigured == 0u)
+		return;
+	AddSerialStringToBuffer(&Com[COM_USB].TxBuffer, "Test\n");
+}
+
+void UsbCdc_TryTx(COMPORT *com)
+{
+	(void)com;
+}
+
+void ComHw_TryTx(COMPORT *com)
+{
+	(void)com;
+}
+
+void InitComHardware(void)
+{
+	Com[COM_USB].HwKind = COM_HW_USB;
+	MasterCommPort = &Com[COM_USB];
+	InitUsbCdc();
+}

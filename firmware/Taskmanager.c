@@ -4,35 +4,56 @@
 //
 ////////////////////////////////////////////////////////////////////////////////
 //
-// Purpose: 8000 Hz SysTick slice tables (same sizes as ROBO25 so loop timing
-//          stays 1/10/100/1000 Hz). Unused slots call ohNoMrBill until the
-//          matching ROBO25 section is moved over.
+// Purpose: Binary slice tables (8/8/8/8). Slot 0 of F1000HZ is skipped by
+//          SysTick_Handler (that tick runs the next slower table). Unported
+//          work is Spare with the original name in a comment.
 //
 ////////////////////////////////////////////////////////////////////////////////
 
 #include "Main.h"
+#include "usb_otg_cdc.h"
 
-void ohNoMrBill(void)
+void Spare(void)
 {
 }
 
-void loop_1000Hz_simple_work(void)
+/* Wait on the slice millisecond count. Do not touch SysTick LOAD/CTRL.
+   Outer/inner are both bounded so a dead tick cannot hang forever. */
+void WaitMsec(uint32_t ms)
 {
-	_gs._milliseconds++;
-}
+	uint32_t i;
+	uint32_t spin;
+	uint32_t start;
+	uint32_t spinsPerMs;
 
-void loop_100Hz_simple_work(void)
-{
-	if (++_gs._led.heartbeatCount >= (uint8_t)_heartbeatRateControl)
+	if (ms == 0u)
+		return;
+	if (ms > 10000u)
+		ms = 10000u;
+
+	start = milliseconds;
+	spinsPerMs = SystemCoreClock / 1000u;
+	if (spinsPerMs == 0u)
+		spinsPerMs = 1u;
+
+	for (i = 0; i < (ms + 1u); i++)
 	{
-		_gs._led.heartbeatCount = 0;
-		_gs._led.heartbeatState ^= 1u;
-		pinWrite(HEARTBEAT_PIN, _gs._led.heartbeatState);
+		for (spin = 0; spin < spinsPerMs; spin++)
+		{
+			if ((milliseconds - start) >= ms)
+				return;
+		}
 	}
 }
 
-void loop_10Hz_simple_work(void)
+void BlinkHeartBeat(void)
 {
+	if (++heartbeatCount >= (uint8_t)_heartbeatRateControl)
+	{
+		heartbeatCount = 0;
+		heartbeatState ^= 1u;
+		pinWrite(HEARTBEAT_PIN, heartbeatState);
+	}
 }
 
 void loop_1Hz_simple_work(void)
@@ -42,54 +63,48 @@ void loop_1Hz_simple_work(void)
 
 const PFUNC F1000HZ[NUM_1000HZ] =
 {
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	loop_1000Hz_simple_work,
+	Spare, /* slot 0: next slower table — never called */
+	Spare,
+	Spare, /* CheckCanRxMessages */
+	ProcessWaitingCommands, /* one complete line -> AcksWaiting */
+	Spare, /* ProcessCanRxMessage */
+	Spare,
+	Spare,
+	Spare, /* ProcessCanTxMessage */
 };
 
 const PFUNC F100HZ[NUM_100HZ] =
 {
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	loop_100Hz_simple_work,
+	Spare, /* slot 0: next slower table — never called */
+	UsbCdc_Service, /* TinyUSB + ComHw_PushRx into Com[0].RxBuffer */
+	Spare, /* ProcessCanTxMessage */
+	Spare, /* Set420Out_ReadCntrlFreq */
+	Spare, /* Latch420maOutPut */
+	Spare, /* ProcessCanTxMessage / amplifier_measure_frequency */
+	ProcessRawADC_Data,
+	BlinkHeartBeat,
 };
 
 const PFUNC F10HZ[NUM_10HZ] =
 {
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	loop_10Hz_simple_work,
+	Spare,
+	Spare, /* SubTaskBusExtendedMessageProcessor */
+	Spare, /* CheckUserSwitches */
+	Spare, /* SendProcessProgrammingBuffer */
+	Spare, /* Tunning_Process_Troll */
+	Spare, /* AckWatchDog / SendChannelStatus */
+	Spare, /* MegStateControl */
+	Spare, /* SendDiagnosticBuffer */
 };
 
 const PFUNC F1HZ[NUM_1HZ] =
 {
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
-	ohNoMrBill,
+	Spare,
+	PingUsb, /* 1 Hz: "Test\\n" if USB is registered */
+	Spare, /* adjustPowerReadings */
+	Spare, /* amplifier_set_can_address */
+	Spare, /* amplifier_timer_countdown */
+	Spare, /* SendChannelStatus */
+	Spare,
 	loop_1Hz_simple_work,
 };

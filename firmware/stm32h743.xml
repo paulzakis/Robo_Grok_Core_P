@@ -26,6 +26,7 @@
       </PreprocessorMacros>
       <IncludeDirectories>
         <string>.</string>
+        <string>tinyusb/src</string>
         <string>bsp/cmsis/Include</string>
         <string>bsp/stm32h743/Include</string>
       </IncludeDirectories>

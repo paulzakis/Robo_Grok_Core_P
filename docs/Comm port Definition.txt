@@ -1,0 +1,168 @@
+Robo_Grok_Core — COMM port definition
+=====================================
+
+Objects, rings, leftover harvest, and command-wait signaling are in
+firmware/Serial.h and Serial.c. The Hardware Access Layer (HAL) for USB is
+firmware/usb_otg_cdc.c. UART HAL is next.
+
+One COMPORT type, accessed as Com[n]. Matching byte tables use the same index.
+USB (now) and UART DMA (later) only write Com[n].RxBuffer. A leftover-slice
+task then walks that ring by pointer, e.g. HarvestDmaRx(&Com[0]) — that is
+ProcessRxChars.
+
+
+Ports
+-----
+  Index     Name      Hardware
+  Com[0]    USB       USB OTG FS CDC-ACM  (attached now)
+  Com[1]    USART1    UART DMA into RxBuffer  (not attached yet)
+  Com[2]    USART2    same
+  Com[3]    USART3    same
+
+  MasterCommPort = &Com[COM_USB]  (Com[0])
+  Com[0].HwKind  = COM_HW_USB
+
+  enum {
+      COM_USB   = 0,
+      COM_UART1 = 1,
+      COM_UART2 = 2,
+      COM_UART3 = 3,
+      NUM_COM_PORTS = 4
+  };
+
+
+Byte allocation (one set per n)
+-------------------------------
+  Array                         Size    Section
+  Rx_Buffer[n]                  4K      .dma_buffers
+  Tx_Buffer[n]                  1K      .dma_buffers
+  RxUrgentCommand_Buffer[n]     1K      .dma_buffers
+  Command_Buffer[n]             1K      BSS (CPU parse, not DMA)
+
+  .dma_buffers:
+    F407  SRAM      0x20000000  (not CCM)
+    H743  AXI SRAM  0x24000000  (not DTCM)
+    32-byte aligned so H7 D-cache invalidate/clean is legal.
+
+  Wrap is always:
+    Head/Tail &= (Buffer_Size - 1)
+  Sizes are powers of two.
+
+
+ComBuffer (every ring)
+----------------------
+  typedef struct {
+      uint8_t  *buffer;          /* points at the byte array above */
+      uint32_t  Buffer_Size;     /* 4K or 1K */
+      uint16_t  Head;            /* producer index */
+      uint16_t  Tail;            /* consumer index */
+      uint16_t  RxLineCount;     /* EOL count on command rings */
+      uint16_t  HeadRoom;        /* reserved (flow control later) */
+      uint32_t  CommandWaiting;  /* complete lines on CommandBuffer */
+  } ComBuffer;
+
+  Who moves Head / Tail
+
+    Ring                    Head                         Tail
+    RxBuffer                DMA (Buffer_Size - NDTR)     HarvestDmaRx / ProcessRxChars
+    CommandBuffer           harvest copies ASCII/EOL     command parser (later)
+    RxUrgentCommandBuffer   harvest if UrgentFlag        urgent parser (later)
+    TxBuffer                AddSerial*ToBuffer           leftover TX (later)
+
+
+COMPORT
+-------
+  typedef struct {
+      USART_TypeDef *UartHandler;        /* 0 until UART is attached */
+      DMA_Stream_TypeDef *DmaRxStream;   /* 0 until DMA is attached; NDTR = head */
+      ComBuffer      RxBuffer;           /* first stream: DMA raw */
+      ComBuffer      CommandBuffer;      /* parsed ASCII lines, 1K */
+      ComBuffer      RxUrgentCommandBuffer;
+      ComBuffer      TxBuffer;
+      uint32_t       UrgentFlag;         /* harvest target = urgent vs command */
+      uint32_t       AcksWaiting;        /* host ACKs to send */
+      uint32_t       NumberOfCharactersSent;
+      uint32_t       NumberOfCharactersReceived;
+      ComPortType    ComType;
+      ComHwType      HwKind;                 /* COM_HW_USB on Com[0] */
+  } COMPORT;
+
+  extern COMPORT Com[NUM_COM_PORTS];
+
+
+Hardware Access Layer
+---------------------
+  Same Com[n].RxBuffer / TxBuffer regardless of USB vs UART.
+
+  USB (Com[0], TinyUSB DWC2 CDC)
+    firmware/tinyusb  — TinyUSB device stack, Synopsys DWC2 driver, CDC-ACM.
+    ROBO25/Meg407 usb_lib (ST 2012 OTG stack) failed to enumerate; TinyUSB is
+    the maintained no-HAL replacement used on F4 and H7.
+    PA11 DM / PA12 DP, AF10. VID 0x0483  PID 0x5740, IAD CDC.
+    F407: PLL Q=7 -> 48 MHz, GCCFG NOVBUSSENS.
+    H743: HSI48 + USBSEL=3, USB2 OTG FS FIFO 1280 bytes, GOTGCTL BVALO, CRS.
+    InitComHardware() -> tud_init(0). Foreground UsbCdc_Service() runs tud_task()
+    and copies CDC RX/TX into Com[0] rings. OTG_FS_IRQHandler -> tud_int_handler.
+
+  UART (Com[1..3], not attached yet)
+    Circular DMA into RxBuffer; leftover update_dma_head() uses NDTR.
+    ComHw_TryTx will write USART TDR when TXE (caller already checks).
+
+
+Data flow
+---------
+  USB FIFO copy  or  UART DMA
+          |
+          v
+  Com[n].RxBuffer                 (4K; USB: CPU Head, UART: NDTR Head)
+          |
+          |  leftover slice, TIM6 < 80 us
+          |  HarvestDmaRx(&Com[n])     // ProcessRxChars
+          v
+    ch >= 0x1F   -->  CommandBuffer (or Urgent if UrgentFlag)
+    0x0A / 0x0D  -->  CommandBuffer + CommandWaiting++
+    other < 0x1F -->  dropped (key chars, later)
+          |
+          v
+  if (Com[0].CommandBuffer.CommandWaiting)
+          ProcessWaitingCommands()
+          // later: Parse(&Com[0].CommandBuffer)
+          AcksWaiting++
+          leftover ComHw_TryTx sends ASCII ACK (0x06)
+
+
+Call shape
+----------
+  HarvestDmaRx(&Com[0]);     /* leftover, if TIM6->CNT < 80 */
+
+  if (Com[0].CommandBuffer.CommandWaiting)
+      Parse(&Com[0].CommandBuffer);   /* not written yet */
+
+  PROCESS_MAX_CHARS_PER_SLICE is 50 (bounded for-loop, no blocking while).
+  SLICE_LEFTOVER_USEC is 80.
+
+  KEY_CHAR_LIMIT  0x1F
+  EOL_LF          0x0A
+  EOL_CR          0x0D
+  ASCII_ACK       6
+
+
+Init
+----
+  InitSerialBuffers() walks 0 .. NUM_COM_PORTS-1 and calls InitCom_Buffers
+  so each Com[n] points at Rx_Buffer[n], Tx_Buffer[n],
+  RxUrgentCommand_Buffer[n], Command_Buffer[n].
+  MasterCommPort = &Com[COM_USB];  Com[0].HwKind = COM_HW_USB.
+
+  InitComHardware()  (called from main after SysTick)
+      Com[0].HwKind = COM_HW_USB
+      InitUsbCdc()     clocks, pins, OTG FS device, IRQ
+
+  UartHandler and DmaRxStream stay 0 until USART1/2/3 are attached.
+
+
+Next hardware step
+------------------
+  Attach USART1 DMA to Com[1].RxBuffer / DmaRxStream.
+  Same harvest path then has UART characters.
+  ComHw_TryTx grows a COM_HW_UART branch.

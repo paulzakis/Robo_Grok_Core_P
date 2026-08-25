@@ -127,6 +127,7 @@ typedef union {
 #define ANALOG_FLOATING        (PIN_MODE_ANALOG | PIN_PUPPD_NONE)
 
 #define PIN_AF_SPI3            (PIN_MODE_AF | (6u << PIN_AF_SHIFT))
+#define PIN_AF_OTG_FS          (PIN_MODE_AF | (10u << PIN_AF_SHIFT))
 
 #define pinExtractPinMask(pin)      (1u << (uint32_t)(((pinUnion_t)(pin)).b.pinNum))
 #define pinExtractPinNum(pin)       ((uint32_t)(((pinUnion_t)(pin)).b.pinNum))
@@ -152,6 +153,15 @@ typedef union {
 #define SPI3_LCD_SCK   (PIN_PORT_C | PIN_NUM_10 | PIN_AF_SPI3 | PIN_OTYPE_PUSHPULL | PIN_OSPEED_50MHZ)
 #define SPI3_LCD_RST   (PIN_PORT_A | PIN_NUM_09 | PIN_INIT_HIGH | OUTPUT_PP_50MHZ)
 #define SPI3_LCD_CS    (PIN_PORT_E | PIN_NUM_02 | PIN_INIT_HIGH | OUTPUT_PP_50MHZ)
+
+/* ADC2 analog inputs — same names as ROBO25 pinout.h. Init_ADC() pinInits them. */
+#define ADC2_02_PA2  (PIN_PORT_A | PIN_NUM_02 | PIN_INIT_NONE | ANALOG_FLOATING) /* I sense ch1 */
+#define ADC2_03_PA3  (PIN_PORT_A | PIN_NUM_03 | PIN_INIT_NONE | ANALOG_FLOATING) /* I sense ch2 */
+#define ADC2_04_PA4  (PIN_PORT_A | PIN_NUM_04 | PIN_INIT_NONE | ANALOG_FLOATING) /* RTD */
+
+/* USB OTG FS — PA11 DM, PA12 DP. Com[0]. */
+#define PIN_USB_DM  (PIN_PORT_A | PIN_NUM_11 | PIN_AF_OTG_FS | PIN_OTYPE_PUSHPULL | PIN_OSPEED_100MHZ)
+#define PIN_USB_DP  (PIN_PORT_A | PIN_NUM_12 | PIN_AF_OTG_FS | PIN_OTYPE_PUSHPULL | PIN_OSPEED_100MHZ)
 
 GPIO_TypeDef *pinExtractPortPtr(pinType pin);
 void pinInit(pinType pin);

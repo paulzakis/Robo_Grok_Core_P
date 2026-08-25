@@ -2,7 +2,7 @@
 	<ItemDefinitionGroup>
 		<ClCompile>
 			<PreprocessorDefinitions>ARM_MATH_CM7;STM32H743VG;STM32H743xx;HSE_VALUE=8000000;%(ClCompile.PreprocessorDefinitions)</PreprocessorDefinitions>
-			<AdditionalIncludeDirectories>%(ClCompile.AdditionalIncludeDirectories);$(ProjectDir);$(ProjectDir)bsp\cmsis\Include;$(ProjectDir)bsp\stm32h743\Include</AdditionalIncludeDirectories>
+			<AdditionalIncludeDirectories>%(ClCompile.AdditionalIncludeDirectories);$(ProjectDir);$(ProjectDir)tinyusb\src;$(ProjectDir)bsp\cmsis\Include;$(ProjectDir)bsp\stm32h743\Include</AdditionalIncludeDirectories>
 		</ClCompile>
 	</ItemDefinitionGroup>
 	<ItemDefinitionGroup>

@@ -7,15 +7,13 @@
 //
 ////////////////////////////////////////////////////////////////////////////////
 //
-// Purpose: Slice-table workers. Add ROBO25 loop bodies here a function at a
-//          time; keep the Fxxxx[] tables in Taskmanager.c.
+// Purpose: Slice-table workers. Unported slots are Spare.
 //
 ////////////////////////////////////////////////////////////////////////////////
 
-void ohNoMrBill(void);
-void loop_1000Hz_simple_work(void);
-void loop_100Hz_simple_work(void);
-void loop_10Hz_simple_work(void);
+void Spare(void);
+void BlinkHeartBeat(void);
 void loop_1Hz_simple_work(void);
+void WaitMsec(uint32_t ms);
 
 #endif
