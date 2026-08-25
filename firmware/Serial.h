@@ -239,9 +239,10 @@ void InitCom_Buffers(COMPORT *com, uint8_t *rx_buffer, size_t rx_size,
 	uint8_t *tx_buffer, size_t tx_size,
 	uint8_t *rxUrgent_buffer, size_t rxUrgent_size,
 	uint8_t *cmd_buffer, size_t cmd_size);
+uint16_t ComBufferBytesFree(const ComBuffer *cb);
 void AddSerialCharToBuffer(ComBuffer *targetBuffer, uint8_t RawChar);
 void AddSerialBufferToBuffer(ComBuffer *targetBuffer, uint8_t *buf, uint16_t size);
-void AddSerialStringToBuffer(ComBuffer *targetBuffer, char *SourceString);
+int AddSerialStringToBuffer(ComBuffer *targetBuffer, char *SourceString);
 void Harvest_Parse(COMPORT *com); /* RxBuffer -> parse; EOL sets ReadyForAtof */
 void HarvestDmaRx(COMPORT *com);  /* alias of Harvest_Parse */
 void ProcessRawRxChar(COMPORT *com, uint8_t rawChar);
@@ -264,5 +265,6 @@ void ComHw_TryTx(COMPORT *com);
 void InitComHardware(void);
 void Init_Uart(uint8_t port);
 void PingUarts(void);
+void PingCom2(void); /* 1 Hz: "L1*test\\n" on Com[2] USART2 */
 
 #endif

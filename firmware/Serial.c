@@ -64,7 +64,8 @@ void InitSerialBuffers(void)
 	uint32_t i;
 
 	Com[COM_USB].ComType = COMTYPE_MAIN;
-	Com[COM_UART1].ComType = COMTYPE_MAIN; /* F407 USART6 */
+	Com[COM_UART1].ComType = COMTYPE_MAIN; /* USART6 */
+	Com[COM_UART2].ComType = COMTYPE_MAIN; /* USART2 PD5/PD6 */
 
 	for (i = 0; i < (uint32_t)NUM_COM_PORTS; i++)
 	{
@@ -80,8 +81,24 @@ void InitSerialBuffers(void)
 	InitGcodeCommandQueue();
 }
 
+uint16_t ComBufferBytesFree(const ComBuffer *cb)
+{
+	uint32_t size;
+	uint32_t used;
+
+	if ((cb == 0) || (cb->buffer == 0) || (cb->Buffer_Size == 0u))
+		return 0;
+	size = cb->Buffer_Size;
+	used = ((uint32_t)cb->Head - (uint32_t)cb->Tail) & (size - 1u);
+	if (used >= (size - 1u))
+		return 0;
+	return (uint16_t)(size - 1u - used);
+}
+
 void AddSerialCharToBuffer(ComBuffer *targetBuffer, uint8_t RawChar)
 {
+	uint16_t next;
+
 	if (targetBuffer == 0)
 		return;
 	if (targetBuffer->buffer == 0)
@@ -89,14 +106,17 @@ void AddSerialCharToBuffer(ComBuffer *targetBuffer, uint8_t RawChar)
 	if (targetBuffer->Buffer_Size == 0u)
 		return;
 
+	next = (uint16_t)((targetBuffer->Head + 1u) & (targetBuffer->Buffer_Size - 1u));
+	if (next == targetBuffer->Tail)
+		return;
 	targetBuffer->buffer[targetBuffer->Head] = RawChar;
-	targetBuffer->Head++;
-	targetBuffer->Head &= (uint16_t)(targetBuffer->Buffer_Size - 1u);
+	targetBuffer->Head = next;
 }
 
 void AddSerialBufferToBuffer(ComBuffer *targetBuffer, uint8_t *buf, uint16_t size)
 {
 	uint16_t index;
+	uint16_t next;
 
 	if (targetBuffer == 0)
 		return;
@@ -107,20 +127,27 @@ void AddSerialBufferToBuffer(ComBuffer *targetBuffer, uint8_t *buf, uint16_t siz
 
 	for (index = 0; index < size; index++)
 	{
+		next = (uint16_t)((targetBuffer->Head + 1u) & (targetBuffer->Buffer_Size - 1u));
+		if (next == targetBuffer->Tail)
+			break;
 		targetBuffer->buffer[targetBuffer->Head] = buf[index];
-		targetBuffer->Head++;
-		targetBuffer->Head &= (uint16_t)(targetBuffer->Buffer_Size - 1u);
+		targetBuffer->Head = next;
 	}
 }
 
-void AddSerialStringToBuffer(ComBuffer *targetBuffer, char *SourceString)
+int AddSerialStringToBuffer(ComBuffer *targetBuffer, char *SourceString)
 {
 	uint16_t size;
 
 	if (SourceString == 0)
-		return;
+		return 0;
 	size = (uint16_t)strlen(SourceString);
+	if (size == 0u)
+		return 1;
+	if (ComBufferBytesFree(targetBuffer) < size)
+		return 0;
 	AddSerialBufferToBuffer(targetBuffer, (uint8_t *)SourceString, size);
+	return 1;
 }
 
 static void update_dma_head(COMPORT *com)
@@ -155,6 +182,8 @@ void sendRevisionString(COMPORT *com, char *reason)
 		port = "USB";
 	else if (com == &Com[COM_UART1])
 		port = "UART6";
+	else if (com == &Com[COM_UART2])
+		port = "UART2";
 	else
 		port = "UART";
 	sprintf(line, ">Hy: %s :%s:%s:%s:%s\n",
@@ -478,11 +507,14 @@ void ProcessWaitingCommands(void)
    To enable USART3/4: comment the { NULL } and uncomment the construct.
    F4 dma_channel = CHSEL. H7 dma_channel = DMAMUX request ID. */
 #if defined(STM32H743xx)
+#define UART_DMAMUX_USART2_RX  43u
 #define UART_DMAMUX_USART6_RX  71u
-/* Same bring-up as F407: USART6 PC6/PC7 -> Com[1] only. */
 static const Uart_configuration Uart_Configurations[SERIAL_UART_NUM] = {
 	{ NULL },
-	{ NULL },
+	{ USART2, 115200, &RCC->APB1LENR, RCC_APB1LENR_USART2EN,
+		PIN_NUM_05, PIN_NUM_06, PIN_PORT_D, PIN_AF_USART2, &RCC->AHB4ENR, RCC_AHB4ENR_GPIODEN,
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, UART_DMAMUX_USART2_RX, DMA1_Stream5, &Com[COM_UART2],
+		100000000u, &DMA1->HIFCR, (0xFCu << 6), &DMAMUX1_Channel5->CCR },
 	{ NULL },
 	{ NULL },
 	{ NULL },
@@ -492,10 +524,12 @@ static const Uart_configuration Uart_Configurations[SERIAL_UART_NUM] = {
 		100000000u, &DMA2->LIFCR, (0xFCu << 4), &DMAMUX1_Channel9->CCR },
 };
 #else
-/* F407 bring-up: USART6 PC6/PC7 DMA2 Stream1 Channel 5 -> Com[1] only. */
 static const Uart_configuration Uart_Configurations[SERIAL_UART_NUM] = {
 	{ NULL },
-	{ NULL }, /* UART2 */
+	{ USART2, 115200, &RCC->APB1ENR, RCC_APB1ENR_USART2EN,
+		PIN_NUM_05, PIN_NUM_06, PIN_PORT_D, PIN_AF_USART2, &RCC->AHB1ENR, RCC_AHB1ENR_GPIODEN,
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, 4, DMA1_Stream5, &Com[COM_UART2],
+		42000000u, &DMA1->HIFCR, (0xFCu << 6), 0 },
 	{ NULL }, /* UART3 */
 	{ NULL }, /* UART4 */
 	{ NULL }, /* UART5 */
@@ -653,6 +687,17 @@ void PingUarts(void)
 	{
 		if (Com[i].HwKind != COM_HW_UART)
 			continue;
+		if (i == (uint32_t)COM_UART2)
+			continue;
 		AddSerialStringToBuffer(&Com[i].TxBuffer, "Test\n");
 	}
+}
+
+void PingCom2(void)
+{
+	if (Com[COM_UART2].HwKind != COM_HW_UART)
+		return;
+	if (Com[COM_UART2].UartHandler == 0)
+		return;
+	(void)AddSerialStringToBuffer(&Com[COM_UART2].TxBuffer, "L1*test\n");
 }

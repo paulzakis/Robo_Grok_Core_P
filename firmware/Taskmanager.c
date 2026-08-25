@@ -101,8 +101,8 @@ const PFUNC F1HZ[NUM_1HZ] =
 {
 	Spare,
 	PingUsb, /* 1 Hz: "Test\\n" if USB is registered */
-	PingUarts, /* 1 Hz: "Test\\n" on enabled USART rows */
-	Spare, /* amplifier_set_can_address */
+	PingUarts, /* 1 Hz: "Test\\n" on UART6 (not Com[2]) */
+	PingCom2, /* 1 Hz: "L1*test\\n" on Com[2] USART2 PD5/PD6 */
 	Spare, /* amplifier_timer_countdown */
 	Spare, /* SendChannelStatus */
 	Spare,

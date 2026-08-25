@@ -16,7 +16,8 @@ Ports
   Index     Name      Hardware
   Com[0]    USB       USB OTG FS CDC-ACM
   Com[1]    USART6    PC6 TX / PC7 RX (F407 and H743)
-  Com[2..6]           table { NULL } until more UARTs are enabled
+  Com[2]    USART2    PD5 TX / PD6 RX (F407 and H743)
+  Com[3..6]           table { NULL }
 
   MasterCommPort = &Com[COM_USB]  (Com[0])
   Com[0].HwKind  = COM_HW_USB
@@ -99,7 +100,11 @@ Hardware Access Layer
 
   UART (6-slot MEG407 table in Serial.c)
     Uart_Configurations[SERIAL_UART_NUM]  // MUST be 6 rows
-      [0..4]  { NULL }
+      [0]     { NULL }
+      [1]     USART2 PD5/PD6 -> Com[2]
+              F407 DMA1 Stream5 Ch4, APB1 42 MHz
+              H743 DMA1 Stream5 DMAMUX 43, APB1 100 MHz, AF7
+      [2..4]  { NULL }
       [5]     USART6 PC6/PC7 -> Com[1]
               F407 DMA2 Stream1 Ch5; H743 DMA2 Stream1 DMAMUX 71, AF7
 

@@ -10,6 +10,7 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 #include <stdio.h>
+#include <string.h>
 #include "Main.h"
 #include "lcdspi.h"
 #include "st7789.h"
@@ -18,31 +19,55 @@
 #include "LcdDefinitions.h"
 
 int DisplayIndex = 0; /* home page now includes parse G/X/Y/Z */
+uint32_t XmitDiagDisplay = 1u;
+char ssdDiagLCDLines[LCD_LINE_MAX_NUMBER][LCD_LINE_TEXT_LEN];
+int DiagLcdLineIndex;
+static char sendSSDLCDLineTempBuffer[256];
 
 static void WriteGuiBuffer(int row)
 {
 	FillRGBRect(row, LCD_LINESIZE, &GUI_BUF[0][0]);
 }
 
-static void Format_Int32(void *info, uint16_t *colorTable)
+static void StoreDiagLine(uint8_t row, const char *label, const char *val)
+{
+	uint16_t n = 0;
+
+	if ((row >= LCD_LINE_MAX_NUMBER) || (XmitDiagDisplay == 0u))
+		return;
+	if (label == 0)
+		label = "";
+	if (val == 0)
+		val = "";
+	while ((*label != 0) && (n < (uint16_t)(LCD_LINE_TEXT_LEN - 2u)))
+		ssdDiagLCDLines[row][n++] = *label++;
+	ssdDiagLCDLines[row][n++] = '=';
+	while ((*val != 0) && (n < (uint16_t)(LCD_LINE_TEXT_LEN - 1u)))
+		ssdDiagLCDLines[row][n++] = *val++;
+	ssdDiagLCDLines[row][n] = 0;
+}
+
+static void Format_Int32(uint8_t row, void *info, uint16_t *colorTable)
 {
 	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
 	char strTempVal[40];
 	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
 	sprintf(strTempVal, "%d ", (int)(*((uint32_t *)varInfo->VariablePointer)));
 	DrawString(VALUE_POS, PADDING, strTempVal, colorTable[varInfo->Color_2]);
+	StoreDiagLine(row, varInfo->Label, strTempVal);
 }
 
-static void Format_Hex32(void *info, uint16_t *colorTable)
+static void Format_Hex32(uint8_t row, void *info, uint16_t *colorTable)
 {
 	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
 	char strTempVal[40];
 	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
 	sprintf(strTempVal, "%08X ", (unsigned)(*((uint32_t *)varInfo->VariablePointer)));
 	DrawString(VALUE_POS, PADDING, strTempVal, colorTable[varInfo->Color_2]);
+	StoreDiagLine(row, varInfo->Label, strTempVal);
 }
 
-static void Format_Ascii(void *info, uint16_t *colorTable)
+static void Format_Ascii(uint8_t row, void *info, uint16_t *colorTable)
 {
 	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
 	const char *s = (char *)varInfo->VariablePointer;
@@ -53,18 +78,20 @@ static void Format_Ascii(void *info, uint16_t *colorTable)
 		s = "-";
 	snprintf(strTempVal, sizeof(strTempVal), "%-16s", s);
 	DrawString(VALUE_POS, PADDING, strTempVal, colorTable[varInfo->Color_2]);
+	StoreDiagLine(row, varInfo->Label, strTempVal);
 }
 
-static void Format_Int16(void *info, uint16_t *colorTable)
+static void Format_Int16(uint8_t row, void *info, uint16_t *colorTable)
 {
 	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
 	char strTempVal[40];
 	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
 	sprintf(strTempVal, "%d ", (int)(*((uint16_t *)varInfo->VariablePointer)));
 	DrawString(VALUE_POS, PADDING, strTempVal, colorTable[varInfo->Color_2]);
+	StoreDiagLine(row, varInfo->Label, strTempVal);
 }
 
-static void Format_Float3_3(void *info, uint16_t *colorTable)
+static void Format_Float3_3(uint8_t row, void *info, uint16_t *colorTable)
 {
 	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
 	char strTempVal[40];
@@ -91,18 +118,21 @@ static void Format_Float3_3(void *info, uint16_t *colorTable)
 		sprintf(strTempVal, "%d.%03d ", ip, frac);
 	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
 	DrawString(VALUE_POS, PADDING, strTempVal, colorTable[varInfo->Color_2]);
+	StoreDiagLine(row, varInfo->Label, strTempVal);
 }
 
-static void Format_Title(void *info, uint16_t *colorTable)
+static void Format_Title(uint8_t row, void *info, uint16_t *colorTable)
 {
 	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
 	DrawString(30, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
 	DrawHLine(0, 20, LCD_LINESIZE / 2, colorTable[varInfo->Color_2]);
 	DrawHLine((uint16_t)(LCD_WIDTH - 20), LCD_WIDTH - 1, LCD_LINESIZE / 2, colorTable[varInfo->Color_2]);
+	if ((row < LCD_LINE_MAX_NUMBER) && XmitDiagDisplay)
+		snprintf(ssdDiagLCDLines[row], LCD_LINE_TEXT_LEN, "----   %s ------", varInfo->Label);
 }
 
 /* Same pattern as ROBO25 Format_MotorStatus: label plus a packed status object. */
-static void Format_BufferStatus(void *info, uint16_t *colorTable)
+static void Format_BufferStatus(uint8_t row, void *info, uint16_t *colorTable)
 {
 	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
 	BufferStatusStruct *buf = (BufferStatusStruct *)varInfo->VariablePointer;
@@ -123,6 +153,7 @@ static void Format_BufferStatus(void *info, uint16_t *colorTable)
 	}
 	sprintf(strTempVal, "H:%d T:%d A:%d", head, tail, avail);
 	DrawString(VALUE_POS, PADDING, strTempVal, colorTable[varInfo->Color_2]);
+	StoreDiagLine(row, varInfo->Label, strTempVal);
 }
 
 void UpdateScreen(SPI_LCD_HandleTypeDef *LcdHandler, LcdVariableInfo *table)
@@ -148,35 +179,80 @@ void UpdateScreen(SPI_LCD_HandleTypeDef *LcdHandler, LcdVariableInfo *table)
 			switch (table[row].FuncType)
 			{
 			case FUNC_TITLE:
-				Format_Title(&table[row], colorTable);
+				Format_Title((uint8_t)row, &table[row], colorTable);
 				break;
 			case FUNC_INT32:
-				Format_Int32(&table[row], colorTable);
+				Format_Int32((uint8_t)row, &table[row], colorTable);
 				break;
 			case FUNC_HEX32:
-				Format_Hex32(&table[row], colorTable);
+				Format_Hex32((uint8_t)row, &table[row], colorTable);
 				break;
 			case FUNC_ASCII:
-				Format_Ascii(&table[row], colorTable);
+				Format_Ascii((uint8_t)row, &table[row], colorTable);
 				break;
 			case FUNC_INT16:
-				Format_Int16(&table[row], colorTable);
+				Format_Int16((uint8_t)row, &table[row], colorTable);
 				break;
 			case FUNC_FLOAT:
-				Format_Float3_3(&table[row], colorTable);
+				Format_Float3_3((uint8_t)row, &table[row], colorTable);
 				break;
 			case FUNC_BUFFER_STATUS:
-				Format_BufferStatus(&table[row], colorTable);
+				Format_BufferStatus((uint8_t)row, &table[row], colorTable);
 				break;
 			default:
 				break;
 			}
 		}
 		else
+		{
 			isValid = 0;
+			if (row < LCD_LINE_MAX_NUMBER)
+				ssdDiagLCDLines[row][0] = 0;
+		}
 		WriteGuiBuffer(row);
 		row++;
 	}
+	while (row < LCD_LINE_MAX_NUMBER)
+	{
+		ssdDiagLCDLines[row][0] = 0;
+		row++;
+	}
+	sendDiagLines();
+}
+
+void sendDiagLines(void)
+{
+	uint8_t i;
+	uint8_t line;
+
+	if (XmitDiagDisplay == 0u)
+		return;
+	if (Com[COM_UART2].HwKind != COM_HW_UART)
+		return;
+	if (Com[COM_UART2].UartHandler == 0)
+		return;
+	if (DiagLcdLineIndex >= LCD_LINE_MAX_NUMBER)
+		DiagLcdLineIndex = 0;
+
+	sprintf(sendSSDLCDLineTempBuffer, "L%d*", DiagLcdLineIndex + 10);
+	for (i = 0; i < (uint8_t)LCD_LINE_SEND_LINES_AT_ONE_TIME; i++)
+	{
+		line = (uint8_t)(DiagLcdLineIndex + i);
+		if (line >= LCD_LINE_MAX_NUMBER)
+			break;
+		if (i != 0u)
+			strcat(sendSSDLCDLineTempBuffer, ",");
+		if (ssdDiagLCDLines[line][0] != 0)
+			strcat(sendSSDLCDLineTempBuffer, ssdDiagLCDLines[line]);
+		else
+			strcat(sendSSDLCDLineTempBuffer, " ");
+	}
+	strcat(sendSSDLCDLineTempBuffer, "\n");
+	if (AddSerialStringToBuffer(&Com[COM_UART2].TxBuffer, sendSSDLCDLineTempBuffer) == 0)
+		return;
+	DiagLcdLineIndex += LCD_LINE_SEND_LINES_AT_ONE_TIME;
+	if (DiagLcdLineIndex >= LCD_LINE_MAX_NUMBER)
+		DiagLcdLineIndex = 0;
 }
 
 void DisplayIndexIncrement(void)
