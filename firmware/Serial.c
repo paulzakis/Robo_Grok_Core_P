@@ -228,8 +228,15 @@ void ProcessRawRxChar(COMPORT *com, uint8_t rawChar)
 		break;
 	case CMD_END_CHAR:
 		break;
-	case TOGGLE_DIAG_DISPLAY: /* 11 */
-		DisplayIndexIncrement();
+	case TOGGLE_DIAG_DISPLAY: /* 11 — Com[2] toggles remote LCD TX */
+		if (com == &Com[COM_UART2])
+		{
+			UpdateDiagLcdFlag ^= 1u;
+			if (UpdateDiagLcdFlag)
+				DiagLcdLineIndex = 0;
+		}
+		else
+			DisplayIndexIncrement();
 		break;
 	case DIAG_DISPLAY_CLEAR:
 		break;
@@ -331,11 +338,21 @@ void Harvest_Parse(COMPORT *com)
 			}
 			else if (ch == (uint8_t)URGENT_911_CMD_CHAR)
 				com->UrgentFlag = 1u;
-			else if ((ch == (uint8_t)TOGGLE_DIAG_DISPLAY) ||
-				(ch == (uint8_t)JOG_DISPLAYplus))
+			else if (ch == (uint8_t)JOG_DISPLAYplus)
 				DisplayIndexIncrement();
 			else if (ch == (uint8_t)JOG_DISPLAYminus)
 				DisplayIndexDecrement();
+			else if (ch == (uint8_t)TOGGLE_DIAG_DISPLAY)
+			{
+				if (com == &Com[COM_UART2])
+				{
+					UpdateDiagLcdFlag ^= 1u;
+					if (UpdateDiagLcdFlag)
+						DiagLcdLineIndex = 0;
+				}
+				else
+					DisplayIndexIncrement();
+			}
 			continue;
 		}
 

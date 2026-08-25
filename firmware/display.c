@@ -20,6 +20,7 @@
 
 int DisplayIndex = 0; /* home page now includes parse G/X/Y/Z */
 uint32_t XmitDiagDisplay = 1u;
+uint32_t UpdateDiagLcdFlag = 1u; /* Com[2] 0x0B toggles remote LCD TX */
 char ssdDiagLCDLines[LCD_LINE_MAX_NUMBER][LCD_LINE_TEXT_LEN];
 int DiagLcdLineIndex;
 static char sendSSDLCDLineTempBuffer[256];
@@ -39,9 +40,15 @@ static void StoreDiagLine(uint8_t row, const char *label, const char *val)
 		label = "";
 	if (val == 0)
 		val = "";
-	while ((*label != 0) && (n < (uint16_t)(LCD_LINE_TEXT_LEN - 2u)))
+	while ((*label != 0) && (n < (uint16_t)SSD_VALUE_COL) &&
+		(n < (uint16_t)(LCD_LINE_TEXT_LEN - 1u)))
 		ssdDiagLCDLines[row][n++] = *label++;
-	ssdDiagLCDLines[row][n++] = '=';
+	while (n < (uint16_t)SSD_VALUE_COL)
+	{
+		if (n >= (uint16_t)(LCD_LINE_TEXT_LEN - 1u))
+			break;
+		ssdDiagLCDLines[row][n++] = ' ';
+	}
 	while ((*val != 0) && (n < (uint16_t)(LCD_LINE_TEXT_LEN - 1u)))
 		ssdDiagLCDLines[row][n++] = *val++;
 	ssdDiagLCDLines[row][n] = 0;
@@ -226,6 +233,8 @@ void sendDiagLines(void)
 	uint8_t line;
 
 	if (XmitDiagDisplay == 0u)
+		return;
+	if (UpdateDiagLcdFlag == 0u)
 		return;
 	if (Com[COM_UART2].HwKind != COM_HW_UART)
 		return;

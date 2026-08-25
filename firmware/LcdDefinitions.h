@@ -12,6 +12,7 @@
 #define LEFT_PADDING      5
 #define RIGHT_PADDING     5
 #define VALUE_POS         80
+#define SSD_VALUE_COL     12
 #define GUI_FONT_SIZE     16
 
 #define MYLCD_CONTROLLER  ST7789_LCD
