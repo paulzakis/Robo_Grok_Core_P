@@ -21,6 +21,10 @@
     <ClCompile Include="adc.c"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="adc_table.c"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="Serial.c"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="parser.c"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="gcode.c"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="mcode.c"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="motorDrivers.c"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="usb_otg_cdc.c"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="usb_descriptors.c"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="tinyusb\src\tusb.c"><Filter>tinyusb</Filter></ClCompile>
@@ -49,6 +53,9 @@
     <ClInclude Include="adc.h"><Filter>Source</Filter></ClInclude>
     <ClInclude Include="adc_table.h"><Filter>Source</Filter></ClInclude>
     <ClInclude Include="Serial.h"><Filter>Source</Filter></ClInclude>
+    <ClInclude Include="gcode.h"><Filter>Source</Filter></ClInclude>
+    <ClInclude Include="mcode.h"><Filter>Source</Filter></ClInclude>
+    <ClInclude Include="motorDrivers.h"><Filter>Source</Filter></ClInclude>
     <ClInclude Include="usb_otg_cdc.h"><Filter>Source</Filter></ClInclude>
     <ClInclude Include="tusb_config.h"><Filter>Source</Filter></ClInclude>
     <ClInclude Include="display.h"><Filter>Source</Filter></ClInclude>

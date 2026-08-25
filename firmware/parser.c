@@ -13,6 +13,8 @@
 #include <stdio.h>
 #include <stddef.h>
 #include "Main.h"
+#include "gcode.h"
+#include "mcode.h"
 
 _Static_assert(offsetof(AsciiArgs, GCodeArgZ) == (25u * MAX_CHARS_FOR_PARAMETER),
 	"GCodeArgA..Z must be packed for letter index");
@@ -215,7 +217,10 @@ static void processcommand(const GCodeCommand *cmd)
 	if (cmd == 0)
 		return;
 	WorkingCommand = *cmd;
-	/* G/M switch (motion, spindle, ...) goes here. */
+	if (cmd->Present & GCODE_PRESENT_G)
+		ProcessGcode();
+	else if (cmd->Present & GCODE_PRESENT_M)
+		ProcessMcode();
 }
 
 void ProcessCommandQueue(void)

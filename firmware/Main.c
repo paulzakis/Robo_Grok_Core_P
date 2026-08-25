@@ -126,6 +126,7 @@ int main(void)
 	Init_ADC();
 	Start_ADC();
 	InitSerialBuffers();
+	InitializeMotorParameters();
 	Init_TIM6();
 
 	SysTick_Config(SystemCoreClock / SYSTICKS_PER_SECOND);

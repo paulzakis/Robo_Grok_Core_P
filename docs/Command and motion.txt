@@ -1,0 +1,64 @@
+Robo_Grok_Core — command processor and motors
+=============================================
+
+G-code path (working, not yet flashed with motorDrivers)
+--------------------------------------------------------
+  Harvest_Parse  ->  ReadyForAtof on LF
+  AsciiToFloat   ->  CommandQueue[Head++]   (1 kHz)
+  ProcessCommandQueue dequeues one command (1 kHz)
+
+  if G present  ProcessGcode()  -> G_Code_G0 .. G928
+  if M present  ProcessMcode()  -> M_Code_M0 .. M612
+
+  Files: firmware/parser.c, gcode.c / gcode.h, mcode.c / mcode.h
+
+  Bodies are stubs except:
+    G90  IncrementalMove = 0, _IncrementalMove = FALSE
+    G91  IncrementalMove = 1, _IncrementalMove = TRUE
+
+  ROBO25 originals are ROBO25/src/GCode.c and MCode.c. Port one handler
+  at a time. Do not copy mailbox, Hydra_can, or HAL.
+
+
+Motors (table present, motion not generating steps)
+---------------------------------------------------
+  firmware/motorDrivers.c / motorDrivers.h
+  ROBO25 original: ROBO25/src/MotorDrivers.c (~186 KB) and inc/MotorDriver.h
+
+  InitializeMotorParameters() runs from main() after InitSerialBuffers().
+  Motors[6]: X Y Z A B C. X/Y/Z MotorInstalled = TRUE. 80 pulses/unit.
+  motionQ has 30 entries. motionQ_addCommand / ExecuteSingleAxisMove return FAIL
+  until timers are wired.
+
+  Do not change SysTick 8000 Hz. Do not reuse TIM6 (leftover 1 MHz / 80 us).
+
+
+Next session — two-axis TIM bring-up (pins TBD morning-of)
+----------------------------------------------------------
+  Planned approach (subject to new pin/timer picks):
+
+    TIM1              master acceleration / velocity for multi-axis
+    TIM5 CH2 PA1      first axis step (PA1 is free; ADC is PA2/PA3/PA4)
+    TIM20 PE2         second axis, H743 only
+
+  F407 has no TIM20.
+
+  CONFLICT if TIM20 stays on PE2: PE2 is SPI3_LCD_CS (ST7789 chip select).
+  LCD and TIM20 cannot share PE2. Pick another TIM20 channel pin, or move
+  LCD CS, before enabling axis 2 on H743.
+
+  After two axes move smoothly, reassign timers and pins for the real PCB.
+
+  Constraints that stay:
+    SysTick 8000 Hz 8/8/8/8 cascade
+    TIM6 leftover only
+    PA9 LCD RST (not USB VBUS)
+    register-level timers, no HAL
+
+
+Local LCD vs remote SSD (Com[2])
+--------------------------------
+  UpdateScreen fills ssdDiagLCDLines[20][45] then sendDiagLines() on USART2.
+  0x0F / 0x10 on any COM: DisplayIndex +/-.
+  0x0B on Com[2]: toggle UpdateDiagLcdFlag (start/stop remote TX).
+  0x0B on USB / UART6: DisplayIndex++ (unchanged).

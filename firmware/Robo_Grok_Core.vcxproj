@@ -125,6 +125,9 @@
     <ClCompile Include="adc_table.c" />
     <ClCompile Include="Serial.c" />
     <ClCompile Include="parser.c" />
+    <ClCompile Include="gcode.c" />
+    <ClCompile Include="mcode.c" />
+    <ClCompile Include="motorDrivers.c" />
     <ClCompile Include="usb_otg_cdc.c" />
     <ClCompile Include="usb_descriptors.c" />
     <ClCompile Include="tinyusb\src\tusb.c" />
@@ -161,6 +164,9 @@
     <ClInclude Include="adc.h" />
     <ClInclude Include="adc_table.h" />
     <ClInclude Include="Serial.h" />
+    <ClInclude Include="gcode.h" />
+    <ClInclude Include="mcode.h" />
+    <ClInclude Include="motorDrivers.h" />
     <ClInclude Include="usb_otg_cdc.h" />
     <ClInclude Include="tusb_config.h" />
     <ClInclude Include="display.h" />

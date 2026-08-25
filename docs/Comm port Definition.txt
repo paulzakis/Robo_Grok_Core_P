@@ -123,26 +123,31 @@ Data flow
   Com[n].RxBuffer                 (4K; USB: CPU Head, UART: NDTR Head)
           |
           |  leftover slice, TIM6 < 80 us
-          |  HarvestDmaRx(&Com[n])     // ProcessRxChars
+          |  Harvest_Parse(&Com[n])     // parse inlined in the transfer loop
           v
-    ch >= 0x1F   -->  CommandBuffer (or Urgent if UrgentFlag)
-    0x0A / 0x0D  -->  CommandBuffer + CommandWaiting++
-    other < 0x1F -->  dropped (key chars, later)
+    printable     -->  LastRxLine (LCD RxLine) + GCodeArgA..Z
+    0x0A / 0x0D   -->  ReadyForAtof = 1, CommandWaiting++
+    0x07          -->  pingReply, TestHeartbeatEnable = 0
+    0x0F          -->  DisplayIndex++
+    0x10          -->  DisplayIndex--
+    0x0B on Com[2]-->  toggle UpdateDiagLcdFlag (start/stop remote LCD TX)
+    0x0B elsewhere-->  DisplayIndex++
           |
           v
-  if (Com[0].CommandBuffer.CommandWaiting)
-          ProcessWaitingCommands()
-          // later: Parse(&Com[0].CommandBuffer)
-          AcksWaiting++
-          leftover ComHw_TryTx sends ASCII ACK (0x06)
+  1 kHz ProcessWaitingCommands
+          AsciiToFloat() if ReadyForAtof
+          CommandQueue[Head++] = {G,M,X,Y,Z,S,T}
+          ResetGcodeParseBuffer
+          |
+          v
+  1 kHz ProcessCommandQueue
+          dequeue one command
+          ProcessGcode() or ProcessMcode()  (bodies mostly stubs)
 
 
 Call shape
 ----------
-  HarvestDmaRx(&Com[0]);     /* leftover, if TIM6->CNT < 80 */
-
-  if (Com[0].CommandBuffer.CommandWaiting)
-      Parse(&Com[0].CommandBuffer);   /* not written yet */
+  Harvest_Parse(&Com[n]);     /* leftover, if TIM6->CNT < 80 */
 
   PROCESS_MAX_CHARS_PER_SLICE is 50 (bounded for-loop, no blocking while).
   SLICE_LEFTOVER_USEC is 80.
@@ -151,6 +156,23 @@ Call shape
   EOL_LF          0x0A
   EOL_CR          0x0D
   ASCII_ACK       6
+  JOG_DISPLAYplus 0x0F
+  JOG_DISPLAYminus 0x10
+  TOGGLE_DIAG_DISPLAY 0x0B
+
+
+Com[2] USART2 (PD5 TX / PD6 RX, 115200)
+---------------------------------------
+  1 Hz PingCom2() sends L1*test\n (not gated by TestHeartbeatEnable).
+  After each full local LCD scan, sendDiagLines() sends one MEG407 packet:
+
+      L10*line,line,line,line\n     (four ssdDiagLCDLines rows)
+      L14* ... L26* then wrap
+
+  Values in each line start at column 12 (SSD_VALUE_COL). Unused rows are a
+  single space so the remote 20-line buffer clears. TX enqueue is all-or-nothing
+  (ComBufferBytesFree); if the 1K Tx ring is full the same batch is retried.
+  UpdateDiagLcdFlag (default 1) must be set or sendDiagLines() returns.
 
 
 Init

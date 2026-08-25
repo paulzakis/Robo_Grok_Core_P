@@ -1,0 +1,427 @@
+#pragma once
+#ifndef Motordriver_HEADER
+#define Motordriver_HEADER
+////////////////////////////////////////////////////////////////////////////////
+//
+// File:    motorDrivers.h
+//
+////////////////////////////////////////////////////////////////////////////////
+//
+// Purpose: ROBO25 MotorStructure, motionQ, and motor API. Motion bodies
+//          fill in as timers and CAN are ported.
+//
+////////////////////////////////////////////////////////////////////////////////
+
+#include <stdint.h>
+
+#define SIZE_OF_MOTION_QUEUE     30
+#define NUM_HEAD_OFFSETS         60
+#define NUM_FIXTURE_OFFSETS      16
+#define MAX_NUM_CAN_MOTORS_PER_AXIS 4
+#define INVALID_ARG_VALUE        ((float)-999999)
+#define MICRONS_TO_MM            0.001f
+#define DEFAULT_MIN_ACCELERATION_CONSTANT 0.1f
+#define JOG_MAXIMUM_VALUE_IN_MICRONS 10000.0f
+#define JOG_DEFAULT_VALUE_IN_MICRONS 20.0f
+#define JOG_MINIMUM_CHANGE_OF_DIRECTION_DELAY_MS 100
+#define JOG_MAXIMUM_CHANGE_OF_DIRECTION_DELAY_MS 5000
+#define JOG_DEFAULT_CHANGE_OF_DIRECTION_DELAY_MS 500
+#define JOG_OFF_MODE_GUI         0
+#define JOG_OFF_MODE_FILAMENT    1
+#define JOG_OFF_MODE_FILAMENT_DEVICE 16
+#define MOTIONQ_FIRST_ENTRY_AGE_TIME_MS 50
+#define MOTIONQ_WAIT_FOR_MOTOR_EN_TIME_MS 500
+#define MOTIONQ_ENTIRES_TO_START_PROCESSING 4
+
+typedef enum {
+	FAIL = 0,
+	PASS = 1
+} passFail_t;
+
+typedef enum {
+	FLUSH_THEN_ABORT = 0,
+	FLUSH_THEN_CONTINUE = 1
+} flushAction_t;
+
+typedef enum {
+	M_X = 0,
+	M_Y = 1,
+	M_Z = 2,
+	M_A = 3,
+	M_B = 4,
+	M_C = 5,
+	MAX_NUMBER_OF_MOTORS
+} motorIndex_t;
+
+typedef enum {
+	LATHE_MODE_OFF = 0,
+	LATHE_MODE_ON  = 1
+} latheMode_t;
+
+typedef enum {
+	AXIS_MIN    = 0,
+	AXIS_MAX    = 1,
+	NO_RAMP     = 2,
+	RAPID       = 3,
+	HOMING      = 4,
+	REHOMING    = 5,
+	JOG_NO_RAMP = 6,
+	JOGGING     = 7,
+	NUM_RATES
+} rate_t;
+
+typedef enum {
+	LINEAR = 0,
+	ROTARY
+} axis_t;
+
+typedef enum {
+	NO  = 0,
+	YES = 1
+} yes_no_t;
+
+typedef enum {
+	HOME_TOWARD_ZERO = 0,
+	HOME_AWAY_FROM_ZERO = 1
+} homingDirection_t;
+
+typedef enum {
+	DIRECTION_FORWARD = 0,
+	DIRECTION_REVERSE = 1
+} direction_t;
+
+typedef enum {
+	ACTIVE_HIGH = 0,
+	ACTIVE_LOW  = 1
+} polarity_t;
+
+typedef enum {
+	SENSOR_OPEN    = 0,
+	SENSOR_TRIPPED = 1
+} sensorState_t;
+
+typedef enum {
+	SENSOR_INDEX_NONE = 0,
+	SENSOR_INDEX_FAULT,
+	SENSOR_INDEX_LIMIT1,
+	SENSOR_INDEX_LIMIT2,
+	SENSOR_INDEX_START,
+	SENSOR_INDEX_EMO,
+	SENSOR_INDEX_HOME,
+	SENSOR_INDEX_ABSEL
+} sensorIndex_t;
+
+typedef enum {
+	IGNORE_E_VALUES   = 0,
+	USE_E_VALUES      = 1,
+	INVALID_E_CONTROL = 2
+} E_control_t;
+
+typedef struct {
+	sensorIndex_t   SensorIndex;
+	uint32_t        Bit;
+	GPIO_TypeDef    *gpioPort;
+	uint32_t        gpioMask;
+	char            Name[8];
+	polarity_t      Polarity;
+	int             NumDebounceMaskBits;
+	uint32_t        DebounceMask;
+	sensorState_t   State;
+	uint32_t        History;
+	boolean         Enabled;
+	boolean         ErrorMessageSent;
+	boolean         StateChangeDetected;
+	boolean         TransientDetected;
+} sensorStruct;
+
+typedef struct {
+	uint32_t        Bit;
+	GPIO_TypeDef    *gpioPort;
+	uint32_t        gpioMask;
+	polarity_t      Polarity;
+} controlBitStruct;
+
+typedef struct {
+	uint32_t        Bit;
+	GPIO_TypeDef    *gpioPort;
+	uint32_t        gpioMask;
+	yes_no_t        InvertDefault;
+} directionBitStruct;
+
+typedef struct {
+	byte canAddress;
+	boolean selfHomingInProgress;
+	boolean selfHomed;
+} canMotorState_t;
+
+typedef struct MotorStructure MotorStructure;
+
+typedef struct MotorStructure {
+	uint32_t Axis;
+	uint32_t GCodeArgOffset;
+	axis_t AxisType;
+	char AxisLabel;
+	boolean canMotor;
+	int32_t maxCanMotors;
+	boolean axisSelfHomingInProgress;
+	canMotorState_t canMotors[MAX_NUM_CAN_MOTORS_PER_AXIS];
+	boolean MotorInstalled;
+	boolean SendStepViaCanbus;
+	boolean SubstituteAxisArgWithArgE;
+	int32_t POSITION;
+	int32_t DIRECTION;
+	int32_t PULSES_TO_GO;
+	int32_t PULSES_IN_MOVE;
+	float RatesInUPS[NUM_RATES];
+	int32_t LastReportedPosition;
+	float Q_LastRequestedPositionInUnits;
+	int32_t Q_POSITION;
+	int32_t TouchPosition;
+	float startVelocity;
+	float cruiseVelocity;
+	float cruiseVelocitySquared;
+	float endVelocity;
+	float currentVelocity;
+	int32_t AccelerationPulses;
+	int32_t DecelerationPulses;
+	float AccelerationScaled;
+	float AccelerationScaledTimes2;
+	float MotionRateInSPP;
+	float unitVector;
+	float scaleDegreesToMm;
+	float Dominant2AxisPulseRatio;
+	float AxisFirstPulseOffset;
+	boolean PulsePending;
+	float RotaryOffset[MAX_NUMBER_OF_MOTORS];
+	int32_t unprimePulseToGo;
+	int32_t residualUnprimeTime;
+	float AccelerationConstant;
+	float AbortDecelerationRate;
+	float JogAccelerationConstant;
+	float JogIncrement;
+	int32_t JogPauseTimeMs;
+	struct {
+		unsigned JOG_NO_RAMP : 1;
+		unsigned JOGGING : 1;
+		unsigned ACCEL : 1;
+	} joggingRatesSet;
+	float PulsesPerUnit;
+	float UnitsPerPulse;
+	int32_t PulsesPerRevolution;
+	float MaximumTravelInUnits;
+	int MaximumTravelInPulses;
+	float AbortTravelScaling;
+	float MinimumAbortTravelInUnits;
+	float MaximumAbortTravelInUnits;
+	int32_t MinimumAbortTravelInPulses;
+	int32_t MaximumAbortTravelInPulses;
+	float AbortAbsolutePosition;
+	float AbortRelativePosition;
+	float G92Offset;
+	float FixtureOffsets[NUM_FIXTURE_OFFSETS];
+	float HeadOffsets[NUM_HEAD_OFFSETS];
+	boolean SearchingForHomeSensor;
+	homingDirection_t HomingDirection;
+	float HomeDestinationInUnits;
+	int32_t HomeDestinationInPulses;
+	float HomeHysteresisInUnits;
+	float HomePopOffDistanceInUnits;
+	boolean HasBeenHomed;
+	boolean HasBeenHomed_BlockedMsgSent;
+	boolean HomingFailed;
+	boolean autoReportPosition;
+	boolean reportPositionWithStatus;
+	latheMode_t latheMode;
+	float latheAccelPer10ms;
+	float latheTargetSpeedPPS;
+	float latheCurrSpeedPPS;
+	sensorStruct HomeSense;
+	sensorStruct FaultSense;
+	sensorStruct Limit1Sense;
+	sensorStruct Limit2Sense;
+	controlBitStruct Enable;
+	controlBitStruct Step;
+	directionBitStruct Direction;
+	TIM_TypeDef *TimerBase;
+	float TimerFreq;
+	uint32_t TimerPSC;
+	uint32_t TimerARR;
+} MotorStructure;
+
+#define AxisIsMoving(axisPtr)   ((axisPtr)->PULSES_TO_GO)
+#define motionQ_empty()         (motionQ.validEntries == 0)
+#define motionQ_notEmpty()      (motionQ.validEntries != 0)
+#define motionQ_full()          (motionQ.validEntries == SIZE_OF_MOTION_QUEUE)
+#define motionQ_notFull()       (motionQ.validEntries < SIZE_OF_MOTION_QUEUE)
+#define motionQ_numEntries()    (motionQ.validEntries)
+
+typedef struct {
+	float CentripetalAccelRadius;
+	float DraftModeTolerance;
+} MachineLimitsStruct;
+
+typedef struct {
+	uint32_t TimerPSC;
+	uint32_t TimerARR;
+	float TimerFreq;
+	TIM_TypeDef *TimerBase;
+} DominantStruct;
+
+typedef struct {
+	uint32_t TimerPSC;
+	uint32_t TimerARR;
+	float TimerFreq;
+	TIM_TypeDef *TimerBase;
+	int pulsesToGo;
+	MotorStructure *M;
+	float jogValueInUnits;
+} jogZStruct;
+
+typedef struct {
+	int             Hz;
+	boolean         enabled;
+	boolean         firstMove;
+	boolean         reloadTimerControls;
+	int             dirChangePauseTimeMs;
+	int             ignoreInputsCountdownTimer;
+	direction_t     direction;
+	int             axisIndex;
+	float           minRate;
+	float           maxRate;
+	float           acceleration;
+	MotorStructure  *M;
+} joggingStruct;
+
+typedef struct {
+	boolean         enabled;
+	boolean         reverseDefaultDirection;
+	int             axisIndex;
+	float           incrAmount;
+	int             offMode;
+} ABjoggingStruct;
+
+typedef struct MotionEntryStruct {
+	int lineNumber;
+	int cmdQueIndex;
+	struct {
+		unsigned needToPrimeBeforeMove   : 1;
+		unsigned needToUnprimeAfterMove  : 1;
+		unsigned needToUnprimeDuringMove : 1;
+		unsigned unprimeIssued           : 1;
+		unsigned hadAnE                  : 1;
+		unsigned homingMove              : 1;
+		unsigned rasterMove              : 1;
+		unsigned dominantAxis            : 3;
+		unsigned inMotion                : 1;
+		unsigned lastInSequence          : 1;
+		unsigned needToPuffBeforeMove    : 1;
+		unsigned pauseAfterThisMove      : 1;
+		unsigned abortAfterThisMove      : 1;
+		unsigned hasDeferredCommands     : 1;
+	} flags;
+	int8_t direction[MAX_NUMBER_OF_MOTORS];
+	int32_t PULSES_TO_GO[MAX_NUMBER_OF_MOTORS];
+	float unitVector[MAX_NUMBER_OF_MOTORS];
+	float requestedFeedrate;
+	float moveTime;
+	float perfectMoveTime;
+	float distance;
+	float speed;
+	float startSpeed;
+	float startSpeedLimit;
+	float noRampSpeed;
+	float acceleration;
+	float scaleDegreesToMm;
+	float flowOverridePct;
+	float flowCrossSectionTimesPPU;
+	int32_t flowPulses;
+	E_control_t extrusionControl;
+	int index;
+	struct MotionEntryStruct *next;
+	struct MotionEntryStruct *prev;
+} motionEntryStruct;
+
+typedef struct {
+	int validEntries;
+	int countdownDelayToExecuteMove;
+	motionEntryStruct entries[SIZE_OF_MOTION_QUEUE];
+	motionEntryStruct *oldest;
+	motionEntryStruct *newest;
+	motionEntryStruct *planned;
+} motionQStruct;
+
+extern MotorStructure Motors[MAX_NUMBER_OF_MOTORS];
+extern motionQStruct motionQ;
+extern boolean _IncrementalMove;
+extern boolean _IncrementalEMove;
+extern float _TargetFeedRateInMmPerSec;
+extern float _CurrentRequestedFeedrateInMmPerSec;
+extern float _ActualVectorRateInMmPerSec;
+extern int FirstAxisMotor;
+extern int LastAxisMotor;
+extern MotorStructure *FirstAxisMotorPtr;
+extern MotorStructure *LastAxisMotorPtr;
+extern MotorStructure *DominantAxisPtr;
+extern MotorStructure *_movingAxesPtrs[MAX_NUMBER_OF_MOTORS];
+extern int _numMovingAxes;
+extern MachineLimitsStruct _MachineLimits;
+extern float _LastExtrusionRate;
+extern DominantStruct _Dominant;
+extern jogZStruct _jogZ;
+extern joggingStruct _jogging;
+extern ABjoggingStruct _ABjogging;
+
+char getAxisLabel(int axisIndex);
+float ClampToMachineLimitsInPulsesPerSec(float);
+float ClampToAxisLimitsInUPS(MotorStructure *, float);
+void UpdateAxisLimitAndRates(MotorStructure *);
+void UpdateAxisTravelLimits(MotorStructure *);
+void EnableAllMotionMotors(void);
+void DisableAllMotionMotors(void);
+void cleanupAfterAbortFinishes(void);
+void motionQ_pauseMotionWhenSafe(void);
+void motionQ_abortMotionWhenSafe(flushAction_t);
+boolean NoAxisIsMoving(void);
+boolean AnyPotentialMotion(void);
+void ClearAllMotorG92Offset(void);
+void ClearMotorFixtureOffsets(MotorStructure *);
+void ClearAllMotorFixtureOffsets(void);
+void ClearMotorHeadOffsets(MotorStructure *);
+void ClearAllMotorHeadOffsets(void);
+float SumOfAllMotorOffsets(MotorStructure *);
+void ResetAllMotionOffsetIndices(void);
+void DisableMotionTimers(void);
+void loadDominantTimer(void);
+void loadMotorTimer(MotorStructure *M);
+void StartMove(void);
+void setupLatheModeToRun(MotorStructure *, float, direction_t);
+passFail_t ExecuteSingleAxisMove(MotorStructure *, float, float);
+passFail_t ExecuteHomingMove(float);
+boolean UpdateNextAccelerationFactor(MotorStructure *);
+void CalculateTimerControls(MotorStructure *);
+void SpeedControl(void);
+void latheSpeedControl(void);
+void ProcessMotion(MotorStructure *);
+void InitializeMotorParameters(void);
+void motionQ_init(void);
+int motionQ_getCountdownDelayToExecuteMove(void);
+void motionQ_setCountdownDelayToExecuteMove(int);
+void motionQ_decrCountdownDelayToExecuteMove(void);
+boolean motionQ_hasSpace(int);
+boolean motionQ_almostFull(int);
+passFail_t motionQ_addCommand(float, boolean);
+void motionQ_primeComplete(void);
+void motionQ_unprimeComplete(void);
+void motionQ_reset(void);
+void motionQ_update(void);
+void motionQ_executeMove(void);
+void motionQ_deleteCurrentMoveAndExecuteNextMove(void);
+void JogMotor(MotorStructure *, float);
+void joggingDeInit(void);
+void joggingComplete(void);
+void joggingAbort(char *);
+void joggingCalculateTimerControls(void);
+void joggingUpdatePulses(motorIndex_t, float);
+void CalibrateZHomeSensors(void);
+
+#endif

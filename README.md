@@ -26,10 +26,14 @@ firmware/
   PinOut.c / .h                packed pin descriptors, register GPIO
   adc.c / .h                   ADC2 + circular DMA
   adc_table.c / .h             ROBO25 channel map + RTD table
-  Serial.c / .h                Com[] rings, harvest, command wait
+  Serial.c / .h                Com[] rings, Harvest_Parse, command queue
+  parser.c                     AsciiToFloat enqueue
+  gcode.c / .h                 ROBO25 G_Code_G* dispatch (stubs)
+  mcode.c / .h                 ROBO25 M_Code_M* dispatch (stubs)
+  motorDrivers.c / .h          Motors[6], motionQ (no step output yet)
   usb_otg_cdc.c / .h           Com[0] TinyUSB DWC2 CDC
   tinyusb/                     vendored TinyUSB 0.17 (CDC + DWC2)
-  display.c / .h               foreground UpdateScreen
+  display.c / .h               UpdateScreen + ssdDiagLCDLines / sendDiagLines
   displayList.c / .h           LcdVariableInfo pages
   RevisionHistory.h            version / HB_STRING
   sysmem.c                     newlib _sbrk
@@ -62,9 +66,10 @@ the HSI rate.
 - 8000 Hz binary slice dispatcher (`func_SystickCallback` style: `SliceCnt` bit masks). Tables are 8 deep. Unported work is `Spare`.
 - SPI3 ST7789 240x320 (`PC10` SCK, `PC12` MOSI, `PC11` RS, `PA9` RST, `PE2` CS). Screen shows `RGC_001`, heartbeat count, and `SysClk`.
 - ADC2 circular DMA scan of `PA2` (current sense 1), `PA3` (current sense 2), `PA4` (RTD). Input map is ROBO25 `AdcChannelTable` / `adcStruct`. Current sense `convAvg` is volts; RTD uses the 1K lookup table (°C). F407 uses IN2/IN3/IN4; H743 uses INP14/INP15/INP18.
-- COMM `Com[0]` is USB CDC (TinyUSB DWC2, `PA11`/`PA12`). F407 and H743 enumerate, ping `Test\n` when registered, and `0x07` on RX advances the LCD page.
-- UART uses a MEG407-style 6-row `Uart_Configurations[]` table. USART6 `PC6`/`PC7` -> `Com[1]`, USART2 `PD5`/`PD6` -> `Com[2]`, both F407 and H743. Other rows `{ NULL }`. Circular DMA RX, leftover TX. Harvest parses G-code into `GCodeArgA..Z`; `ReadyForAtof` on LF; 1 kHz `AsciiToFloat` enqueues the command.
-- LCD RST stays `PA9` (not USB VBUS).
+- COMM `Com[0]` USB CDC (TinyUSB DWC2, `PA11`/`PA12`), `Com[1]` USART6 `PC6`/`PC7`, `Com[2]` USART2 `PD5`/`PD6` 115200. Harvest_Parse in leftover; `ReadyForAtof` on LF; 1 kHz `AsciiToFloat` enqueues; `ProcessCommandQueue` calls `ProcessGcode` / `ProcessMcode`.
+- Com[2] also drives the remote SSD: `sendDiagLines()` MEG407 `L10*` packets, values at column 12, unused rows a space. `0x0B` on Com[2] toggles `UpdateDiagLcdFlag`. `0x0F`/`0x10` change `DisplayIndex` on USB, UART6, and UART2.
+- `Motors[6]` and `motionQ` exist (`InitializeMotorParameters`). No step pulses yet. Next: TIM1 master + two axes (pins/timers to be chosen). **PE2 is LCD CS** — do not put TIM20 there without moving CS.
+- LCD RST stays `PA9` (not USB VBUS). Do not change SysTick 8000 Hz or TIM6 leftover.
 
 ## How to move the next ROBO25 section
 
@@ -74,10 +79,11 @@ one slot in the `F1000HZ` / `F100HZ` / `F10HZ` / `F1HZ` tables.
 
 Suggested order:
 
-1. Paste pin `#define`s into `PinOut.h` and `pinInit(...)` lines into `pinInitAll()`.
-2. Pick USART rows per PCB in `Uart_Configurations[]` (NULL = unused).
-3. CAN / FDCAN
-4. Timers, motion
+1. Pick TIM1 / axis timer pins (do not use PE2 for TIM20 while it is LCD CS).
+2. Two-axis TIM master/compare step generation into `Motors[X]` / `Motors[Y]`.
+3. Fill `G_Code_G0` / `G_Code_G1` using `motionQ`.
+4. CAN / FDCAN
+5. Remaining UART rows in `Uart_Configurations[]` (NULL = unused).
 
 Do not bring `cmsis_lib` (`stm32f4xx_gpio.c` and friends) or any
 `stm32*_hal_*.c`. GPIO, RCC, and later USART/TIM should stay register writes

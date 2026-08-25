@@ -50,6 +50,8 @@ typedef enum {
 	TRUE  = 1
 } boolean;
 
+#include "motorDrivers.h"
+
 enum {
 	HZ_1000 = 0,
 	HZ_100,
