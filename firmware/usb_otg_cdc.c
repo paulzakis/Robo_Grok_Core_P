@@ -227,14 +227,13 @@ void UsbCdc_TryTx(COMPORT *com)
 	(void)com;
 }
 
-void ComHw_TryTx(COMPORT *com)
-{
-	(void)com;
-}
-
 void InitComHardware(void)
 {
+	uint32_t i;
+
 	Com[COM_USB].HwKind = COM_HW_USB;
 	MasterCommPort = &Com[COM_USB];
 	InitUsbCdc();
+	for (i = 0; i < (uint32_t)SERIAL_UART_NUM; i++)
+		Init_Uart((uint8_t)i);
 }

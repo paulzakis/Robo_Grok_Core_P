@@ -14,21 +14,18 @@ ProcessRxChars.
 Ports
 -----
   Index     Name      Hardware
-  Com[0]    USB       USB OTG FS CDC-ACM  (attached now)
-  Com[1]    USART1    UART DMA into RxBuffer  (not attached yet)
-  Com[2]    USART2    same
-  Com[3]    USART3    same
+  Com[0]    USB       USB OTG FS CDC-ACM
+  Com[1]    USART1    table[0] NULL
+  Com[2]    USART2    PD5 TX / PD6 RX, DMA RX  (MEG407 default)
+  Com[3]    USART3    table placeholder
+  Com[4]    UART4     table placeholder
+  Com[5]    UART5     table placeholder
+  Com[6]    USART6    PC6 TX / PC7 RX, DMA RX  (MEG407 default)
 
   MasterCommPort = &Com[COM_USB]  (Com[0])
   Com[0].HwKind  = COM_HW_USB
-
-  enum {
-      COM_USB   = 0,
-      COM_UART1 = 1,
-      COM_UART2 = 2,
-      COM_UART3 = 3,
-      NUM_COM_PORTS = 4
-  };
+  NUM_COM_PORTS  = 7
+  SERIAL_UART_NUM = 6
 
 
 Byte allocation (one set per n)
@@ -104,9 +101,20 @@ Hardware Access Layer
     InitComHardware() -> tud_init(0). Foreground UsbCdc_Service() runs tud_task()
     and copies CDC RX/TX into Com[0] rings. OTG_FS_IRQHandler -> tud_int_handler.
 
-  UART (Com[1..3], not attached yet)
-    Circular DMA into RxBuffer; leftover update_dma_head() uses NDTR.
-    ComHw_TryTx will write USART TDR when TXE (caller already checks).
+  UART (6-slot MEG407 table in Serial.c)
+    Uart_Configurations[SERIAL_UART_NUM]  // MUST be 6 rows
+      [0] SERIAL_UART1  uart=NULL  (USB occupies Com[0])
+      [1] SERIAL_UART2  USART2 PD5/PD6 DMA1 Stream5 -> Com[2]
+      [2] SERIAL_UART3  { NULL } placeholder
+      [3] SERIAL_UART4  { NULL } placeholder
+      [4] SERIAL_UART5  { NULL }
+      [5] SERIAL_UART6  USART6 PC6/PC7 DMA2 Stream1 -> Com[6]
+
+    Board bring-up: fill a row or put { NULL }. F4 and H7 each have a table
+    (RCC bits and H7 DMAMUX request IDs differ; pins/streams match MEG407).
+
+    Circular DMA into Com[n].RxBuffer; leftover update_dma_head() uses NDTR.
+    ComHw_TryTx writes USART TDR/DR while TXE. PingUarts() sends Test\n.
 
 
 Data flow
@@ -158,11 +166,5 @@ Init
       Com[0].HwKind = COM_HW_USB
       InitUsbCdc()     clocks, pins, OTG FS device, IRQ
 
-  UartHandler and DmaRxStream stay 0 until USART1/2/3 are attached.
-
-
-Next hardware step
-------------------
-  Attach USART1 DMA to Com[1].RxBuffer / DmaRxStream.
-  Same harvest path then has UART characters.
-  ComHw_TryTx grows a COM_HW_UART branch.
+  Init_Uart(i) walks Uart_Configurations. NULL uart rows are skipped.
+  Enabled rows set Com[n].UartHandler, DmaRxStream, HwKind = COM_HW_UART.

@@ -51,3 +51,20 @@ LcdVariableInfo ComUsbTable[] = {
 	{ (uint32_t)&Com[COM_USB].AcksWaiting, "Acks", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
 	{ 0, "", FUNC_INT, 0, 0, 0 }
 };
+
+LcdVariableInfo ComUartTable[] = {
+	{ (uint32_t)1, "UART DMA", FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Com[COM_UART2].HwKind, "U2Kind", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Com[COM_UART2].NumberOfCharactersReceived, "U2Rx", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Com[COM_UART2].NumberOfCharactersSent, "U2Tx", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Com[COM_UART2].RxBuffer.Head, "U2Head", FUNC_INT16, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Com[COM_UART2].RxBuffer.Tail, "U2Tail", FUNC_INT16, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Com[COM_UART6].HwKind, "U6Kind", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Com[COM_UART6].NumberOfCharactersReceived, "U6Rx", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Com[COM_UART6].NumberOfCharactersSent, "U6Tx", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Com[COM_UART6].RxBuffer.Head, "U6Head", FUNC_INT16, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Com[COM_UART6].RxBuffer.Tail, "U6Tail", FUNC_INT16, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Com[COM_UART2].CommandBuffer.CommandWaiting, "U2Wait", FUNC_INT32, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ (uint32_t)&Com[COM_UART6].CommandBuffer.CommandWaiting, "U6Wait", FUNC_INT32, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ 0, "", FUNC_INT, 0, 0, 0 }
+};

@@ -127,6 +127,12 @@ typedef union {
 #define ANALOG_FLOATING        (PIN_MODE_ANALOG | PIN_PUPPD_NONE)
 
 #define PIN_AF_SPI3            (PIN_MODE_AF | (6u << PIN_AF_SHIFT))
+#define PIN_AF_USART1          (PIN_MODE_AF | (7u << PIN_AF_SHIFT) | PIN_OTYPE_PUSHPULL | PIN_OSPEED_50MHZ)
+#define PIN_AF_USART2          (PIN_MODE_AF | (7u << PIN_AF_SHIFT) | PIN_OTYPE_PUSHPULL | PIN_OSPEED_50MHZ)
+#define PIN_AF_USART3          (PIN_MODE_AF | (7u << PIN_AF_SHIFT) | PIN_OTYPE_PUSHPULL | PIN_OSPEED_50MHZ)
+#define PIN_AF_UART4           (PIN_MODE_AF | (8u << PIN_AF_SHIFT) | PIN_OTYPE_PUSHPULL | PIN_OSPEED_50MHZ)
+#define PIN_AF_UART5           (PIN_MODE_AF | (8u << PIN_AF_SHIFT) | PIN_OTYPE_PUSHPULL | PIN_OSPEED_50MHZ)
+#define PIN_AF_USART6          (PIN_MODE_AF | (8u << PIN_AF_SHIFT) | PIN_OTYPE_PUSHPULL | PIN_OSPEED_50MHZ)
 #define PIN_AF_OTG_FS          (PIN_MODE_AF | (10u << PIN_AF_SHIFT))
 
 #define pinExtractPinMask(pin)      (1u << (uint32_t)(((pinUnion_t)(pin)).b.pinNum))
@@ -162,6 +168,12 @@ typedef union {
 /* USB OTG FS — PA11 DM, PA12 DP. Com[0]. */
 #define PIN_USB_DM  (PIN_PORT_A | PIN_NUM_11 | PIN_AF_OTG_FS | PIN_OTYPE_PUSHPULL | PIN_OSPEED_100MHZ)
 #define PIN_USB_DP  (PIN_PORT_A | PIN_NUM_12 | PIN_AF_OTG_FS | PIN_OTYPE_PUSHPULL | PIN_OSPEED_100MHZ)
+
+/* MEG407 UART defaults. Change Uart_Configurations[] for other boards. */
+#define PIN_UART2_TX  (PIN_PORT_D | PIN_NUM_05 | PIN_AF_USART2)
+#define PIN_UART2_RX  (PIN_PORT_D | PIN_NUM_06 | PIN_AF_USART2)
+#define PIN_UART6_TX  (PIN_PORT_C | PIN_NUM_06 | PIN_AF_USART6)
+#define PIN_UART6_RX  (PIN_PORT_C | PIN_NUM_07 | PIN_AF_USART6)
 
 GPIO_TypeDef *pinExtractPortPtr(pinType pin);
 void pinInit(pinType pin);

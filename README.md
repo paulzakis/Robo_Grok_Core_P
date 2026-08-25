@@ -62,7 +62,8 @@ the HSI rate.
 - 8000 Hz binary slice dispatcher (`func_SystickCallback` style: `SliceCnt` bit masks). Tables are 8 deep. Unported work is `Spare`.
 - SPI3 ST7789 240x320 (`PC10` SCK, `PC12` MOSI, `PC11` RS, `PA9` RST, `PE2` CS). Screen shows `RGC_001`, heartbeat count, and `SysClk`.
 - ADC2 circular DMA scan of `PA2` (current sense 1), `PA3` (current sense 2), `PA4` (RTD). Input map is ROBO25 `AdcChannelTable` / `adcStruct`. Current sense `convAvg` is volts; RTD uses the 1K lookup table (°C). F407 uses IN2/IN3/IN4; H743 uses INP14/INP15/INP18.
-- COMM `Com[0]` is USB CDC (TinyUSB DWC2, `PA11`/`PA12`). F407 and H743 enumerate, ping `Test\n` when registered, and `0x07` on RX advances the LCD page. UART `Com[1..3]` is not started yet.
+- COMM `Com[0]` is USB CDC (TinyUSB DWC2, `PA11`/`PA12`). F407 and H743 enumerate, ping `Test\n` when registered, and `0x07` on RX advances the LCD page.
+- UART uses a MEG407-style 6-row `Uart_Configurations[]` table. Defaults: USART2 `PD5`/`PD6` -> `Com[2]`, USART6 `PC6`/`PC7` -> `Com[6]`; other rows `{ NULL }` for the next board. Circular DMA RX, leftover TX.
 - LCD RST stays `PA9` (not USB VBUS).
 
 ## How to move the next ROBO25 section
@@ -74,7 +75,7 @@ one slot in the `F1000HZ` / `F100HZ` / `F10HZ` / `F1HZ` tables.
 Suggested order:
 
 1. Paste pin `#define`s into `PinOut.h` and `pinInit(...)` lines into `pinInitAll()`.
-2. UART `Com[1..3]` (DMA RX into the same rings as USB).
+2. Pick USART rows per PCB in `Uart_Configurations[]` (NULL = unused).
 3. CAN / FDCAN
 4. Timers, motion
 

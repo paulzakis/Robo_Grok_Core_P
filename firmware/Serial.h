@@ -34,8 +34,27 @@ enum {
 	COM_UART1 = 1,
 	COM_UART2 = 2,
 	COM_UART3 = 3,
-	NUM_COM_PORTS = 4
+	COM_UART4 = 4,
+	COM_UART5 = 5,
+	COM_UART6 = 6,
+	NUM_COM_PORTS = 7
 };
+
+/* Hardware USART table. Index 0 is USB (uart = NULL). MUST have 6 entries.
+   Enable a UART by filling the row; comment it out and put { NULL } to drop it. */
+#define SERIAL_UART_NUM 6
+typedef enum {
+	SERIAL_UART1 = 0,
+	SERIAL_UART2 = 1,
+	SERIAL_UART3 = 2,
+	SERIAL_UART4 = 3,
+	SERIAL_UART5 = 4,
+	SERIAL_UART6 = 5
+} SERIAL_TYPE;
+
+#define UART_TX_MAX_PER_SLICE  8u
+
+typedef struct COMPORT COMPORT;
 
 typedef enum {
 	COMTYPE_MAIN   = 0,
@@ -61,6 +80,28 @@ typedef struct {
 } ComBuffer;
 
 typedef struct {
+	USART_TypeDef *uart;
+	uint32_t DefaultBaudRate;
+	volatile uint32_t *uart_aphb;
+	uint32_t uart_rcc;
+	uint32_t Pin_Tx;
+	uint32_t Pin_Rx;
+	uint32_t Port;
+	uint32_t Afunction;
+	volatile uint32_t *gpio_aphb;
+	uint32_t gpio_rcc;
+	volatile uint32_t *dma_aphb;
+	uint32_t dma_rcc;
+	uint8_t dma_channel;          /* F4 CHSEL, H7 DMAMUX request ID */
+	DMA_Stream_TypeDef *dma_stream;
+	COMPORT *ComPort;
+	uint32_t pclk_hz;
+	volatile uint32_t *dma_ifcr;
+	uint32_t dma_ifcr_mask;
+	volatile uint32_t *dmamux_ccr; /* H7 only; 0 on F4 */
+} Uart_configuration;
+
+struct COMPORT {
 	USART_TypeDef *UartHandler;
 	DMA_Stream_TypeDef *DmaRxStream;
 	ComBuffer      RxBuffer;
@@ -73,7 +114,7 @@ typedef struct {
 	uint32_t       NumberOfCharactersReceived;
 	ComPortType    ComType;
 	ComHwType      HwKind;
-} COMPORT;
+};
 
 extern COMPORT Com[NUM_COM_PORTS];
 extern COMPORT *MasterCommPort;
@@ -97,5 +138,7 @@ void ProcessWaitingCommands(void);
 void ComHw_PushRx(COMPORT *com, const uint8_t *data, uint16_t len);
 void ComHw_TryTx(COMPORT *com);
 void InitComHardware(void);
+void Init_Uart(uint8_t port);
+void PingUarts(void);
 
 #endif

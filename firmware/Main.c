@@ -147,6 +147,9 @@ int main(void)
 		case 2:
 			UpdateScreen(&LCDSpi1, ComUsbTable);
 			break;
+		case 3:
+			UpdateScreen(&LCDSpi1, ComUartTable);
+			break;
 		default:
 			UpdateScreen(&LCDSpi1, LcdVarsTable);
 			break;

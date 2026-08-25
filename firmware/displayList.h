@@ -14,7 +14,7 @@
 
 #include <stdint.h>
 
-#define NUMBER_OF_DISPLAY_LISTS 3
+#define NUMBER_OF_DISPLAY_LISTS 4
 
 typedef enum {
 	FUNC_INT,
@@ -50,5 +50,6 @@ typedef struct {
 extern LcdVariableInfo LcdVarsTable[];
 extern LcdVariableInfo AdcValueTable[];
 extern LcdVariableInfo ComUsbTable[];
+extern LcdVariableInfo ComUartTable[];
 
 #endif

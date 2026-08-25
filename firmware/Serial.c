@@ -5,8 +5,8 @@
 ////////////////////////////////////////////////////////////////////////////////
 //
 // Purpose: One COMPORT table Com[n]. Rings are Rx_Buffer[n] / Tx_Buffer[n] /
-//          Command_Buffer[n]. Hardware (USB now, UART later) is attached by
-//          InitComHardware(). USB IRQ copies into Com[0].RxBuffer.
+//          Command_Buffer[n]. USB is Com[0]. UART DMA is attached from the
+//          6-entry Uart_Configurations[] table (MEG407 layout).
 //
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -61,9 +61,8 @@ void InitSerialBuffers(void)
 	uint32_t i;
 
 	Com[COM_USB].ComType = COMTYPE_MAIN;
-	Com[COM_UART1].ComType = COMTYPE_MAIN;
-	Com[COM_UART2].ComType = COMTYPE_AUX;
-	Com[COM_UART3].ComType = COMTYPE_EQUIP;
+	Com[COM_UART2].ComType = COMTYPE_CUSTOM;
+	Com[COM_UART6].ComType = COMTYPE_EQUIP;
 
 	for (i = 0; i < (uint32_t)NUM_COM_PORTS; i++)
 	{
@@ -228,5 +227,191 @@ void ProcessWaitingCommands(void)
 		Com[i].CommandBuffer.CommandWaiting--;
 		Com[i].AcksWaiting++;
 		break;
+	}
+}
+
+/* The table MUST have SERIAL_UART_NUM (6) entries. Index 0 is USB.
+   To enable USART3/4: comment the { NULL } and uncomment the construct.
+   F4 dma_channel = CHSEL. H7 dma_channel = DMAMUX request ID. */
+#if defined(STM32H743xx)
+#define UART_DMAMUX_USART2_RX  43u
+#define UART_DMAMUX_USART6_RX  71u
+static const Uart_configuration Uart_Configurations[SERIAL_UART_NUM] = {
+	{ NULL },
+	{ USART2, 115200, &RCC->APB1LENR, RCC_APB1LENR_USART2EN,
+		PIN_NUM_05, PIN_NUM_06, PIN_PORT_D, PIN_AF_USART2, &RCC->AHB4ENR, RCC_AHB4ENR_GPIODEN,
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, UART_DMAMUX_USART2_RX, DMA1_Stream5, &Com[COM_UART2],
+		100000000u, &DMA1->HIFCR, (0xFCu << 4), &DMAMUX1_Channel5->CCR },
+	{ NULL }, /* UART3 placeholder */
+	{ NULL }, /* UART4 placeholder */
+	{ NULL }, /* UART5 */
+	{ USART6, 115200, &RCC->APB2ENR, RCC_APB2ENR_USART6EN,
+		PIN_NUM_06, PIN_NUM_07, PIN_PORT_C, PIN_AF_USART6, &RCC->AHB4ENR, RCC_AHB4ENR_GPIOCEN,
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA2EN, UART_DMAMUX_USART6_RX, DMA2_Stream1, &Com[COM_UART6],
+		100000000u, &DMA2->LIFCR, (0xFCu << 4), &DMAMUX1_Channel9->CCR },
+};
+#else
+static const Uart_configuration Uart_Configurations[SERIAL_UART_NUM] = {
+	{ NULL },
+	{ USART2, 115200, &RCC->APB1ENR, RCC_APB1ENR_USART2EN,
+		PIN_NUM_05, PIN_NUM_06, PIN_PORT_D, PIN_AF_USART2, &RCC->AHB1ENR, RCC_AHB1ENR_GPIODEN,
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, 4, DMA1_Stream5, &Com[COM_UART2],
+		42000000u, &DMA1->HIFCR, (0xFCu << 4), 0 },
+	{ NULL }, /* UART3 placeholder */
+	{ NULL }, /* UART4 placeholder */
+	{ NULL }, /* UART5 */
+	{ USART6, 115200, &RCC->APB2ENR, RCC_APB2ENR_USART6EN,
+		PIN_NUM_06, PIN_NUM_07, PIN_PORT_C, PIN_AF_USART6, &RCC->AHB1ENR, RCC_AHB1ENR_GPIOCEN,
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA2EN, 5, DMA2_Stream1, &Com[COM_UART6],
+		84000000u, &DMA2->LIFCR, (0xFCu << 4), 0 },
+};
+#endif
+
+static int uart_txe(USART_TypeDef *uart)
+{
+	if (uart == 0)
+		return 0;
+#if defined(STM32H743xx)
+	return (uart->ISR & USART_ISR_TXE_TXFNF) ? 1 : 0;
+#else
+	return (uart->SR & USART_SR_TXE) ? 1 : 0;
+#endif
+}
+
+static void uart_write_tdr(USART_TypeDef *uart, uint8_t ch)
+{
+#if defined(STM32H743xx)
+	uart->TDR = ch;
+#else
+	uart->DR = ch;
+#endif
+}
+
+void Init_Uart(uint8_t port)
+{
+	Uart_configuration cfg;
+	DMA_Stream_TypeDef *dma;
+	USART_TypeDef *uart;
+	COMPORT *com;
+	uint32_t n;
+	uint32_t brr;
+	uint32_t cr;
+
+	if (port >= SERIAL_UART_NUM)
+		return;
+	cfg = Uart_Configurations[port];
+	if (cfg.uart == 0)
+		return;
+	if (cfg.ComPort == 0)
+		return;
+
+	com = cfg.ComPort;
+	uart = cfg.uart;
+	dma = cfg.dma_stream;
+
+	com->UartHandler = uart;
+	com->DmaRxStream = dma;
+	com->HwKind = COM_HW_UART;
+
+	*cfg.gpio_aphb |= cfg.gpio_rcc;
+	(void)*cfg.gpio_aphb;
+	pinInit(cfg.Pin_Tx | cfg.Port | cfg.Afunction);
+	pinInit(cfg.Pin_Rx | cfg.Port | cfg.Afunction | PIN_PUPPD_PULLUP);
+
+	*cfg.dma_aphb |= cfg.dma_rcc;
+	(void)*cfg.dma_aphb;
+	*cfg.uart_aphb |= cfg.uart_rcc;
+	(void)*cfg.uart_aphb;
+
+	dma->CR &= ~DMA_SxCR_EN;
+	for (n = 0; n < 10000u; n++)
+	{
+		if ((dma->CR & DMA_SxCR_EN) == 0u)
+			break;
+	}
+	if (cfg.dma_ifcr != 0)
+		*cfg.dma_ifcr = cfg.dma_ifcr_mask;
+
+#if defined(STM32H743xx)
+	if (cfg.dmamux_ccr != 0)
+		*cfg.dmamux_ccr = cfg.dma_channel;
+	dma->PAR = (uint32_t)&uart->RDR;
+	SCB_CleanInvalidateDCache_by_Addr((void *)com->RxBuffer.buffer,
+		(int32_t)com->RxBuffer.Buffer_Size);
+#else
+	dma->PAR = (uint32_t)&uart->DR;
+#endif
+	dma->M0AR = (uint32_t)com->RxBuffer.buffer;
+	dma->NDTR = com->RxBuffer.Buffer_Size;
+
+	cr = DMA_SxCR_MINC | DMA_SxCR_CIRC | DMA_SxCR_PL;
+#if !defined(STM32H743xx)
+	cr |= ((uint32_t)cfg.dma_channel << DMA_SxCR_CHSEL_Pos);
+#endif
+	dma->CR = cr;
+	dma->CR |= DMA_SxCR_EN;
+
+	uart->CR1 = 0;
+#if defined(STM32H743xx)
+	uart->PRESC = 0;
+#endif
+	if (cfg.DefaultBaudRate == 0u)
+		cfg.DefaultBaudRate = 115200u;
+	brr = cfg.pclk_hz / cfg.DefaultBaudRate;
+	if (brr < 16u)
+		brr = 16u;
+	uart->BRR = brr;
+	uart->CR3 |= USART_CR3_DMAR;
+	uart->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
+}
+
+static void Uart_TryTx(COMPORT *com)
+{
+	uint32_t n;
+	USART_TypeDef *uart;
+
+	uart = com->UartHandler;
+	if (uart == 0)
+		return;
+
+	for (n = 0; n < UART_TX_MAX_PER_SLICE; n++)
+	{
+		if (!uart_txe(uart))
+			break;
+		if (com->AcksWaiting)
+		{
+			uart_write_tdr(uart, (uint8_t)ASCII_ACK);
+			com->AcksWaiting--;
+			com->NumberOfCharactersSent++;
+			continue;
+		}
+		if (com->TxBuffer.Head == com->TxBuffer.Tail)
+			break;
+		if (com->TxBuffer.buffer == 0)
+			break;
+		uart_write_tdr(uart, com->TxBuffer.buffer[com->TxBuffer.Tail]);
+		com->TxBuffer.Tail++;
+		com->TxBuffer.Tail &= (uint16_t)(com->TxBuffer.Buffer_Size - 1u);
+		com->NumberOfCharactersSent++;
+	}
+}
+
+void ComHw_TryTx(COMPORT *com)
+{
+	if (com == 0)
+		return;
+	if (com->HwKind == COM_HW_UART)
+		Uart_TryTx(com);
+}
+
+void PingUarts(void)
+{
+	uint32_t i;
+
+	for (i = 0; i < (uint32_t)NUM_COM_PORTS; i++)
+	{
+		if (Com[i].HwKind != COM_HW_UART)
+			continue;
+		AddSerialStringToBuffer(&Com[i].TxBuffer, "Test\n");
 	}
 }
