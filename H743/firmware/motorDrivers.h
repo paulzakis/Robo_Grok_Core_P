@@ -448,6 +448,10 @@ passFail_t PrepareMoveFromDeltas(const float deltaUnits[MAX_NUMBER_OF_MOTORS]);
 void CalculateMoveTiming(float Vpath);
 void ApplyMovePeriodDither(void);
 void InitMotionTimers(void);
+#define TIM1_SYNC_MASTER  0
+#define TIM1_SYNC_SLAVE   1
+extern int Tim1IsSlave; /* 0 = PE11 drives net, 1 = PE11 Hi-Z, PE7 ETR */
+void SetTim1SyncRole(int slave);
 void StartCoordinatedMove(float Vpath);
 void MotionService_1kHz(void);
 boolean MotionIsBusy(void);

@@ -17,7 +17,7 @@ Ports
   Com[0]    USB       PA11 / PA12
   Com[1]    USART1    PB6 TX / PA10 RX  115200 CH340 (was USART6)
   Com[2]    USART2    PD5 TX / PD6 RX   115200 SC01 / SSD
-  Com[3]    USART3    PB10 TX / PB11 RX 19200  laser PSU
+  Com[3]    USART3    PD8 TX / PB11 RX 19200  laser PSU  (TX was PB10; PB10 is LPTIM2_IN1)
   Com[4..6]           table { NULL }  (no UART4/5/6)
 
   MasterCommPort = &Com[COM_USB]  (Com[0])
@@ -105,7 +105,7 @@ Hardware Access Layer
       [1]     USART2 PD5/PD6 -> Com[2]
               F407 DMA1 Stream5 Ch4, APB1 42 MHz
               H743 DMA1 Stream5 DMAMUX 43, APB1 100 MHz, AF7
-      [2]     USART3 PB10/PB11 -> Com[3] 19200
+      [2]     USART3 PD8 TX / PB11 RX -> Com[3] 19200
               F407 DMA1 Stream1 Ch4, APB1 42 MHz
               H743 DMA1 Stream1 DMAMUX 45, APB1 100 MHz, AF7
       [3..4]  { NULL }

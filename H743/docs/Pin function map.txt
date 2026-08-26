@@ -1,72 +1,101 @@
 ROBO_GROK_CORE — PIN FUNCTION MAP
-STM32F407VGT6 and STM32H743VGT6  (same pins unless AF column differs)
+STM32H743VGT6  LQFP100   (H743-only tree; dual F407+H743 freeze is ../407_743 Code branch/)
 ================================================================================
-CONFIRMED 2026-08-26. TIM5 = MajorAxisShadowCounter (32-bit), not a motor.
-Homing not coded. Motion / HSS / CAN / SPI2 not pinInited.
+Source of truth: firmware/PinOut.h and firmware/motorDrivers.c MotorTimerMap[].
+Homing not coded. CAN / SPI2 / HSS / laser / spindle / tach defined, not pinInited.
 
 Each Motors[] axis has Timer { Role, TIMx, Ch1, Ch2, Home1, Home2 }.
-  AXIS_TIMER_DRIVE   CH1/CH2 output to a stepper driver.
-  AXIS_TIMER_MONITOR CH1/CH2 input; jumper from a DRIVE connector to count.
+  AXIS_TIMER_DRIVE    CH1 STEP (timer PWM) to a driver; CH2 DIR is GPIO on the CH2 pin.
+  AXIS_TIMER_MONITOR  same pins as inputs; jumper from a DRIVE connector to count
+                      (hardware up/down except Axis 6 TIM15 count-up only).
 
-Firmware LIVE: heartbeat, SPI3 LCD, ADC2, USB, USART1, USART2, USART3, TIM6 leftover, SysTick.
+Firmware LIVE (pinInit + running):
+  heartbeat, SPI3 LCD, ADC2, USB CDC, USART1, USART2, USART3,
+  TIM1, all six axis STEP/DIR, LPTIM2, TIM6 leftover, SysTick.
 
-  TIM8 PC6/PC7 is AF3 (not AF2). H743 TIM15 PE5/PE6 is AF4 (not AF3).
-  JTAG: Axis 3 PB3 (JTDO) and Axis 4 PB4 (NJTRST). Keep SWD.
-
-
---------------------------------------------------------------------------------
-1. MASTER CLOCK  TIM1
---------------------------------------------------------------------------------
-  Pin     Signal        AF    Use
-  PE7     TIM1_ETR      AF1   Slave input from another CPU, or unused
-  PE11    TIM1_CH2      AF1   Velocity clock (out as master, or in as slave)
-  TRGO -> ITR0 gates all axis timers.
-
-  Leave OFF (pins used as GPIO):
-  PE9     TIM1_CH1      HSS1
-  PE8     TIM1_CH1N     Axis 1 Home2
-  PE10    TIM1_CH2N     Axis 1 Home1
-  PE14    TIM1_CH4      Axis 4 Home2
+Silicon notes:
+  TIM8 PC6/PC7 is AF3 (not AF2). TIM15 PE5 is AF4 (not AF3).
+  JTAG: Axis 3 PB3 (JTDO) and Axis 4 PB4 (NJTRST). Keep SWD on PA13/PA14.
+  PA9 is LCD RST, not USB VBUS, not USART1_TX.
 
 
 --------------------------------------------------------------------------------
-2. SIX AXES
+1. MASTER CLOCK  TIM1  +  LPTIM2 shadow
 --------------------------------------------------------------------------------
-  Axis  Timer              STEP      DIR       AF F4 / H7     Counter
-  1     TIM4               PD12      PD13      AF2 / AF2      16-bit up/down
-  2     TIM8               PC6       PC7       AF3 / AF3      16-bit up/down
-  3     TIM2               PA5       PB3       AF1 / AF1      32-bit up/down   PB3 JTDO
-  4     TIM3               PB4       PB5       AF2 / AF2      16-bit up/down   PB4 NJTRST
-  5     F4 TIM9 / H7 TIM15 PE5       PE6       AF3 / AF4      COUNT-UP ONLY
-  6     TIM5               PA0       PA1       AF2 / AF2      32-bit shadow (not PWM)
+  One jumper net:  PE11 -- PE7 -- PB10
+  PE7 is TIM1_ETR input only. Never enable it as an output.
 
-  TIM5 is MajorAxisShadowCounter: counts major-axis TRGO, remaining = TIM5->CNT.
-  Axis 5 as input counter: TIM9 (F407) and TIM15 (H743) cannot down-count.
-  Net direction is firmware. C (Axis 6) has no STEP generator.
+  M209 S0  this CPU is TIM1 master (default, boot).
+  M209 S1  this CPU is TIM1 slave (idle only). LCD T1slv = 0/1.
+
+  Pin     Signal         AF / mode     Use
+  PE11    TIM1_CH2       AF1           Master: PWM out, drives the net.
+                                       Slave: GPIO floating Hi-Z (does not fight).
+  PE7     TIM1_ETR       AF1           Always input. Slave clocks from the net
+                                       (second H743's PE11).
+  PB10    LPTIM2_IN1     AF3           Counts the same net (MajorAxisShadowCounter).
+
+  TIM1 master:  PSC = speed, ARR = 1, MMS = update TRGO, SMCR = 0, CC2E + MOE.
+  TIM1 slave:   PE11 Hi-Z, SMS = reset, TS = ETRF, no ECE, PSC/ARR = 65535.
+                Each rising ETR = UEV = TRGO 1:1 for the six ITR0 axes.
+                Do not set ECE (external clock mode 2): ARR=1 would divide by 2.
+
+  TRGO -> ITR0 on TIM4, TIM5, TIM2, TIM3, TIM8, TIM15.
+
+  LPTIM2: CKSEL = IN1 (PB10). LCD LP2cnt = LPTIM2->CNT (up-count of net edges).
+  Long moves: ARR overflow + lptim2_hi high word. Motion remaining = target - count.
+  LPTIM2_OUT is PB13 = Axis 3 Home1. Do not use LPTIM2_OUT. Cannot clock LPTIM3
+  from LPTIM2 internally.
+
+  Leave TIM1 compare channels OFF (those pins are GPIO elsewhere):
+  PE9     TIM1_CH1       HSS1 GPIO
+  PE8     TIM1_CH1N      Axis 1 Home2
+  PE10    TIM1_CH2N      Axis 1 Home1
+  PE14    TIM1_CH4       Axis 4 Home2
+
+
+--------------------------------------------------------------------------------
+2. SIX AXES  (all ITR0 from TIM1)
+--------------------------------------------------------------------------------
+  Axis  Label  Timer   STEP        DIR (GPIO)   AF STEP     Counter
+  1     X      TIM4    PD12 CH1    PD13         AF2         16-bit
+  2     Y      TIM5    PA0  CH1    PA1          AF2         32-bit
+  3     Z      TIM2    PA5  CH1    PB3          AF1         32-bit     PB3 JTDO
+  4     A      TIM3    PB4  CH1    PB5          AF2         16-bit     PB4 NJTRST
+  5     B      TIM8    PC6  CH1    PC7          AF3         16-bit
+  6     C      TIM15   PE5  CH1    PE6          AF4         COUNT-UP ONLY
+  --    --     LPTIM2  PB10 IN1    --           AF3         shadow (up-count)
+
+  PB10 is LPTIM2 Input (IN1). Jumper from the PE11-PE7-PB10 net. Not USART3 TX.
+  STEP = timer CH1 PWM. DIR = GPIO out on the timer CH2 pin (not OC2).
+  Axis 6 TIM15 cannot down-count. Net direction is firmware.
+  TIM5 is Axis 2 (Y), not the shadow counter.
 
 
 --------------------------------------------------------------------------------
 3. HOME SWITCHES  GPIO in, pull-up. Home1 = coarse, Home2 = fine.
 --------------------------------------------------------------------------------
   Axis   Home1      Home2      Notes
-  1      PE10       PE8        PE10 TIM1_CH2N unused
-  2      PD9        PD10       TIM8 connector
-  3      PB13       PB12
+  1      PE10       PE8        PE10 TIM1_CH2N unused; PE8 TIM1_CH1N unused
+  2      PC5        PB2        TIM5 connector
+  3      PB13       PB12       PB13 is also LPTIM2_OUT — leave LPTIM2_OUT off
   4      PB15       PE14       PE14 TIM1_CH4 unused
-  5      PD15       PD14       TIM9/TIM15 connector
-  6      PC5        PB2        TIM5 shadow; PB2 is F407 BOOT1
+  5      PD9        PD10       TIM8 connector
+  6      PD15       PD14       TIM15 connector
+
+  Homes are bound in MotorTimerMap. pinInit of homes is not done yet.
 
 
 --------------------------------------------------------------------------------
 4. PWM / TACH / HSS
 --------------------------------------------------------------------------------
-  Function          Timer                 Pin    AF F4 / H7
-  Tach / RPM        TIM12 CH1             PB14   AF9 / AF9
-  Laser max 0-5 V   F4 TIM10 / H7 TIM16   PB8    AF3 / AF1
-  Spindle 0-10 V    F4 TIM11 / H7 TIM17   PB9    AF3 / AF1
-  Laser fire gate   TIM13 CH1             PA6    AF9 / AF9
-  HSS2 PWM or GPIO  TIM14 CH1             PA7    AF9 / AF9
-  HSS1 GPIO out     —                     PE9    GPIO     TIM1_CH1 unused
+  Function          Timer          Pin    AF H743     Status
+  Tach / RPM        TIM12 CH1      PB14   AF9         spec
+  Laser max 0-5 V   TIM16 CH1      PB8    AF1         spec  (F4 was TIM10 AF3)
+  Spindle 0-10 V    TIM17 CH1      PB9    AF1         spec  (F4 was TIM11 AF3)
+  Laser fire gate   TIM13 CH1      PA6    AF9         spec
+  HSS2 PWM or GPIO  TIM14 CH1      PA7    AF9         spec
+  HSS1 GPIO out     --             PE9    GPIO        spec  TIM1_CH1 unused
 
   HSS2 PWM is TIM14 on PA7, not TIM13. TIM13 stays laser gate on PA6.
 
@@ -75,20 +104,21 @@ Firmware LIVE: heartbeat, SPI3 LCD, ADC2, USB, USART1, USART2, USART3, TIM6 left
 5. COMM  UART1, UART2, UART3 only. No UART4/5/6.
 --------------------------------------------------------------------------------
   Com  UART     TX     RX      Baud     Function                 Status
-  0    USB      PA11   PA12    —        TinyUSB CDC              LIVE
+  0    USB      PA11   PA12    --       TinyUSB CDC              LIVE
   1    USART1   PB6    PA10    115200   CH340 hardware USB       LIVE
   2    USART2   PD5    PD6     115200   SC01 operator / SSD      LIVE
-  3    USART3   PB10   PB11    19200    laser power supply       LIVE
+  3    USART3   PD8    PB11    19200    laser power supply       LIVE
 
+  USART3 TX was PB10. PB10 is now LPTIM2_IN1. TX is PD8 (AF7).
   PA9 is LCD RST, not USB VBUS, not USART1_TX.
 
 
 --------------------------------------------------------------------------------
 6. SPI / CAN / ADC
 --------------------------------------------------------------------------------
-  SPI3 LCD (LIVE)   SCK PC10  MOSI PC12  RS PC11  CS PE2  RST PA9
-  SPI2 aux          SCK PD3   MOSI PC3   MISO PC0  CS PD7  RST PC2
-  CAN1  500 kHz     TX  PD1   RX   PD0     F4 CAN1 AF9 / H7 FDCAN1 AF9
+  SPI3 LCD (LIVE)   SCK PC10  MOSI PC12  RS PC11  CS PE2  RST PA9     AF6
+  SPI2 aux          SCK PD3   MOSI PC3   MISO PC0  CS PD7  RST PC2     AF5  spec
+  CAN1  500 kHz     TX  PD1   RX   PD0     FDCAN1 AF9                  spec
   ADC2 (LIVE)       PA2 HSS1 I-sense   PA3 HSS2 I-sense   PA4 1k RTD
 
 
@@ -98,21 +128,23 @@ Firmware LIVE: heartbeat, SPI3 LCD, ADC2, USB, USART1, USART2, USART3, TIM6 left
   PC13     Heartbeat LED
   PA13     SWDIO
   PA14     SWCLK
+  PH0/PH1  HSE 8 MHz
+  PC14/15  LSE (if fitted)
   TIM6     leftover 1 MHz / 80 us — do not reassign
   TIM7     free
-  SysTick  8000 Hz 8/8/8/8 — do not change
+  SysTick  8000 Hz  8/8/8/8 cascade — do not change
 
 
 --------------------------------------------------------------------------------
-8. PIN-BY-PIN
+8. PIN-BY-PIN  (assigned pins only)
 --------------------------------------------------------------------------------
   Pin    Function                              AF / mode          Live?
-  PA0    TIM5 shadow / Axis 6  TIM5_CH1        AF2                spec  (not PWM)
-  PA1    TIM5 shadow / Axis 6  TIM5_CH2        AF2                spec
+  PA0    Axis 2 STEP  TIM5_CH1                 AF2                LIVE
+  PA1    Axis 2 DIR   GPIO (TIM5_CH2 pin)      GPIO out           LIVE
   PA2    ADC HSS1 current                      analog             LIVE
   PA3    ADC HSS2 current                      analog             LIVE
   PA4    ADC 1k RTD                            analog             LIVE
-  PA5    Axis 3 STEP  TIM2_CH1                 AF1                spec
+  PA5    Axis 3 STEP  TIM2_CH1                 AF1                LIVE
   PA6    Laser gate   TIM13_CH1                AF9                spec
   PA7    HSS2 PWM     TIM14_CH1                AF9                spec
   PA9    LCD RST                               GPIO out           LIVE
@@ -122,26 +154,26 @@ Firmware LIVE: heartbeat, SPI3 LCD, ADC2, USB, USART1, USART2, USART3, TIM6 left
   PA13   SWDIO                                 AF0                keep
   PA14   SWCLK                                 AF0                keep
 
-  PB2    Axis 6 Home2                          GPIO in            spec  (F4 BOOT1)
-  PB3    Axis 3 DIR   TIM2_CH2                 AF1                spec  (JTDO)
-  PB4    Axis 4 STEP  TIM3_CH1                 AF2                spec  (NJTRST)
-  PB5    Axis 4 DIR   TIM3_CH2                 AF2                spec
+  PB2    Axis 2 Home2                          GPIO in            spec
+  PB3    Axis 3 DIR   GPIO (TIM2_CH2 pin)      GPIO out           LIVE  (JTDO)
+  PB4    Axis 4 STEP  TIM3_CH1                 AF2                LIVE  (NJTRST)
+  PB5    Axis 4 DIR   GPIO (TIM3_CH2 pin)      GPIO out           LIVE
   PB6    USART1 TX                             AF7                LIVE
-  PB8    Laser max PWM  TIM10 / TIM16          AF3 / AF1          spec
-  PB9    Spindle PWM    TIM11 / TIM17          AF3 / AF1          spec
-  PB10   USART3 TX                             AF7                LIVE
+  PB8    Laser max PWM  TIM16                  AF1                spec
+  PB9    Spindle PWM    TIM17                  AF1                spec
+  PB10   LPTIM2 Input (IN1)                    AF3                LIVE  (was USART3 TX)
   PB11   USART3 RX                             AF7                LIVE
   PB12   Axis 3 Home2                          GPIO in            spec
-  PB13   Axis 3 Home1                          GPIO in            spec
+  PB13   Axis 3 Home1                          GPIO in            spec  (not LPTIM2_OUT)
   PB14   Tach TIM12_CH1                        AF9                spec
   PB15   Axis 4 Home1                          GPIO in            spec
 
   PC0    SPI2 MISO                             AF5                spec
   PC2    SPI2 RST                              GPIO out           spec
   PC3    SPI2 MOSI                             AF5                spec
-  PC5    Axis 6 Home1                          GPIO in            spec
-  PC6    Axis 2 STEP  TIM8_CH1                 AF3                spec
-  PC7    Axis 2 DIR   TIM8_CH2                 AF3                spec
+  PC5    Axis 2 Home1                          GPIO in            spec
+  PC6    Axis 5 STEP  TIM8_CH1                 AF3                LIVE
+  PC7    Axis 5 DIR   GPIO (TIM8_CH2 pin)      GPIO out           LIVE
   PC10   SPI3 LCD SCK                          AF6                LIVE
   PC11   SPI3 LCD RS                           GPIO out           LIVE
   PC12   SPI3 LCD MOSI                         AF6                LIVE
@@ -153,29 +185,42 @@ Firmware LIVE: heartbeat, SPI3 LCD, ADC2, USB, USART1, USART2, USART3, TIM6 left
   PD5    USART2 TX                             AF7                LIVE
   PD6    USART2 RX                             AF7                LIVE
   PD7    SPI2 CS                               GPIO out           spec
-  PD9    Axis 2 Home1                          GPIO in            spec
-  PD10   Axis 2 Home2                          GPIO in            spec
-  PD12   Axis 1 STEP  TIM4_CH1                 AF2                spec
-  PD13   Axis 1 DIR   TIM4_CH2                 AF2                spec
-  PD14   Axis 5 Home2                          GPIO in            spec
-  PD15   Axis 5 Home1                          GPIO in            spec
+  PD8    USART3 TX                             AF7                LIVE
+  PD9    Axis 5 Home1                          GPIO in            spec
+  PD10   Axis 5 Home2                          GPIO in            spec
+  PD12   Axis 1 STEP  TIM4_CH1                 AF2                LIVE
+  PD13   Axis 1 DIR   GPIO (TIM4_CH2 pin)      GPIO out           LIVE
+  PD14   Axis 6 Home2                          GPIO in            spec
+  PD15   Axis 6 Home1                          GPIO in            spec
 
   PE2    SPI3 LCD CS                           GPIO out           LIVE
-  PE5    Axis 5 STEP  TIM9 / TIM15             AF3 / AF4          spec
-  PE6    Axis 5 DIR   TIM9 / TIM15             AF3 / AF4          spec
-  PE7    TIM1_ETR                              AF1                spec
+  PE5    Axis 6 STEP  TIM15_CH1                AF4                LIVE
+  PE6    Axis 6 DIR   GPIO (TIM15_CH2 pin)     GPIO out           LIVE
+  PE7    TIM1_ETR  input only                  AF1                LIVE
   PE8    Axis 1 Home2                          GPIO in            spec
   PE9    HSS1                                  GPIO out           spec
   PE10   Axis 1 Home1                          GPIO in            spec
-  PE11   TIM1_CH2 velocity clock               AF1                spec
+  PE11   TIM1_CH2  master out / slave Hi-Z     AF1 / GPIO in      LIVE
   PE14   Axis 4 Home2                          GPIO in            spec
+
+  Unassigned on this LQFP100 (free for later):
+  PA8 PA15
+  PB0 PB1 PB7
+  PC1 PC4 PC8 PC9
+  PD2 PD4 PD11
+  PE0 PE1 PE3 PE4 PE12 PE13 PE15
 
 
 --------------------------------------------------------------------------------
 9. CONSTRAINTS
 --------------------------------------------------------------------------------
   Do not enable TIM1 CH1 (PE9), CH1N (PE8), CH2N (PE10), or CH4 (PE14).
+  Do not drive PE7. ETR is input only.
+  Only one CPU on the PE11-PE7-PB10 net may be TIM1 master (M209 S0).
   Release JTAG before Axis 3/4 (PB3/PB4); keep SWD on PA13/PA14.
-  Axis 5 input-counter path is count-up only on both MCUs (TIM9 / TIM15).
-  TIM5 is the 32-bit MajorAxisShadowCounter (remaining = TIM5->CNT).
+  Axis 6 TIM15 input-counter path is count-up only. Direction is firmware.
+  LPTIM2 is MajorAxisShadowCounter (not TIM5). TIM5 is Axis 2.
+  Do not route LPTIM2_OUT (PB13 = Axis 3 Home1).
   TIM6 leftover and SysTick 8000 Hz stay as-is.
+  No UART4, UART5, UART6.
+  PA9 stays LCD RST.

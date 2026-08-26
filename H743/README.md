@@ -20,8 +20,9 @@ Produces `firmware/_buildcheck/H743.elf`.
 
 ## Motion (as frozen into this tree)
 
-- TIM1 master: PSC = speed, ARR = 1
-- Axis 1 TIM4 PD12/PD13, Axis 2 TIM8 PC6/PC7, Axis 3 TIM2, Axis 4 TIM3,
-  Axis 5 TIM15 PE5/PE6 count-up only
-- TIM5 = 32-bit MajorAxisShadowCounter, ITR0 = TIM1, load `majorPulses * 2`
-- TIM5 update IRQ stops TIM1 (no chained moves yet)
+- TIM1: PSC = speed, ARR = 1, TRGO=update. **M209 S0** master (default), **M209 S1** slave
+- Master: PE11 TIM1_CH2 drives the net. Slave: PE11 GPIO Hi-Z, PE7 TIM1_ETR in, reset-mode TRGO 1:1
+- Axes ITR0 from TIM1: TIM4, TIM5, TIM2, TIM3, TIM8, TIM15
+- USART3 TX **PD8**, RX PB11. **PB10 = LPTIM2_IN1**
+- One jumper net: **PE11 — PE7 — PB10**. PE7 is ETR input only (never a driver)
+- LPTIM2 MajorAxisShadowCounter; LCD LP2cnt = LPTIM2->CNT, T1slv = Tim1IsSlave

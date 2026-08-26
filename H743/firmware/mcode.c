@@ -78,7 +78,18 @@ void M_Code_M208(void)
 		M->AccelerationConstant = a;
 	}
 }
-void M_Code_M209(void) { (void)WorkingCommand; }
+void M_Code_M209(void)
+{
+	/* M209 S0 = TIM1 master (PE11 drives PE11-PE7-PB10). M209 S1 = slave. */
+	int slave;
+
+	if (MotionIsBusy())
+		return;
+	slave = 0;
+	if ((WorkingCommand.Present & GCODE_PRESENT_S) && (WorkingCommand.S >= 0.5f))
+		slave = 1;
+	SetTim1SyncRole(slave);
+}
 void M_Code_M210(void) { (void)WorkingCommand; }
 void M_Code_M211(void) { (void)WorkingCommand; }
 void M_Code_M212(void) { (void)WorkingCommand; }
