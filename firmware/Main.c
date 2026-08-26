@@ -151,6 +151,12 @@ int main(void)
 		case 3:
 			UpdateScreen(&LCDSpi1, ComUartTable);
 			break;
+		case 4:
+			UpdateScreen(&LCDSpi1, MotionPlanTable);
+			break;
+		case 5:
+			UpdateScreen(&LCDSpi1, MotionAxisTable);
+			break;
 		default:
 			UpdateScreen(&LCDSpi1, LcdVarsTable);
 			break;

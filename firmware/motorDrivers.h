@@ -13,6 +13,7 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 #include <stdint.h>
+#include "PinOut.h"
 
 #define SIZE_OF_MOTION_QUEUE     30
 #define NUM_HEAD_OFFSETS         60
@@ -32,6 +33,12 @@
 #define MOTIONQ_FIRST_ENTRY_AGE_TIME_MS 50
 #define MOTIONQ_WAIT_FOR_MOTOR_EN_TIME_MS 500
 #define MOTIONQ_ENTIRES_TO_START_PROCESSING 4
+/* TIM1 TRGO ticks per major-axis step (10-100x oversampling). Slaves divide this. */
+#define MASTER_TICKS_PER_MAJOR_PULSE  32u
+#define TIM1_OVERSAMPLE_MIN           10u
+#define TIM1_OVERSAMPLE_MAX           100u
+/* Cruise TRGO target until TIM1 is programmed. Major PPS * K must fit this. */
+#define TIM1_TRGO_CRUISE_HZ           2000000u
 
 typedef enum {
 	FAIL = 0,
@@ -154,6 +161,25 @@ typedef struct {
 	boolean selfHomed;
 } canMotorState_t;
 
+/* CH1 = STEP (or encoder A). CH2 = DIR (or encoder B).
+   DRIVE:  timer outputs step/dir to a motor driver connector.
+   MONITOR: same pins as inputs; jumper from a DRIVE connector to count
+            actual position (hardware up/down except Axis 6). */
+typedef enum {
+	AXIS_TIMER_DRIVE   = 0,
+	AXIS_TIMER_MONITOR = 1
+} axisTimerRole_t;
+
+typedef struct {
+	axisTimerRole_t Role;
+	boolean         CountUpOnly;
+	TIM_TypeDef    *TIMx;
+	pinType         Ch1;
+	pinType         Ch2;
+	pinType         Home1;
+	pinType         Home2;
+} MotorTimerHw_t;
+
 typedef struct MotorStructure MotorStructure;
 
 typedef struct MotorStructure {
@@ -242,11 +268,33 @@ typedef struct MotorStructure {
 	controlBitStruct Enable;
 	controlBitStruct Step;
 	directionBitStruct Direction;
+	MotorTimerHw_t Timer;
 	TIM_TypeDef *TimerBase;
 	float TimerFreq;
 	uint32_t TimerPSC;
 	uint32_t TimerARR;
+	uint32_t MasterTicksPerStep;
+	uint32_t MasterTicksPerStepPlus1;
+	uint32_t Plus1StepCount;
+	uint32_t CurrentMasterTicks;
+	int32_t  DitherAcc;
 } MotorStructure;
+
+typedef struct {
+	int      majorAxis;
+	uint32_t majorPulses;
+	uint32_t ticksPerMajorPulse;
+	uint32_t totalMasterTicks;
+	uint32_t decelStartCount;
+	uint32_t movingMask;
+	float    pathD;
+	float    pathV;
+	float    pathAccel;
+	uint32_t pscStart;
+	uint32_t pscCruise;
+	uint32_t pulsesLeft; /* live copy of TIM5->CNT (major remaining) */
+	float    deltaUnits[MAX_NUMBER_OF_MOTORS];
+} MovePlan_t;
 
 #define AxisIsMoving(axisPtr)   ((axisPtr)->PULSES_TO_GO)
 #define motionQ_empty()         (motionQ.validEntries == 0)
@@ -354,7 +402,7 @@ extern MotorStructure Motors[MAX_NUMBER_OF_MOTORS];
 extern motionQStruct motionQ;
 extern boolean _IncrementalMove;
 extern boolean _IncrementalEMove;
-extern float _TargetFeedRateInMmPerSec;
+extern float _TargetFeedRateInMmPerMin; /* modal F, G-code mm/min */
 extern float _CurrentRequestedFeedrateInMmPerSec;
 extern float _ActualVectorRateInMmPerSec;
 extern int FirstAxisMotor;
@@ -363,6 +411,7 @@ extern MotorStructure *FirstAxisMotorPtr;
 extern MotorStructure *LastAxisMotorPtr;
 extern MotorStructure *DominantAxisPtr;
 extern MotorStructure *_movingAxesPtrs[MAX_NUMBER_OF_MOTORS];
+extern MovePlan_t MovePlan;
 extern int _numMovingAxes;
 extern MachineLimitsStruct _MachineLimits;
 extern float _LastExtrusionRate;
@@ -392,6 +441,16 @@ float SumOfAllMotorOffsets(MotorStructure *);
 void ResetAllMotionOffsetIndices(void);
 void DisableMotionTimers(void);
 void loadDominantTimer(void);
+void BindMotorTimers(void);
+void SetAxisTimerRole(MotorStructure *M, axisTimerRole_t role);
+int32_t ReadAxisMonitorCount(MotorStructure *M);
+passFail_t PrepareMoveFromDeltas(const float deltaUnits[MAX_NUMBER_OF_MOTORS]);
+void CalculateMoveTiming(float Vpath);
+void ApplyMovePeriodDither(void);
+void InitMotionTimers(void);
+void StartCoordinatedMove(float Vpath);
+void MotionService_1kHz(void);
+boolean MotionIsBusy(void);
 void loadMotorTimer(MotorStructure *M);
 void StartMove(void);
 void setupLatheModeToRun(MotorStructure *, float, direction_t);

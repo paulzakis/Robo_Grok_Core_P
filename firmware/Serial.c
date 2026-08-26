@@ -64,8 +64,9 @@ void InitSerialBuffers(void)
 	uint32_t i;
 
 	Com[COM_USB].ComType = COMTYPE_MAIN;
-	Com[COM_UART1].ComType = COMTYPE_MAIN; /* USART6 */
-	Com[COM_UART2].ComType = COMTYPE_MAIN; /* USART2 PD5/PD6 */
+	Com[COM_UART1].ComType = COMTYPE_MAIN; /* USART1 PB6/PA10 CH340 */
+	Com[COM_UART2].ComType = COMTYPE_MAIN; /* USART2 PD5/PD6 SC01 */
+	Com[COM_UART3].ComType = COMTYPE_EQUIP; /* USART3 PB10/PB11 laser */
 
 	for (i = 0; i < (uint32_t)NUM_COM_PORTS; i++)
 	{
@@ -181,9 +182,11 @@ void sendRevisionString(COMPORT *com, char *reason)
 	if (com->HwKind == COM_HW_USB)
 		port = "USB";
 	else if (com == &Com[COM_UART1])
-		port = "UART6";
+		port = "UART1";
 	else if (com == &Com[COM_UART2])
 		port = "UART2";
+	else if (com == &Com[COM_UART3])
+		port = "UART3";
 	else
 		port = "UART";
 	sprintf(line, ">Hy: %s :%s:%s:%s:%s\n",
@@ -521,39 +524,52 @@ void ProcessWaitingCommands(void)
 }
 
 /* The table MUST have SERIAL_UART_NUM (6) entries. Index 0 is USB.
-   To enable USART3/4: comment the { NULL } and uncomment the construct.
+   Com[1] = USART1 PB6/PA10. Com[2] = USART2. Com[3] = USART3 19200.
    F4 dma_channel = CHSEL. H7 dma_channel = DMAMUX request ID. */
 #if defined(STM32H743xx)
+#define UART_DMAMUX_USART1_RX  41u
 #define UART_DMAMUX_USART2_RX  43u
-#define UART_DMAMUX_USART6_RX  71u
+#define UART_DMAMUX_USART3_RX  45u
 static const Uart_configuration Uart_Configurations[SERIAL_UART_NUM] = {
 	{ NULL },
 	{ USART2, 115200, &RCC->APB1LENR, RCC_APB1LENR_USART2EN,
 		PIN_NUM_05, PIN_NUM_06, PIN_PORT_D, PIN_AF_USART2, &RCC->AHB4ENR, RCC_AHB4ENR_GPIODEN,
+		PIN_PORT_D, &RCC->AHB4ENR, RCC_AHB4ENR_GPIODEN,
 		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, UART_DMAMUX_USART2_RX, DMA1_Stream5, &Com[COM_UART2],
 		100000000u, &DMA1->HIFCR, (0xFCu << 6), &DMAMUX1_Channel5->CCR },
+	{ USART3, 19200, &RCC->APB1LENR, RCC_APB1LENR_USART3EN,
+		PIN_NUM_10, PIN_NUM_11, PIN_PORT_B, PIN_AF_USART3, &RCC->AHB4ENR, RCC_AHB4ENR_GPIOBEN,
+		PIN_PORT_B, &RCC->AHB4ENR, RCC_AHB4ENR_GPIOBEN,
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, UART_DMAMUX_USART3_RX, DMA1_Stream1, &Com[COM_UART3],
+		100000000u, &DMA1->LIFCR, (0xFCu << 6), &DMAMUX1_Channel1->CCR },
 	{ NULL },
 	{ NULL },
-	{ NULL },
-	{ USART6, 115200, &RCC->APB2ENR, RCC_APB2ENR_USART6EN,
-		PIN_NUM_06, PIN_NUM_07, PIN_PORT_C, PIN_AF_USART6, &RCC->AHB4ENR, RCC_AHB4ENR_GPIOCEN,
-		&RCC->AHB1ENR, RCC_AHB1ENR_DMA2EN, UART_DMAMUX_USART6_RX, DMA2_Stream1, &Com[COM_UART1],
-		100000000u, &DMA2->LIFCR, (0xFCu << 4), &DMAMUX1_Channel9->CCR },
+	{ USART1, 115200, &RCC->APB2ENR, RCC_APB2ENR_USART1EN,
+		PIN_NUM_06, PIN_NUM_10, PIN_PORT_B, PIN_AF_USART1, &RCC->AHB4ENR, RCC_AHB4ENR_GPIOBEN,
+		PIN_PORT_A, &RCC->AHB4ENR, RCC_AHB4ENR_GPIOAEN,
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA2EN, UART_DMAMUX_USART1_RX, DMA2_Stream2, &Com[COM_UART1],
+		100000000u, &DMA2->LIFCR, (0x3Fu << 16), &DMAMUX1_Channel10->CCR },
 };
 #else
 static const Uart_configuration Uart_Configurations[SERIAL_UART_NUM] = {
 	{ NULL },
 	{ USART2, 115200, &RCC->APB1ENR, RCC_APB1ENR_USART2EN,
 		PIN_NUM_05, PIN_NUM_06, PIN_PORT_D, PIN_AF_USART2, &RCC->AHB1ENR, RCC_AHB1ENR_GPIODEN,
+		PIN_PORT_D, &RCC->AHB1ENR, RCC_AHB1ENR_GPIODEN,
 		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, 4, DMA1_Stream5, &Com[COM_UART2],
 		42000000u, &DMA1->HIFCR, (0xFCu << 6), 0 },
-	{ NULL }, /* UART3 */
-	{ NULL }, /* UART4 */
-	{ NULL }, /* UART5 */
-	{ USART6, 115200, &RCC->APB2ENR, RCC_APB2ENR_USART6EN,
-		PIN_NUM_06, PIN_NUM_07, PIN_PORT_C, PIN_AF_USART6, &RCC->AHB1ENR, RCC_AHB1ENR_GPIOCEN,
-		&RCC->AHB1ENR, RCC_AHB1ENR_DMA2EN, 5, DMA2_Stream1, &Com[COM_UART1],
-		84000000u, &DMA2->LIFCR, (0xFCu << 4), 0 },
+	{ USART3, 19200, &RCC->APB1ENR, RCC_APB1ENR_USART3EN,
+		PIN_NUM_10, PIN_NUM_11, PIN_PORT_B, PIN_AF_USART3, &RCC->AHB1ENR, RCC_AHB1ENR_GPIOBEN,
+		PIN_PORT_B, &RCC->AHB1ENR, RCC_AHB1ENR_GPIOBEN,
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, 4, DMA1_Stream1, &Com[COM_UART3],
+		42000000u, &DMA1->LIFCR, (0xFCu << 6), 0 },
+	{ NULL },
+	{ NULL },
+	{ USART1, 115200, &RCC->APB2ENR, RCC_APB2ENR_USART1EN,
+		PIN_NUM_06, PIN_NUM_10, PIN_PORT_B, PIN_AF_USART1, &RCC->AHB1ENR, RCC_AHB1ENR_GPIOBEN,
+		PIN_PORT_A, &RCC->AHB1ENR, RCC_AHB1ENR_GPIOAEN,
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA2EN, 4, DMA2_Stream2, &Com[COM_UART1],
+		84000000u, &DMA2->LIFCR, (0x3Fu << 16), 0 },
 };
 #endif
 
@@ -605,8 +621,13 @@ void Init_Uart(uint8_t port)
 
 	*cfg.gpio_aphb |= cfg.gpio_rcc;
 	(void)*cfg.gpio_aphb;
+	if (cfg.gpio_rx_aphb != 0)
+	{
+		*cfg.gpio_rx_aphb |= cfg.gpio_rx_rcc;
+		(void)*cfg.gpio_rx_aphb;
+	}
 	pinInit(cfg.Pin_Tx | cfg.Port | cfg.Afunction);
-	pinInit(cfg.Pin_Rx | cfg.Port | cfg.Afunction | PIN_PUPPD_PULLUP);
+	pinInit(cfg.Pin_Rx | cfg.Port_Rx | cfg.Afunction | PIN_PUPPD_PULLUP);
 
 	*cfg.dma_aphb |= cfg.dma_rcc;
 	(void)*cfg.dma_aphb;

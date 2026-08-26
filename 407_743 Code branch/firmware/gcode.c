@@ -1,0 +1,212 @@
+////////////////////////////////////////////////////////////////////////////////
+//
+// File:    gcode.c
+//
+////////////////////////////////////////////////////////////////////////////////
+//
+// Purpose: ROBO25 G-code handlers. Called from ProcessCommandQueue.
+//          Motion/queue bodies are stubs until motors are ported.
+//
+////////////////////////////////////////////////////////////////////////////////
+
+#include "gcode.h"
+#include "motorDrivers.h"
+
+uint16_t IncrementalMove;
+
+static const uint32_t axisPresentBit[MAX_NUMBER_OF_MOTORS] = {
+	GCODE_PRESENT_X, GCODE_PRESENT_Y, GCODE_PRESENT_Z,
+	GCODE_PRESENT_A, GCODE_PRESENT_B, GCODE_PRESENT_C
+};
+
+static float axis_word(int i)
+{
+	switch (i)
+	{
+	case M_X: return WorkingCommand.X;
+	case M_Y: return WorkingCommand.Y;
+	case M_Z: return WorkingCommand.Z;
+	case M_A: return WorkingCommand.A;
+	case M_B: return WorkingCommand.B;
+	case M_C: return WorkingCommand.C;
+	default: return 0.0f;
+	}
+}
+
+static void execute_linear_move(int useRapid)
+{
+	float delta[MAX_NUMBER_OF_MOTORS];
+	float cur;
+	float target;
+	float V;
+	int i;
+
+	if (MotionIsBusy())
+		return;
+
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		delta[i] = 0.0f;
+		if (!Motors[i].MotorInstalled)
+			continue;
+		if (Motors[i].Timer.Role != AXIS_TIMER_DRIVE)
+			continue;
+		if ((WorkingCommand.Present & axisPresentBit[i]) == 0u)
+			continue;
+		cur = (float)Motors[i].POSITION * Motors[i].UnitsPerPulse;
+		target = axis_word(i);
+		if (_IncrementalMove)
+			target = cur + target;
+		delta[i] = target - cur;
+	}
+
+	if (WorkingCommand.Present & GCODE_PRESENT_F)
+	{
+		if (WorkingCommand.F > 0.0f)
+			_TargetFeedRateInMmPerMin = WorkingCommand.F;
+	}
+	if (useRapid && ((WorkingCommand.Present & GCODE_PRESENT_F) == 0u))
+		V = Motors[M_X].RatesInUPS[RAPID];
+	else
+		V = _TargetFeedRateInMmPerMin / 60.0f;
+	if (V <= 0.0f)
+		V = 100.0f / 60.0f;
+
+	if (PrepareMoveFromDeltas(delta) != PASS)
+		return;
+	StartCoordinatedMove(V);
+}
+
+void G_Code_G0(void) { execute_linear_move(1); }
+void G_Code_G1(void) { execute_linear_move(0); }
+void G_Code_G2(void) { (void)WorkingCommand; }
+void G_Code_G3(void) { (void)WorkingCommand; }
+void G_Code_G4(void) { (void)WorkingCommand; }
+void G_Code_G12(void) { (void)WorkingCommand; }
+void G_Code_G13(void) { (void)WorkingCommand; }
+void G_Code_G16(void) { (void)WorkingCommand; }
+void G_Code_G17(void) { (void)WorkingCommand; }
+void G_Code_G18(void) { (void)WorkingCommand; }
+void G_Code_G19(void) { (void)WorkingCommand; }
+void G_Code_G20(void) { (void)WorkingCommand; }
+void G_Code_G21(void) { (void)WorkingCommand; }
+void G_Code_G28(void) { (void)WorkingCommand; }
+void G_Code_G29(void) { (void)WorkingCommand; }
+void G_Code_G38(void) { (void)WorkingCommand; }
+void G_Code_G53(void) { (void)WorkingCommand; }
+void G_Code_G54(void) { (void)WorkingCommand; }
+void G_Code_G55(void) { (void)WorkingCommand; }
+void G_Code_G56(void) { (void)WorkingCommand; }
+void G_Code_G57(void) { (void)WorkingCommand; }
+void G_Code_G58(void) { (void)WorkingCommand; }
+void G_Code_G59(void) { (void)WorkingCommand; }
+void G_Code_G70(void) { (void)WorkingCommand; }
+void G_Code_G71(void) { (void)WorkingCommand; }
+void G_Code_G73(void) { (void)WorkingCommand; }
+void G_Code_G74(void) { (void)WorkingCommand; }
+void G_Code_G76(void) { (void)WorkingCommand; }
+void G_Code_G77(void) { (void)WorkingCommand; }
+void G_Code_G80(void) { (void)WorkingCommand; }
+void G_Code_G81(void) { (void)WorkingCommand; }
+void G_Code_G82(void) { (void)WorkingCommand; }
+void G_Code_G83(void) { (void)WorkingCommand; }
+void G_Code_G84(void) { (void)WorkingCommand; }
+void G_Code_G85(void) { (void)WorkingCommand; }
+
+boolean motorArgPresent(MotorStructure *M)
+{
+	return (boolean)(getMotorArg(M) != INVALID_ARG_VALUE);
+}
+
+float getMotorArg(MotorStructure *M)
+{
+	if (M == 0)
+		return INVALID_ARG_VALUE;
+	switch ((int)M->Axis)
+	{
+	case M_X: return (WorkingCommand.Present & GCODE_PRESENT_X) ? WorkingCommand.X : INVALID_ARG_VALUE;
+	case M_Y: return (WorkingCommand.Present & GCODE_PRESENT_Y) ? WorkingCommand.Y : INVALID_ARG_VALUE;
+	case M_Z: return (WorkingCommand.Present & GCODE_PRESENT_Z) ? WorkingCommand.Z : INVALID_ARG_VALUE;
+	case M_A: return (WorkingCommand.Present & GCODE_PRESENT_A) ? WorkingCommand.A : INVALID_ARG_VALUE;
+	case M_B: return (WorkingCommand.Present & GCODE_PRESENT_B) ? WorkingCommand.B : INVALID_ARG_VALUE;
+	case M_C: return (WorkingCommand.Present & GCODE_PRESENT_C) ? WorkingCommand.C : INVALID_ARG_VALUE;
+	default: return INVALID_ARG_VALUE;
+	}
+}
+
+float getMotorArgInNativeUnits(MotorStructure *M)
+{
+	return getMotorArg(M);
+}
+
+void G_Code_G90(void)
+{
+	IncrementalMove = 0;
+	_IncrementalMove = FALSE;
+}
+
+void G_Code_G91(void)
+{
+	IncrementalMove = 1u;
+	_IncrementalMove = TRUE;
+}
+
+void G_Code_G92(void) { (void)WorkingCommand; }
+void G_Code_G93(void) { (void)WorkingCommand; }
+void G_Code_G214(void) { (void)WorkingCommand; }
+void G_Code_G215(void) { (void)WorkingCommand; }
+void G_Code_G702(boolean flipDir) { (void)flipDir; (void)WorkingCommand; }
+void G_Code_G928(void) { (void)WorkingCommand; }
+
+void ProcessGcode(void)
+{
+	switch ((int)WorkingCommand.G)
+	{
+	case 0:   G_Code_G0(); break;
+	case 1:   G_Code_G1(); break;
+	case 2:   G_Code_G2(); break;
+	case 3:   G_Code_G3(); break;
+	case 4:   G_Code_G4(); break;
+	case 12:  G_Code_G12(); break;
+	case 13:  G_Code_G13(); break;
+	case 16:  G_Code_G16(); break;
+	case 17:  G_Code_G17(); break;
+	case 18:  G_Code_G18(); break;
+	case 19:  G_Code_G19(); break;
+	case 20:  G_Code_G20(); break;
+	case 21:  G_Code_G21(); break;
+	case 28:  G_Code_G28(); break;
+	case 29:  G_Code_G29(); break;
+	case 38:  G_Code_G38(); break;
+	case 53:  G_Code_G53(); break;
+	case 54:  G_Code_G54(); break;
+	case 55:  G_Code_G55(); break;
+	case 56:  G_Code_G56(); break;
+	case 57:  G_Code_G57(); break;
+	case 58:  G_Code_G58(); break;
+	case 59:  G_Code_G59(); break;
+	case 70:  G_Code_G70(); break;
+	case 71:  G_Code_G71(); break;
+	case 73:  G_Code_G73(); break;
+	case 74:  G_Code_G74(); break;
+	case 76:  G_Code_G76(); break;
+	case 77:  G_Code_G77(); break;
+	case 80:  G_Code_G80(); break;
+	case 81:  G_Code_G81(); break;
+	case 82:  G_Code_G82(); break;
+	case 83:  G_Code_G83(); break;
+	case 84:  G_Code_G84(); break;
+	case 85:  G_Code_G85(); break;
+	case 90:  G_Code_G90(); break;
+	case 91:  G_Code_G91(); break;
+	case 92:  G_Code_G92(); break;
+	case 93:  G_Code_G93(); break;
+	case 214: G_Code_G214(); break;
+	case 215: G_Code_G215(); break;
+	case 702: G_Code_G702(FALSE); break;
+	case 703: G_Code_G702(TRUE); break;
+	case 928: G_Code_G928(); break;
+	default:
+		break;
+	}
+}

@@ -1,168 +1,56 @@
-STM32F407VGT6 FIRMWARE SPECIFICATION:
-MULTI-AXIS MOTION COPROCESSOR MATRIX
+UNIFIED BOARD MAP — 2026-08-26 artwork correction
+STM32F407VGT6 and STM32H743VGT6 share this pin list unless noted.
 ================================================================================
 
-Status: TARGET SPEC ONLY. Pin macros exist in firmware/PinOut.h.
-Do not pinInit these pins and do not start the timers until pin
-conflicts below are resolved. F407 and H743 maps are different.
+Canonical pin list: docs/Pin function map.txt
+
+Status: TIM5 is MajorAxisShadowCounter (32-bit). Axis 2 is TIM8 PC6/PC7.
+Axis 5 is TIM9/TIM15 count-up only. Axis 1 Home1 is PE10.
 
 
-1. Master Control Engine (TIM1)
--------------------------------
-  Role: Motion master clock generation and internal gating bus.
-  Internal routing: Generates TRGO mapped to ITR0 on all slave peripherals.
-  External mapping: Channel 2 output enabled on PE11 (AF1, TIM1_CH2).
-  This mirrors the internal gating state for hardware scoping and
-  secondary external board synchronization.
+A. Motion timers
+----------------
 
-  Macro: PIN_TIM1_CH2_PE11
+  Block            Timer              STEP / out     DIR / other      AF F4 / H7     HW up/down
+  Master clock     TIM1               PE7 ETR        PE11 CH2         AF1 / AF1      Sync master
+  Axis 1           TIM4               PD12           PD13             AF2 / AF2      Yes 16-bit
+  Axis 2           TIM8               PC6            PC7              AF3 / AF3      Yes 16-bit
+  Axis 3           TIM2               PA5            PB3              AF1 / AF1      Yes 32-bit
+  Axis 4           TIM3               PB4            PB5              AF2 / AF2      Yes 16-bit
+  Axis 5           F4 TIM9 / H7 TIM15 PE5            PE6              AF3 / AF4      COUNT-UP ONLY
+  Axis 6 / TIM5    TIM5               PA0            PA1              AF2 / AF2      32-bit shadow (not PWM)
+  Tachometer       TIM12              PB14 CH1       —                AF9 / AF9      Capture only
+  Laser max PWM    TIM10 / H7 TIM16   PB8            —                AF3 / AF1      PWM
+  Spindle PWM      TIM11 / H7 TIM17   PB9            —                AF3 / AF1      PWM
+  Laser gate PWM   TIM13              PA6            —                AF9 / AF9      PWM
+  HSS2 PWM         TIM14              PA7            —                AF9 / AF9      PWM
 
-
-2. Multi-Axis Motion and Tracking Matrix (Slaves)
--------------------------------------------------
-Every axis pair supports dual modalities:
-  Mode A  Step/Direction output
-  Mode B  Autonomous hardware up/down validation counter
-
-  Axis  Timer   Step CH1            Dir CH2             AF    Counting
-  1     TIM8    PC6                 PC7                 AF3   Full 16-bit up/down
-  2     TIM2    PA5                 PB3  (Note 1)       AF1   Full 32-bit up/down
-  3     TIM3    PB4                 PB5                 AF2   Full 16-bit up/down
-  4     TIM5    PA0                 PA1                 AF2   Full 32-bit up/down
-  5     TIM12   PB14                PB15                AF9   16-bit COUNT-UP ONLY (Note 2)
-  6     TIM4    PB6                 PB7                 AF2   Full 16-bit up/down
-
-  Note 1: PB3 is JTAG JTDO/TRACESWO. Release SWJ (disable JTAG, keep SWD)
-          in software before initializing TIM2_CH2.
-  Note 2: TIM12 has no hardware down-count. Axis 5 loopback validation
-          tracks absolute accumulated steps. Net direction is firmware.
-
-  Macros:
-    PIN_AXIS1_STEP_PC6 / PIN_AXIS1_DIR_PC7
-    PIN_AXIS2_STEP_PA5 / PIN_AXIS2_DIR_PB3
-    PIN_AXIS3_STEP_PB4 / PIN_AXIS3_DIR_PB5
-    PIN_AXIS4_STEP_PA0 / PIN_AXIS4_DIR_PA1
-    PIN_AXIS5_STEP_PB14 / PIN_AXIS5_DIR_PB15
-    PIN_AXIS6_STEP_PB6 / PIN_AXIS6_DIR_PB7
+  Table said TIM8 AF2; silicon is AF3 on PC6/PC7.
 
 
-3. Auxiliary / Industrial Peripheral Allocation
------------------------------------------------
-
-System timebase and telemetry
-
-  TIM6  System slice watchdog. 1.0 MHz via APB1. Dedicated exclusively
-        to leftover-slice timing and trapping slice overrun. ALREADY IN
-        USE in firmware (80 us leftover). Do not reassign.
-
-  TIM7  Unallocated basic timer. Keep for future processing calculations.
-
-  TIM9  RPM / tachometer input. CH1 on PE5 AF3. Input capture for
-        spindle/motor RPM via pulse-width timing.
-        Macro: PIN_TIM9_CH1_PE5
-
-Tooling and tool-head actuation (PWM engine)
-
-  All outputs: standard edge-aligned active-high PWM.
-
-       [TIM10_CH1] ---> PB8  ---> (0 - 5V analog conversion) ---> Laser Max Power
-       [TIM11_CH1] ---> PB9  ---> (0 - 10V analog conversion) --> Spindle Speed
-       [TIM13_CH1] ---> PA6  ---> (Fast gate modulation) -------> Laser Fire Enable
-       [TIM14_CH1] ---> PA7  ---> (Auxiliary/spare) ------------> General PWM Output
-
-  TIM10  Laser max power. CH1 PB8 AF3. Low-pass filtered PWM -> 0-5 V.
-         Macro: PIN_TIM10_CH1_PB8
-  TIM11  Mill spindle speed. CH1 PB9 AF3. Low-pass filtered PWM -> 0-10 V.
-         Macro: PIN_TIM11_CH1_PB9
-  TIM13  CO2 / DPSS laser gating. CH1 PA6 AF9. Low-latency high-speed
-         physical gating to enable/disable laser mid-vector.
-         Macro: PIN_TIM13_CH1_PA6
-  TIM14  Auxiliary control. CH1 PA7 AF9. Spare hardware PWM.
-         Macro: PIN_TIM14_CH1_PA7
+B. Homes
+--------
+  Axis   Home1      Home2
+  1      PE10       PE8
+  2      PD9        PD10
+  3      PB13       PB12
+  4      PB15       PE14
+  5      PD15       PD14
+  6      PC5        PB2
 
 
-Conflicts with current firmware (must resolve before pinInit)
--------------------------------------------------------------
-  PC6 / PC7   USART6 Com[1] TX/RX  vs  TIM8 Axis 1 CH1/CH2.
-              Live today. Move UART6 off PC6/PC7, or pick other TIM8 pins,
-              before enabling Axis 1.
-
-  PE2         SPI3 LCD CS. NOT in this matrix. Do not put a motor timer on PE2.
-
-  PA9         LCD RST (not USB VBUS). Leave.
-
-  PA2/PA3/PA4 ADC2. Leave.
-
-  PD5/PD6     USART2 Com[2]. Leave.
-
-  SysTick     8000 Hz 8/8/8/8 cascade. Do not change.
-
-  TIM6        leftover 1 MHz / 80 us. Do not reassign.
+C. COMM / buses / HSS — unchanged
+---------------------------------
+  Com[0] USB PA11/PA12
+  Com[1] USART1 PB6/PA10 115200 CH340
+  Com[2] USART2 PD5/PD6 115200 SC01
+  Com[3] USART3 PB10/PB11 19200 laser
+  CAN1 PD1/PD0   SPI2 PD3/PC3/PC0 CS PD7 RST PC2
+  SPI3 LCD PC10/PC12/PC11 CS PE2 RST PA9
+  ADC PA2/PA3/PA4    HSS1 PE9    HSS2 PA7 (TIM14)
 
 
-Bring-up order (after pin/timer confirmation)
----------------------------------------------
-  1. Confirm or remap pins. If UART6 stays on PC6/PC7, start with:
-       Axis 2  TIM2  PA5 / PB3  (release JTAG on PB3 first)
-       Axis 4  TIM5  PA0 / PA1  (32-bit)
-  2. TIM1 master TRGO + PE11 scope output.
-  3. Two slave axes gated from TIM1, Mode A step/dir first.
-  4. Smooth two-axis, then remaining axes and PWM.
-
-
-================================================================================
-STM32H743VGT6 — six-axis map (TIM20 instead of TIM12)
-================================================================================
-
-  Axis  Timer   CH1 STEP/A     CH2 DIR/B     Spec AF    Notes
-  1     TIM2    PA15           PB3           AF1        32-bit tracking. PA15 JTDI, PB3 JTDO.
-  2     TIM3    PB4            PB5           AF2        16-bit. PB4 NJTRST.
-  3     TIM4    PD12           PD13          AF2        16-bit. Clean vs UART/LCD/ADC.
-  4     TIM5    PA0            PA1           AF2        32-bit tracking.
-  5     TIM8    PC6            PC7           AF4*       16-bit advanced. USART6 live here.
-  6     TIM20   PE2            PE3           AF3/AF6    16-bit advanced. PE2 is LCD CS.
-
-  * Silicon: TIM8_CH1/CH2 on PC6/PC7 is AF3 on H743 (AF4 on PC6 is DFSDM).
-    PIN_AF_TIM8 in PinOut.h stays AF3 so the pin actually connects to TIM8.
-    TIM20 on PE2/PE3 is AF6 on parts that have TIM20.
-
-  Macros (firmware/PinOut.h, H743 names):
-    PIN_H743_AXIS1_STEP_PA15 / PIN_H743_AXIS1_DIR_PB3
-    PIN_H743_AXIS2_STEP_PB4  / PIN_H743_AXIS2_DIR_PB5
-    PIN_H743_AXIS3_STEP_PD12 / PIN_H743_AXIS3_DIR_PD13
-    PIN_H743_AXIS4_STEP_PA0  / PIN_H743_AXIS4_DIR_PA1
-    PIN_H743_AXIS5_STEP_PC6  / PIN_H743_AXIS5_DIR_PC7
-    PIN_H743_AXIS6_STEP_PE2  / PIN_H743_AXIS6_DIR_PE3
-
-
-H743 blockers (must resolve before pinInit)
--------------------------------------------
-  TIM20 does not exist on STM32H743VGT6.
-    CMSIS stm32h743xx.h has no TIM20_BASE / RCC TIM20EN.
-    TIM20 is on H723/H735/H7A3 families, not this part.
-    Axis 6 cannot be TIM20 on the H743 in this repo.
-    H743 still has TIM12 (16-bit up-only, same limit as F407 Axis 5)
-    and TIM15 (16-bit, 2 channels). Pick one of those, or another pin/timer.
-
-  PE2  SPI3 LCD CS (live). Axis 6 TIM20_CH1 cannot take PE2 unless LCD CS moves.
-
-  PC6 / PC7  USART6 Com[1] vs TIM8 Axis 5. Same UART conflict as F407 Axis 1.
-
-  PA15 / PB3 / PB4  JTAG (JTDI / JTDO / NJTRST). Release SWJ (keep SWD on
-                    PA13/PA14) before TIM2 and TIM3 on those pins.
-
-  F407 PWM/tach map (TIM9/10/11 on PE5/PB8/PB9) is F4-only. H743 has no
-  TIM9/10/11; those roles need TIM15/16/17 (or other) later. Not assigned yet.
-
-  TIM1 master TRGO + PE11 is still the intended master on both MCUs unless
-  remapped. TIM6 leftover 1 MHz stays. SysTick 8000 Hz stays.
-
-
-H743 bring-up if UART6 and LCD stay on current pins
----------------------------------------------------
-  Start with axes that do not hit USART6, LCD CS, or missing TIM20:
-    Axis 3  TIM4  PD12 / PD13
-    Axis 4  TIM5  PA0 / PA1   (32-bit)
-  Then TIM1 master + PE11, Mode A step/dir.
-  Axis 1 TIM2 needs JTAG release. Axis 5 needs UART6 moved. Axis 6 needs
-  a timer that exists on H743 and pins that are not LCD CS.
+Notes
+-----
+  JTAG: Axis 3 PB3 and Axis 4 PB4, not Axis 2.
+  Leave TIM1 CH2N off (PE10 = Axis 1 Home1).

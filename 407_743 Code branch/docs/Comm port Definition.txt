@@ -1,0 +1,195 @@
+Robo_Grok_Core — COMM port definition
+=====================================
+
+Objects, rings, leftover harvest, and command-wait signaling are in
+firmware/Serial.h and Serial.c. The Hardware Access Layer (HAL) for USB is
+firmware/usb_otg_cdc.c. UART HAL is next.
+
+One COMPORT type, accessed as Com[n]. Matching byte tables use the same index.
+USB (now) and UART DMA (later) only write Com[n].RxBuffer. A leftover-slice
+task then walks that ring by pointer, e.g. HarvestDmaRx(&Com[0]) — that is
+ProcessRxChars.
+
+
+Ports
+-----
+  Index     Name      Hardware
+  Com[0]    USB       PA11 / PA12
+  Com[1]    USART1    PB6 TX / PA10 RX  115200 CH340 (was USART6)
+  Com[2]    USART2    PD5 TX / PD6 RX   115200 SC01 / SSD
+  Com[3]    USART3    PB10 TX / PB11 RX 19200  laser PSU
+  Com[4..6]           table { NULL }  (no UART4/5/6)
+
+  MasterCommPort = &Com[COM_USB]  (Com[0])
+  Com[0].HwKind  = COM_HW_USB
+  NUM_COM_PORTS  = 7
+  SERIAL_UART_NUM = 6
+
+
+Byte allocation (one set per n)
+-------------------------------
+  Array                         Size    Section
+  Rx_Buffer[n]                  4K      .dma_buffers
+  Tx_Buffer[n]                  1K      .dma_buffers
+  RxUrgentCommand_Buffer[n]     1K      .dma_buffers
+  Command_Buffer[n]             1K      BSS (CPU parse, not DMA)
+
+  .dma_buffers:
+    F407  SRAM      0x20000000  (not CCM)
+    H743  AXI SRAM  0x24000000  (not DTCM)
+    32-byte aligned so H7 D-cache invalidate/clean is legal.
+
+  Wrap is always:
+    Head/Tail &= (Buffer_Size - 1)
+  Sizes are powers of two.
+
+
+ComBuffer (every ring)
+----------------------
+  typedef struct {
+      uint8_t  *buffer;          /* points at the byte array above */
+      uint32_t  Buffer_Size;     /* 4K or 1K */
+      uint16_t  Head;            /* producer index */
+      uint16_t  Tail;            /* consumer index */
+      uint16_t  RxLineCount;     /* EOL count on command rings */
+      uint16_t  HeadRoom;        /* reserved (flow control later) */
+      uint32_t  CommandWaiting;  /* complete lines on CommandBuffer */
+  } ComBuffer;
+
+  Who moves Head / Tail
+
+    Ring                    Head                         Tail
+    RxBuffer                DMA (Buffer_Size - NDTR)     HarvestDmaRx / ProcessRxChars
+    CommandBuffer           harvest copies ASCII/EOL     command parser (later)
+    RxUrgentCommandBuffer   harvest if UrgentFlag        urgent parser (later)
+    TxBuffer                AddSerial*ToBuffer           leftover TX (later)
+
+
+COMPORT
+-------
+  typedef struct {
+      USART_TypeDef *UartHandler;        /* 0 until UART is attached */
+      DMA_Stream_TypeDef *DmaRxStream;   /* 0 until DMA is attached; NDTR = head */
+      ComBuffer      RxBuffer;           /* first stream: DMA raw */
+      ComBuffer      CommandBuffer;      /* parsed ASCII lines, 1K */
+      ComBuffer      RxUrgentCommandBuffer;
+      ComBuffer      TxBuffer;
+      uint32_t       UrgentFlag;         /* harvest target = urgent vs command */
+      uint32_t       AcksWaiting;        /* host ACKs to send */
+      uint32_t       NumberOfCharactersSent;
+      uint32_t       NumberOfCharactersReceived;
+      ComPortType    ComType;
+      ComHwType      HwKind;                 /* COM_HW_USB on Com[0] */
+  } COMPORT;
+
+  extern COMPORT Com[NUM_COM_PORTS];
+
+
+Hardware Access Layer
+---------------------
+  Same Com[n].RxBuffer / TxBuffer regardless of USB vs UART.
+
+  USB (Com[0], TinyUSB DWC2 CDC)
+    firmware/tinyusb  — TinyUSB device stack, Synopsys DWC2 driver, CDC-ACM.
+    ROBO25/Meg407 usb_lib (ST 2012 OTG stack) failed to enumerate; TinyUSB is
+    the maintained no-HAL replacement used on F4 and H7.
+    PA11 DM / PA12 DP, AF10. VID 0x0483  PID 0x5740, IAD CDC.
+    F407: PLL Q=7 -> 48 MHz, GCCFG NOVBUSSENS.
+    H743: HSI48 + USBSEL=3, USB2 OTG FS FIFO 1280 bytes, GOTGCTL BVALO, CRS.
+    InitComHardware() -> tud_init(0). Foreground UsbCdc_Service() runs tud_task()
+    and copies CDC RX/TX into Com[0] rings. OTG_FS_IRQHandler -> tud_int_handler.
+
+  UART (6-slot MEG407 table in Serial.c)
+    Uart_Configurations[SERIAL_UART_NUM]  // MUST be 6 rows
+      [0]     { NULL }
+      [1]     USART2 PD5/PD6 -> Com[2]
+              F407 DMA1 Stream5 Ch4, APB1 42 MHz
+              H743 DMA1 Stream5 DMAMUX 43, APB1 100 MHz, AF7
+      [2]     USART3 PB10/PB11 -> Com[3] 19200
+              F407 DMA1 Stream1 Ch4, APB1 42 MHz
+              H743 DMA1 Stream1 DMAMUX 45, APB1 100 MHz, AF7
+      [3..4]  { NULL }
+      [5]     USART1 PB6 TX / PA10 RX -> Com[1] 115200 CH340
+              F407 DMA2 Stream2 Ch4; H743 DMA2 Stream2 DMAMUX 41, AF7
+              TX GPIOB, RX GPIOA (split ports)
+
+    Board bring-up: fill a row or put { NULL }. F4 and H7 each have a table
+    (RCC bits and H7 DMAMUX request IDs differ; pins/streams match MEG407).
+
+    Circular DMA into Com[n].RxBuffer; leftover update_dma_head() uses NDTR.
+    ComHw_TryTx writes USART TDR/DR while TXE. PingUarts() sends Test\n.
+
+
+Data flow
+---------
+  USB FIFO copy  or  UART DMA
+          |
+          v
+  Com[n].RxBuffer                 (4K; USB: CPU Head, UART: NDTR Head)
+          |
+          |  leftover slice, TIM6 < 80 us
+          |  Harvest_Parse(&Com[n])     // parse inlined in the transfer loop
+          v
+    printable     -->  LastRxLine (LCD RxLine) + GCodeArgA..Z
+    0x0A / 0x0D   -->  ReadyForAtof = 1, CommandWaiting++
+    0x07          -->  pingReply, TestHeartbeatEnable = 0
+    0x0F          -->  DisplayIndex++
+    0x10          -->  DisplayIndex--
+    0x0B on Com[2]-->  toggle UpdateDiagLcdFlag (start/stop remote LCD TX)
+    0x0B elsewhere-->  DisplayIndex++
+          |
+          v
+  1 kHz ProcessWaitingCommands
+          AsciiToFloat() if ReadyForAtof
+          CommandQueue[Head++] = {G,M,X,Y,Z,S,T}
+          ResetGcodeParseBuffer
+          |
+          v
+  1 kHz ProcessCommandQueue
+          dequeue one command
+          ProcessGcode() or ProcessMcode()  (bodies mostly stubs)
+
+
+Call shape
+----------
+  Harvest_Parse(&Com[n]);     /* leftover, if TIM6->CNT < 80 */
+
+  PROCESS_MAX_CHARS_PER_SLICE is 50 (bounded for-loop, no blocking while).
+  SLICE_LEFTOVER_USEC is 80.
+
+  KEY_CHAR_LIMIT  0x1F
+  EOL_LF          0x0A
+  EOL_CR          0x0D
+  ASCII_ACK       6
+  JOG_DISPLAYplus 0x0F
+  JOG_DISPLAYminus 0x10
+  TOGGLE_DIAG_DISPLAY 0x0B
+
+
+Com[2] USART2 (PD5 TX / PD6 RX, 115200)
+---------------------------------------
+  1 Hz PingCom2() sends L1*test\n (not gated by TestHeartbeatEnable).
+  After each full local LCD scan, sendDiagLines() sends one MEG407 packet:
+
+      L10*line,line,line,line\n     (four ssdDiagLCDLines rows)
+      L14* ... L26* then wrap
+
+  Values in each line start at column 12 (SSD_VALUE_COL). Unused rows are a
+  single space so the remote 20-line buffer clears. TX enqueue is all-or-nothing
+  (ComBufferBytesFree); if the 1K Tx ring is full the same batch is retried.
+  UpdateDiagLcdFlag (default 1) must be set or sendDiagLines() returns.
+
+
+Init
+----
+  InitSerialBuffers() walks 0 .. NUM_COM_PORTS-1 and calls InitCom_Buffers
+  so each Com[n] points at Rx_Buffer[n], Tx_Buffer[n],
+  RxUrgentCommand_Buffer[n], Command_Buffer[n].
+  MasterCommPort = &Com[COM_USB];  Com[0].HwKind = COM_HW_USB.
+
+  InitComHardware()  (called from main after SysTick)
+      Com[0].HwKind = COM_HW_USB
+      InitUsbCdc()     clocks, pins, OTG FS device, IRQ
+
+  Init_Uart(i) walks Uart_Configurations. NULL uart rows are skipped.
+  Enabled rows set Com[n].UartHandler, DmaRxStream, HwKind = COM_HW_UART.

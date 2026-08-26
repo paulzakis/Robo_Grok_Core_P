@@ -10,6 +10,8 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 #include "mcode.h"
+#include "gcode.h"
+#include "motorDrivers.h"
 
 void M_Code_M0(void) { (void)WorkingCommand; }
 void M_Code_M1(void) { (void)WorkingCommand; }
@@ -60,7 +62,22 @@ void M_Code_M203(void) { (void)WorkingCommand; }
 void M_Code_M204(void) { (void)WorkingCommand; }
 void M_Code_M205(void) { (void)WorkingCommand; }
 void M_Code_M206(void) { (void)WorkingCommand; }
-void M_Code_M208(void) { (void)WorkingCommand; }
+void M_Code_M208(void)
+{
+	/* M208 ["X,Y,Z,A,B,C" <accelerationConstant>]  mm/s^2, per axis */
+	MotorStructure *M;
+	float a;
+
+	for (M = FirstAxisMotorPtr; M <= LastAxisMotorPtr; M++)
+	{
+		if (!motorArgPresent(M))
+			continue;
+		a = getMotorArgInNativeUnits(M);
+		if (a < DEFAULT_MIN_ACCELERATION_CONSTANT)
+			a = DEFAULT_MIN_ACCELERATION_CONSTANT;
+		M->AccelerationConstant = a;
+	}
+}
 void M_Code_M209(void) { (void)WorkingCommand; }
 void M_Code_M210(void) { (void)WorkingCommand; }
 void M_Code_M211(void) { (void)WorkingCommand; }

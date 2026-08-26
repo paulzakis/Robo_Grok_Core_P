@@ -128,6 +128,26 @@ static void Format_Float3_3(uint8_t row, void *info, uint16_t *colorTable)
 	StoreDiagLine(row, varInfo->Label, strTempVal);
 }
 
+static void Format_MotorStatus(uint8_t row, void *info, uint16_t *colorTable)
+{
+	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
+	MotorStructure *M;
+	char strTempVal[40];
+	uint32_t ax;
+
+	ax = varInfo->Offset;
+	if (ax >= (uint32_t)MAX_NUMBER_OF_MOTORS)
+		ax = 0;
+	M = &Motors[ax];
+	snprintf(strTempVal, sizeof(strTempVal), "p%ld d%ld t%lu r%lu",
+		(long)M->PULSES_IN_MOVE, (long)M->DIRECTION,
+		(unsigned long)M->MasterTicksPerStep,
+		(unsigned long)M->Plus1StepCount);
+	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
+	DrawString(VALUE_POS - 20, PADDING, strTempVal, colorTable[varInfo->Color_2]);
+	StoreDiagLine(row, varInfo->Label, strTempVal);
+}
+
 static void Format_Title(uint8_t row, void *info, uint16_t *colorTable)
 {
 	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
@@ -205,6 +225,9 @@ void UpdateScreen(SPI_LCD_HandleTypeDef *LcdHandler, LcdVariableInfo *table)
 				break;
 			case FUNC_BUFFER_STATUS:
 				Format_BufferStatus((uint8_t)row, &table[row], colorTable);
+				break;
+			case FUNC_MOTOR_STATUS:
+				Format_MotorStatus((uint8_t)row, &table[row], colorTable);
 				break;
 			default:
 				break;

@@ -1,5 +1,13 @@
 # Robo_Grok_Core
 
+## Trees
+
+| Path | What it is |
+|---|---|
+| `firmware/` | Live dual F407 + H743 tree (same snapshot as the freeze) |
+| `407_743 Code branch/` | **Frozen** copy of the dual-MCU work. Do not edit. Protects F407. |
+| `H743/` | **H743-only** project going forward. Build with `H743/firmware/build.bat`. |
+
 Bare-metal VisualGDB template for **STM32F407VGT6** and **STM32H743VGT6**.
 No STM32 HAL, no Standard Peripheral Library. CMSIS device headers plus
 register-level clock/GPIO only.
@@ -66,9 +74,9 @@ the HSI rate.
 - 8000 Hz binary slice dispatcher (`func_SystickCallback` style: `SliceCnt` bit masks). Tables are 8 deep. Unported work is `Spare`.
 - SPI3 ST7789 240x320 (`PC10` SCK, `PC12` MOSI, `PC11` RS, `PA9` RST, `PE2` CS). Screen shows `RGC_001`, heartbeat count, and `SysClk`.
 - ADC2 circular DMA scan of `PA2` (current sense 1), `PA3` (current sense 2), `PA4` (RTD). Input map is ROBO25 `AdcChannelTable` / `adcStruct`. Current sense `convAvg` is volts; RTD uses the 1K lookup table (°C). F407 uses IN2/IN3/IN4; H743 uses INP14/INP15/INP18.
-- COMM `Com[0]` USB CDC (TinyUSB DWC2, `PA11`/`PA12`), `Com[1]` USART6 `PC6`/`PC7`, `Com[2]` USART2 `PD5`/`PD6` 115200. Harvest_Parse in leftover; `ReadyForAtof` on LF; 1 kHz `AsciiToFloat` enqueues; `ProcessCommandQueue` calls `ProcessGcode` / `ProcessMcode`.
-- Com[2] also drives the remote SSD: `sendDiagLines()` MEG407 `L10*` packets, values at column 12, unused rows a space. `0x0B` on Com[2] toggles `UpdateDiagLcdFlag`. `0x0F`/`0x10` change `DisplayIndex` on USB, UART6, and UART2.
-- `Motors[6]` and `motionQ` exist (`InitializeMotorParameters`). No step pulses yet. Target matrices are in `docs/Timer pin allocation.txt`. **F407 Axis 1 TIM8 and H743 Axis 5 TIM8 both want PC6/PC7 (USART6).** H743 Axis 6 wants TIM20 on PE2/PE3 — TIM20 is not on H743VGT6, and PE2 is LCD CS.
+- COMM `Com[0]` USB CDC (TinyUSB DWC2, `PA11`/`PA12`), `Com[1]` USART1 `PB6`/`PA10` 115200 CH340, `Com[2]` USART2 `PD5`/`PD6` 115200 SC01, `Com[3]` USART3 `PB10`/`PB11` 19200 laser PSU. Harvest_Parse in leftover; `ReadyForAtof` on LF; 1 kHz `AsciiToFloat` enqueues; `ProcessCommandQueue` calls `ProcessGcode` / `ProcessMcode`.
+- Com[2] also drives the remote SSD: `sendDiagLines()` MEG407 `L10*` packets, values at column 12, unused rows a space. `0x0B` on Com[2] toggles `UpdateDiagLcdFlag`. `0x0F`/`0x10` change `DisplayIndex` on USB, UART1, UART2, and UART3.
+- `Motors[6]` and `motionQ` exist (`InitializeMotorParameters`). No step pulses yet. Confirmed pin map: `docs/Pin function map.txt`. Axis 6 TIM9/TIM15 count-up only.
 - LCD RST stays `PA9` (not USB VBUS). Do not change SysTick 8000 Hz or TIM6 leftover.
 
 ## How to move the next ROBO25 section
@@ -79,11 +87,11 @@ one slot in the `F1000HZ` / `F100HZ` / `F10HZ` / `F1HZ` tables.
 
 Suggested order:
 
-1. Resolve USART6 vs TIM8 on PC6/PC7. H743 also needs a real Axis 6 timer (no TIM20) and must not steal PE2 LCD CS. Start F407 with TIM2+TIM5, H743 with TIM4+TIM5.
-2. TIM1 master TRGO + two slave axes Mode A step/dir.
-3. Fill `G_Code_G0` / `G_Code_G1` using `motionQ`.
+1. Confirm CH340 on USART1. Home pin overlaps are cleared.
+2. TIM1 master TRGO + two slave axes Mode A step/dir (TIM4 PD12/PD13 and TIM5 PA0/PA1).
+3. Fill `G_Code_G0` / `G_Code_G1` using `motionQ`. Home sequence later.
 4. CAN / FDCAN
-5. Remaining UART rows in `Uart_Configurations[]` (NULL = unused).
+5. SPI2 aux. UART4/5/6 stay unused.
 
 Do not bring `cmsis_lib` (`stm32f4xx_gpio.c` and friends) or any
 `stm32*_hal_*.c`. GPIO, RCC, and later USART/TIM should stay register writes

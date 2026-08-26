@@ -1,0 +1,56 @@
+UNIFIED BOARD MAP — 2026-08-26 artwork correction
+STM32F407VGT6 and STM32H743VGT6 share this pin list unless noted.
+================================================================================
+
+Canonical pin list: docs/Pin function map.txt
+
+Status: TIM5 is MajorAxisShadowCounter (32-bit). Axis 2 is TIM8 PC6/PC7.
+Axis 5 is TIM9/TIM15 count-up only. Axis 1 Home1 is PE10.
+
+
+A. Motion timers
+----------------
+
+  Block            Timer              STEP / out     DIR / other      AF F4 / H7     HW up/down
+  Master clock     TIM1               PE7 ETR        PE11 CH2         AF1 / AF1      Sync master
+  Axis 1           TIM4               PD12           PD13             AF2 / AF2      Yes 16-bit
+  Axis 2           TIM8               PC6            PC7              AF3 / AF3      Yes 16-bit
+  Axis 3           TIM2               PA5            PB3              AF1 / AF1      Yes 32-bit
+  Axis 4           TIM3               PB4            PB5              AF2 / AF2      Yes 16-bit
+  Axis 5           F4 TIM9 / H7 TIM15 PE5            PE6              AF3 / AF4      COUNT-UP ONLY
+  Axis 6 / TIM5    TIM5               PA0            PA1              AF2 / AF2      32-bit shadow (not PWM)
+  Tachometer       TIM12              PB14 CH1       —                AF9 / AF9      Capture only
+  Laser max PWM    TIM10 / H7 TIM16   PB8            —                AF3 / AF1      PWM
+  Spindle PWM      TIM11 / H7 TIM17   PB9            —                AF3 / AF1      PWM
+  Laser gate PWM   TIM13              PA6            —                AF9 / AF9      PWM
+  HSS2 PWM         TIM14              PA7            —                AF9 / AF9      PWM
+
+  Table said TIM8 AF2; silicon is AF3 on PC6/PC7.
+
+
+B. Homes
+--------
+  Axis   Home1      Home2
+  1      PE10       PE8
+  2      PD9        PD10
+  3      PB13       PB12
+  4      PB15       PE14
+  5      PD15       PD14
+  6      PC5        PB2
+
+
+C. COMM / buses / HSS — unchanged
+---------------------------------
+  Com[0] USB PA11/PA12
+  Com[1] USART1 PB6/PA10 115200 CH340
+  Com[2] USART2 PD5/PD6 115200 SC01
+  Com[3] USART3 PB10/PB11 19200 laser
+  CAN1 PD1/PD0   SPI2 PD3/PC3/PC0 CS PD7 RST PC2
+  SPI3 LCD PC10/PC12/PC11 CS PE2 RST PA9
+  ADC PA2/PA3/PA4    HSS1 PE9    HSS2 PA7 (TIM14)
+
+
+Notes
+-----
+  JTAG: Axis 3 PB3 and Axis 4 PB4, not Axis 2.
+  Leave TIM1 CH2N off (PE10 = Axis 1 Home1).

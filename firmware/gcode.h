@@ -61,4 +61,8 @@ void G_Code_G215(void);
 void G_Code_G702(boolean flipDir);
 void G_Code_G928(void);
 
+boolean motorArgPresent(MotorStructure *M);
+float getMotorArg(MotorStructure *M);
+float getMotorArgInNativeUnits(MotorStructure *M);
+
 #endif

@@ -32,6 +32,11 @@ char ParseArgM[MAX_CHARS_FOR_PARAMETER];
 char ParseArgX[MAX_CHARS_FOR_PARAMETER];
 char ParseArgY[MAX_CHARS_FOR_PARAMETER];
 char ParseArgZ[MAX_CHARS_FOR_PARAMETER];
+char ParseArgA[MAX_CHARS_FOR_PARAMETER];
+char ParseArgB[MAX_CHARS_FOR_PARAMETER];
+char ParseArgC[MAX_CHARS_FOR_PARAMETER];
+char ParseArgF[MAX_CHARS_FOR_PARAMETER];
+char ParseArgQ[MAX_CHARS_FOR_PARAMETER];
 char ParseArgS[MAX_CHARS_FOR_PARAMETER];
 char ParseArgT[MAX_CHARS_FOR_PARAMETER];
 float ParseValG;
@@ -39,6 +44,11 @@ float ParseValM;
 float ParseValX;
 float ParseValY;
 float ParseValZ;
+float ParseValA;
+float ParseValB;
+float ParseValC;
+float ParseValF;
+float ParseValQ;
 float ParseValS;
 float ParseValT;
 GCodeCommand WorkingCommand;
@@ -116,6 +126,16 @@ static int line_has_args(const COMPORT *com)
 		return 1;
 	if (com->AsciiArgs.GCodeArgZ[0] != 0)
 		return 1;
+	if (com->AsciiArgs.GCodeArgA[0] != 0)
+		return 1;
+	if (com->AsciiArgs.GCodeArgB[0] != 0)
+		return 1;
+	if (com->AsciiArgs.GCodeArgC[0] != 0)
+		return 1;
+	if (com->AsciiArgs.GCodeArgF[0] != 0)
+		return 1;
+	if (com->AsciiArgs.GCodeArgQ[0] != 0)
+		return 1;
 	if (com->AsciiArgs.GCodeArgS[0] != 0)
 		return 1;
 	if (com->AsciiArgs.GCodeArgT[0] != 0)
@@ -140,6 +160,11 @@ void ConvertArgs2Float(COMPORT *com)
 	processArgs(com->AsciiArgs.GCodeArgX, &ParseValX);
 	processArgs(com->AsciiArgs.GCodeArgY, &ParseValY);
 	processArgs(com->AsciiArgs.GCodeArgZ, &ParseValZ);
+	processArgs(com->AsciiArgs.GCodeArgA, &ParseValA);
+	processArgs(com->AsciiArgs.GCodeArgB, &ParseValB);
+	processArgs(com->AsciiArgs.GCodeArgC, &ParseValC);
+	processArgs(com->AsciiArgs.GCodeArgF, &ParseValF);
+	processArgs(com->AsciiArgs.GCodeArgQ, &ParseValQ);
 	processArgs(com->AsciiArgs.GCodeArgS, &ParseValS);
 	processArgs(com->AsciiArgs.GCodeArgT, &ParseValT);
 }
@@ -155,6 +180,11 @@ void SnapshotParseDisplay(COMPORT *com)
 	copy_arg_if_present(ParseArgX, com->AsciiArgs.GCodeArgX);
 	copy_arg_if_present(ParseArgY, com->AsciiArgs.GCodeArgY);
 	copy_arg_if_present(ParseArgZ, com->AsciiArgs.GCodeArgZ);
+	copy_arg_if_present(ParseArgA, com->AsciiArgs.GCodeArgA);
+	copy_arg_if_present(ParseArgB, com->AsciiArgs.GCodeArgB);
+	copy_arg_if_present(ParseArgC, com->AsciiArgs.GCodeArgC);
+	copy_arg_if_present(ParseArgF, com->AsciiArgs.GCodeArgF);
+	copy_arg_if_present(ParseArgQ, com->AsciiArgs.GCodeArgQ);
 	copy_arg_if_present(ParseArgS, com->AsciiArgs.GCodeArgS);
 	copy_arg_if_present(ParseArgT, com->AsciiArgs.GCodeArgT);
 }
@@ -183,6 +213,16 @@ static uint32_t present_mask(const COMPORT *com)
 		m |= GCODE_PRESENT_Y;
 	if (com->AsciiArgs.GCodeArgZ[0] != 0)
 		m |= GCODE_PRESENT_Z;
+	if (com->AsciiArgs.GCodeArgA[0] != 0)
+		m |= GCODE_PRESENT_A;
+	if (com->AsciiArgs.GCodeArgB[0] != 0)
+		m |= GCODE_PRESENT_B;
+	if (com->AsciiArgs.GCodeArgC[0] != 0)
+		m |= GCODE_PRESENT_C;
+	if (com->AsciiArgs.GCodeArgF[0] != 0)
+		m |= GCODE_PRESENT_F;
+	if (com->AsciiArgs.GCodeArgQ[0] != 0)
+		m |= GCODE_PRESENT_Q;
 	if (com->AsciiArgs.GCodeArgS[0] != 0)
 		m |= GCODE_PRESENT_S;
 	if (com->AsciiArgs.GCodeArgT[0] != 0)
@@ -205,6 +245,11 @@ static int command_queue_try_enqueue(COMPORT *com)
 	slot->X = ParseValX;
 	slot->Y = ParseValY;
 	slot->Z = ParseValZ;
+	slot->A = ParseValA;
+	slot->B = ParseValB;
+	slot->C = ParseValC;
+	slot->F = ParseValF;
+	slot->Q = ParseValQ;
 	slot->S = ParseValS;
 	slot->T = ParseValT;
 	CommandQueueHead = next;

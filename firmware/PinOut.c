@@ -107,8 +107,8 @@ void pinInitAll(void)
 	pinInit(SPI3_LCD_RST);
 	pinInit(SPI3_LCD_SCK);
 	pinInit(SPI3_LCD_MOSI);
-	/* F407/H743 TIM axis macros in PinOut.h are not inited here.
-	   TIM8 PC6/PC7 conflicts with USART6. H743 TIM20 is missing and PE2 is LCD CS. */
+	/* Motion / home / HSS / CAN / SPI2 macros are not inited here.
+	   Homes recorded, not inited. Axis 1 Home1 is PE10. */
 }
 
 void pinClear(pinType pin)

@@ -1,0 +1,44 @@
+@echo off
+setlocal
+set GCC=C:\SysGCC\arm-eabi\bin\arm-none-eabi-gcc.exe
+set OBJCOPY=C:\SysGCC\arm-eabi\bin\arm-none-eabi-objcopy.exe
+set SIZE=C:\SysGCC\arm-eabi\bin\arm-none-eabi-size.exe
+set ROOT=%~dp0
+cd /d "%ROOT%"
+if not exist _buildcheck mkdir _buildcheck
+
+echo ==== H743 ====
+set CFLAGS=-mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-sections -fdata-sections -Wall -Wextra -Werror=implicit-function-declaration -g -O0 -DSTM32H743xx -DSTM32H743VG -DHSE_VALUE=8000000 -DARM_MATH_CM7 -DDEBUG=1 -I. -Itinyusb/src -Ibsp/cmsis/Include -Ibsp/stm32h743/Include
+%GCC% %CFLAGS% -c Main.c -o _buildcheck/Main_h.o || exit /b 1
+%GCC% %CFLAGS% -c Taskmanager.c -o _buildcheck/Taskmanager_h.o || exit /b 1
+%GCC% %CFLAGS% -c PinOut.c -o _buildcheck/PinOut_h.o || exit /b 1
+%GCC% %CFLAGS% -c adc.c -o _buildcheck/adc_h.o || exit /b 1
+%GCC% %CFLAGS% -c adc_table.c -o _buildcheck/adc_table_h.o || exit /b 1
+%GCC% %CFLAGS% -c Serial.c -o _buildcheck/Serial_h.o || exit /b 1
+%GCC% %CFLAGS% -c parser.c -o _buildcheck/parser_h.o || exit /b 1
+%GCC% %CFLAGS% -c gcode.c -o _buildcheck/gcode_h.o || exit /b 1
+%GCC% %CFLAGS% -c mcode.c -o _buildcheck/mcode_h.o || exit /b 1
+%GCC% %CFLAGS% -c motorDrivers.c -o _buildcheck/motorDrivers_h.o || exit /b 1
+%GCC% %CFLAGS% -c usb_otg_cdc.c -o _buildcheck/usb_otg_cdc_h.o || exit /b 1
+%GCC% %CFLAGS% -c usb_descriptors.c -o _buildcheck/usb_descriptors_h.o || exit /b 1
+%GCC% %CFLAGS% -c tinyusb/src/tusb.c -o _buildcheck/tusb_h.o || exit /b 1
+%GCC% %CFLAGS% -c tinyusb/src/common/tusb_fifo.c -o _buildcheck/tusb_fifo_h.o || exit /b 1
+%GCC% %CFLAGS% -c tinyusb/src/device/usbd.c -o _buildcheck/usbd_h.o || exit /b 1
+%GCC% %CFLAGS% -c tinyusb/src/device/usbd_control.c -o _buildcheck/usbd_control_h.o || exit /b 1
+%GCC% %CFLAGS% -c tinyusb/src/class/cdc/cdc_device.c -o _buildcheck/cdc_device_h.o || exit /b 1
+%GCC% %CFLAGS% -c tinyusb/src/portable/synopsys/dwc2/dcd_dwc2.c -o _buildcheck/dcd_dwc2_h.o || exit /b 1
+%GCC% %CFLAGS% -c display.c -o _buildcheck/display_h.o || exit /b 1
+%GCC% %CFLAGS% -c displayList.c -o _buildcheck/displayList_h.o || exit /b 1
+%GCC% %CFLAGS% -c lcdspi.c -o _buildcheck/lcdspi_h.o || exit /b 1
+%GCC% %CFLAGS% -c st7789.c -o _buildcheck/st7789_h.o || exit /b 1
+%GCC% %CFLAGS% -c gui.c -o _buildcheck/gui_h.o || exit /b 1
+%GCC% %CFLAGS% -c colortables.c -o _buildcheck/colortables_h.o || exit /b 1
+%GCC% %CFLAGS% -c font16.c -o _buildcheck/font16_h.o || exit /b 1
+%GCC% %CFLAGS% -c sysmem.c -o _buildcheck/sysmem_h.o || exit /b 1
+%GCC% %CFLAGS% -c bsp/stm32h743/startup_stm32h743xx.c -o _buildcheck/startup_h743.o || exit /b 1
+%GCC% %CFLAGS% -c bsp/stm32h743/system_stm32h743.c -o _buildcheck/system_h743.o || exit /b 1
+%GCC% -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard --specs=nano.specs --specs=nosys.specs -T bsp/stm32h743/STM32H743VG_flash.lds -Wl,--gc-sections -Wl,-Map=_buildcheck/H743.map _buildcheck/Main_h.o _buildcheck/Taskmanager_h.o _buildcheck/PinOut_h.o _buildcheck/adc_h.o _buildcheck/adc_table_h.o _buildcheck/Serial_h.o _buildcheck/parser_h.o _buildcheck/gcode_h.o _buildcheck/mcode_h.o _buildcheck/motorDrivers_h.o _buildcheck/usb_otg_cdc_h.o _buildcheck/usb_descriptors_h.o _buildcheck/tusb_h.o _buildcheck/tusb_fifo_h.o _buildcheck/usbd_h.o _buildcheck/usbd_control_h.o _buildcheck/cdc_device_h.o _buildcheck/dcd_dwc2_h.o _buildcheck/display_h.o _buildcheck/displayList_h.o _buildcheck/lcdspi_h.o _buildcheck/st7789_h.o _buildcheck/gui_h.o _buildcheck/colortables_h.o _buildcheck/font16_h.o _buildcheck/sysmem_h.o _buildcheck/startup_h743.o _buildcheck/system_h743.o -o _buildcheck/H743.elf || exit /b 1
+%OBJCOPY% -O binary _buildcheck/H743.elf _buildcheck/H743.bin || exit /b 1
+%SIZE% _buildcheck/H743.elf
+echo H743 BUILD OK
+exit /b 0

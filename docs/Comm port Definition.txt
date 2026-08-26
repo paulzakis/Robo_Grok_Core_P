@@ -14,13 +14,11 @@ ProcessRxChars.
 Ports
 -----
   Index     Name      Hardware
-  Com[0]    USB       USB OTG FS CDC-ACM
-  Com[1]    USART6    PC6 TX / PC7 RX (F407 and H743)
-              CONFLICT: F407 Axis 1 TIM8 and H743 Axis 5 TIM8 both want
-              PC6/PC7. See docs/Timer pin allocation.txt. UART6 stays
-              here until UART or the TIM8 axis is remapped.
-  Com[2]    USART2    PD5 TX / PD6 RX (F407 and H743)
-  Com[3..6]           table { NULL }
+  Com[0]    USB       PA11 / PA12
+  Com[1]    USART1    PB6 TX / PA10 RX  115200 CH340 (was USART6)
+  Com[2]    USART2    PD5 TX / PD6 RX   115200 SC01 / SSD
+  Com[3]    USART3    PB10 TX / PB11 RX 19200  laser PSU
+  Com[4..6]           table { NULL }  (no UART4/5/6)
 
   MasterCommPort = &Com[COM_USB]  (Com[0])
   Com[0].HwKind  = COM_HW_USB
@@ -107,9 +105,13 @@ Hardware Access Layer
       [1]     USART2 PD5/PD6 -> Com[2]
               F407 DMA1 Stream5 Ch4, APB1 42 MHz
               H743 DMA1 Stream5 DMAMUX 43, APB1 100 MHz, AF7
-      [2..4]  { NULL }
-      [5]     USART6 PC6/PC7 -> Com[1]
-              F407 DMA2 Stream1 Ch5; H743 DMA2 Stream1 DMAMUX 71, AF7
+      [2]     USART3 PB10/PB11 -> Com[3] 19200
+              F407 DMA1 Stream1 Ch4, APB1 42 MHz
+              H743 DMA1 Stream1 DMAMUX 45, APB1 100 MHz, AF7
+      [3..4]  { NULL }
+      [5]     USART1 PB6 TX / PA10 RX -> Com[1] 115200 CH340
+              F407 DMA2 Stream2 Ch4; H743 DMA2 Stream2 DMAMUX 41, AF7
+              TX GPIOB, RX GPIOA (split ports)
 
     Board bring-up: fill a row or put { NULL }. F4 and H7 each have a table
     (RCC bits and H7 DMAMUX request IDs differ; pins/streams match MEG407).

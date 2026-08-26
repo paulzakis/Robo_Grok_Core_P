@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="F407|VisualGDB">
+      <Configuration>F407</Configuration>
+      <Platform>VisualGDB</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="F407_Release|VisualGDB">
+      <Configuration>F407_Release</Configuration>
+      <Platform>VisualGDB</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="H743|VisualGDB">
+      <Configuration>H743</Configuration>
+      <Platform>VisualGDB</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="H743_Release|VisualGDB">
+      <Configuration>H743_Release</Configuration>
+      <Platform>VisualGDB</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>16.0</VCProjectVersion>
+    <ProjectGuid>{B7E4C201-8A3F-4D91-9E12-7C3A91F40701}</ProjectGuid>
+    <BSP_ID>com.visualgdb.bsp.in-place</BSP_ID>
+    <BSP_VERSION>1.0</BSP_VERSION>
+    <InPlaceBSPSubdir>BSP</InPlaceBSPSubdir>
+    <RelativeBSPPath />
+    <ProjectName>Robo_Grok_Core</ProjectName>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='F407|VisualGDB'" Label="Configuration" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='F407_Release|VisualGDB'" Label="Configuration" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='H743|VisualGDB'" Label="Configuration" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='H743_Release|VisualGDB'" Label="Configuration" />
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings" />
+  <ImportGroup Label="Shared" />
+  <PropertyGroup Label="UserMacros" />
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='F407|VisualGDB'">
+    <GNUConfigurationType>Debug</GNUConfigurationType>
+    <ToolchainID>com.visualgdb.arm-eabi</ToolchainID>
+    <ToolchainVersion>12.2.1/12.2/r2</ToolchainVersion>
+    <MCUPropertyListFile>$(ProjectDir)stm32f407.props</MCUPropertyListFile>
+    <OutDir>$(SolutionDir)bin\F407\</OutDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='F407_Release|VisualGDB'">
+    <GNUConfigurationType>Release</GNUConfigurationType>
+    <ToolchainID>com.visualgdb.arm-eabi</ToolchainID>
+    <ToolchainVersion>12.2.1/12.2/r2</ToolchainVersion>
+    <MCUPropertyListFile>$(ProjectDir)stm32f407.props</MCUPropertyListFile>
+    <OutDir>$(SolutionDir)bin\F407_Release\</OutDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='H743|VisualGDB'">
+    <GNUConfigurationType>Debug</GNUConfigurationType>
+    <ToolchainID>com.visualgdb.arm-eabi</ToolchainID>
+    <ToolchainVersion>12.2.1/12.2/r2</ToolchainVersion>
+    <MCUPropertyListFile>$(ProjectDir)stm32h743.props</MCUPropertyListFile>
+    <OutDir>$(SolutionDir)bin\H743\</OutDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='H743_Release|VisualGDB'">
+    <GNUConfigurationType>Release</GNUConfigurationType>
+    <ToolchainID>com.visualgdb.arm-eabi</ToolchainID>
+    <ToolchainVersion>12.2.1/12.2/r2</ToolchainVersion>
+    <MCUPropertyListFile>$(ProjectDir)stm32h743.props</MCUPropertyListFile>
+    <OutDir>$(SolutionDir)bin\H743_Release\</OutDir>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='F407|VisualGDB'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>.;tinyusb/src;bsp/cmsis/Include;bsp/stm32f407/Include;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>DEBUG=1;STM32F407xx;%(ClCompile.PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <LinkerScript>bsp/stm32f407/STM32F407VG_flash.lds</LinkerScript>
+    </Link>
+    <ToolchainSettingsContainer>
+      <ARMCPU>cortex-m4</ARMCPU>
+    </ToolchainSettingsContainer>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='F407_Release|VisualGDB'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>.;tinyusb/src;bsp/cmsis/Include;bsp/stm32f407/Include;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>DEBUG=0;STM32F407xx;%(ClCompile.PreprocessorDefinitions)</PreprocessorDefinitions>
+      <Optimization>O2</Optimization>
+    </ClCompile>
+    <Link>
+      <LinkerScript>bsp/stm32f407/STM32F407VG_flash.lds</LinkerScript>
+    </Link>
+    <ToolchainSettingsContainer>
+      <ARMCPU>cortex-m4</ARMCPU>
+    </ToolchainSettingsContainer>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='H743|VisualGDB'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>.;tinyusb/src;bsp/cmsis/Include;bsp/stm32h743/Include;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>DEBUG=1;STM32H743xx;%(ClCompile.PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <LinkerScript>bsp/stm32h743/STM32H743VG_flash.lds</LinkerScript>
+    </Link>
+    <ToolchainSettingsContainer>
+      <ARMCPU>cortex-m7</ARMCPU>
+    </ToolchainSettingsContainer>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='H743_Release|VisualGDB'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>.;tinyusb/src;bsp/cmsis/Include;bsp/stm32h743/Include;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>DEBUG=0;STM32H743xx;%(ClCompile.PreprocessorDefinitions)</PreprocessorDefinitions>
+      <Optimization>O2</Optimization>
+    </ClCompile>
+    <Link>
+      <LinkerScript>bsp/stm32h743/STM32H743VG_flash.lds</LinkerScript>
+    </Link>
+    <ToolchainSettingsContainer>
+      <ARMCPU>cortex-m7</ARMCPU>
+    </ToolchainSettingsContainer>
+  </ItemDefinitionGroup>
+
+  <ItemGroup>
+    <ClCompile Include="Main.c" />
+    <ClCompile Include="Taskmanager.c" />
+    <ClCompile Include="PinOut.c" />
+    <ClCompile Include="adc.c" />
+    <ClCompile Include="adc_table.c" />
+    <ClCompile Include="Serial.c" />
+    <ClCompile Include="parser.c" />
+    <ClCompile Include="gcode.c" />
+    <ClCompile Include="mcode.c" />
+    <ClCompile Include="motorDrivers.c" />
+    <ClCompile Include="usb_otg_cdc.c" />
+    <ClCompile Include="usb_descriptors.c" />
+    <ClCompile Include="tinyusb\src\tusb.c" />
+    <ClCompile Include="tinyusb\src\common\tusb_fifo.c" />
+    <ClCompile Include="tinyusb\src\device\usbd.c" />
+    <ClCompile Include="tinyusb\src\device\usbd_control.c" />
+    <ClCompile Include="tinyusb\src\class\cdc\cdc_device.c" />
+    <ClCompile Include="tinyusb\src\portable\synopsys\dwc2\dcd_dwc2.c" />
+    <ClCompile Include="display.c" />
+    <ClCompile Include="displayList.c" />
+    <ClCompile Include="lcdspi.c" />
+    <ClCompile Include="st7789.c" />
+    <ClCompile Include="gui.c" />
+    <ClCompile Include="colortables.c" />
+    <ClCompile Include="font16.c" />
+    <ClCompile Include="sysmem.c" />
+    <ClCompile Include="bsp\stm32f407\startup_stm32f407xx.c">
+      <ExcludedFromBuild Condition="'$(Configuration)'=='H743' Or '$(Configuration)'=='H743_Release'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="bsp\stm32f407\system_stm32f407.c">
+      <ExcludedFromBuild Condition="'$(Configuration)'=='H743' Or '$(Configuration)'=='H743_Release'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="bsp\stm32h743\startup_stm32h743xx.c">
+      <ExcludedFromBuild Condition="'$(Configuration)'=='F407' Or '$(Configuration)'=='F407_Release'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="bsp\stm32h743\system_stm32h743.c">
+      <ExcludedFromBuild Condition="'$(Configuration)'=='F407' Or '$(Configuration)'=='F407_Release'">true</ExcludedFromBuild>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="Main.h" />
+    <ClInclude Include="Taskmanager.h" />
+    <ClInclude Include="PinOut.h" />
+    <ClInclude Include="adc.h" />
+    <ClInclude Include="adc_table.h" />
+    <ClInclude Include="Serial.h" />
+    <ClInclude Include="gcode.h" />
+    <ClInclude Include="mcode.h" />
+    <ClInclude Include="motorDrivers.h" />
+    <ClInclude Include="usb_otg_cdc.h" />
+    <ClInclude Include="tusb_config.h" />
+    <ClInclude Include="display.h" />
+    <ClInclude Include="displayList.h" />
+    <ClInclude Include="lcdspi.h" />
+    <ClInclude Include="st7789.h" />
+    <ClInclude Include="gui.h" />
+    <ClInclude Include="colortables.h" />
+    <ClInclude Include="LcdDefinitions.h" />
+    <ClInclude Include="font16.h" />
+    <ClInclude Include="RevisionHistory.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="stm32f407.props" />
+    <None Include="stm32h743.props" />
+    <None Include="stm32f407.xml" />
+    <None Include="stm32h743.xml" />
+    <None Include="Robo_Grok_Core-F407.vgdbsettings" />
+    <None Include="Robo_Grok_Core-F407_Release.vgdbsettings" />
+    <None Include="Robo_Grok_Core-H743.vgdbsettings" />
+    <None Include="Robo_Grok_Core-H743_Release.vgdbsettings" />
+    <None Include="bsp\stm32f407\STM32F407VG_flash.lds" />
+    <None Include="bsp\stm32h743\STM32H743VG_flash.lds" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets" />
+</Project>

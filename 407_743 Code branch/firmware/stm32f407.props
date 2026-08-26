@@ -1,0 +1,25 @@
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+	<ItemDefinitionGroup>
+		<ClCompile>
+			<PreprocessorDefinitions>ARM_MATH_CM4;STM32F407VG;STM32F407xx;HSE_VALUE=8000000;%(ClCompile.PreprocessorDefinitions)</PreprocessorDefinitions>
+			<AdditionalIncludeDirectories>%(ClCompile.AdditionalIncludeDirectories);$(ProjectDir);$(ProjectDir)tinyusb\src;$(ProjectDir)bsp\cmsis\Include;$(ProjectDir)bsp\stm32f407\Include</AdditionalIncludeDirectories>
+		</ClCompile>
+	</ItemDefinitionGroup>
+	<ItemDefinitionGroup>
+		<Link>
+			<LinkerScript Condition="'%(Link.LinkerScript)' == ''">$(ProjectDir)bsp\stm32f407\STM32F407VG_flash.lds</LinkerScript>
+			<AdditionalOptions>--specs=nano.specs --specs=nosys.specs -Wl,-Map=$(ProjectDir)output.map -u _printf_float %(Link.AdditionalOptions)</AdditionalOptions>
+		</Link>
+	</ItemDefinitionGroup>
+	<PropertyGroup>
+		<DefaultLinkerScript>$(ProjectDir)bsp\stm32f407\STM32F407VG_flash.lds</DefaultLinkerScript>
+	</PropertyGroup>
+	<ItemDefinitionGroup>
+		<ToolchainSettingsContainer>
+			<ARMCPU Condition="'%(ToolchainSettingsContainer.ARMCPU)' == ''">cortex-m4</ARMCPU>
+			<InstructionSet Condition="'%(ToolchainSettingsContainer.InstructionSet)' == ''">THUMB</InstructionSet>
+			<ARMFPU Condition="'%(ToolchainSettingsContainer.ARMFPU)' == ''">fpv4-sp-d16</ARMFPU>
+			<FloatABI Condition="'%(ToolchainSettingsContainer.FloatABI)' == ''">hard</FloatABI>
+		</ToolchainSettingsContainer>
+	</ItemDefinitionGroup>
+</Project>

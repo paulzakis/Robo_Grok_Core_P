@@ -68,7 +68,7 @@ const PFUNC F1000HZ[NUM_1000HZ] =
 	Spare, /* CheckCanRxMessages */
 	ProcessWaitingCommands, /* ReadyForAtof -> AsciiToFloat -> CommandQueue Head++ */
 	ProcessCommandQueue, /* one queued command, later G/M switch */
-	Spare,
+	MotionService_1kHz,
 	Spare,
 	Spare, /* ProcessCanTxMessage */
 };
@@ -101,7 +101,7 @@ const PFUNC F1HZ[NUM_1HZ] =
 {
 	Spare,
 	PingUsb, /* 1 Hz: "Test\\n" if USB is registered */
-	PingUarts, /* 1 Hz: "Test\\n" on UART6 (not Com[2]) */
+	PingUarts, /* 1 Hz: "Test\\n" on UART1/3 (not Com[2]) */
 	PingCom2, /* 1 Hz: "L1*test\\n" on Com[2] USART2 PD5/PD6 */
 	Spare, /* amplifier_timer_countdown */
 	Spare, /* SendChannelStatus */

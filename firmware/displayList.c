@@ -82,7 +82,55 @@ LcdVariableInfo ComUartTable[] = {
 	{ (uint32_t)&ParseValY, "Yval", FUNC_FLOAT, COLOR_WHITE, COLOR_LIME, 0 },
 	{ (uint32_t)ParseArgZ, "Z", FUNC_ASCII, COLOR_WHITE, COLOR_LIME, 0 },
 	{ (uint32_t)&ParseValZ, "Zval", FUNC_FLOAT, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)ParseArgC, "C", FUNC_ASCII, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&ParseValC, "Cval", FUNC_FLOAT, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)ParseArgF, "F", FUNC_ASCII, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&ParseValF, "Fval", FUNC_FLOAT, COLOR_WHITE, COLOR_YELLOW, 0 },
 	{ (uint32_t)ParseArgM, "M", FUNC_ASCII, COLOR_WHITE, COLOR_MAGENTA, 0 },
 	{ (uint32_t)ParseArgS, "S", FUNC_ASCII, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ 0, "", FUNC_INT, 0, 0, 0 }
+};
+
+/* Page 4: G0/G1 plan after PrepareMoveFromDeltas + CalculateMoveTiming (no motion). */
+LcdVariableInfo MotionPlanTable[] = {
+	{ (uint32_t)1, "MOTION", FUNC_TITLE, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ (uint32_t)LastRxLine, "RxLine", FUNC_ASCII, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Motors[M_X].POSITION, "Xpos", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Motors[M_Y].POSITION, "Ypos", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Motors[M_Z].POSITION, "Zpos", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Motors[M_A].POSITION, "Apos", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Motors[M_B].POSITION, "Bpos", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Motors[M_C].POSITION, "Cpos", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Motors[M_X].PULSES_TO_GO, "Xleft", FUNC_INT32, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ (uint32_t)&MovePlan.pulsesLeft, "T5cnt", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&MovePlan.majorAxis, "Major", FUNC_INT32, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ (uint32_t)&MovePlan.majorPulses, "MajPls", FUNC_INT32, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ (uint32_t)&MovePlan.pathD, "PathD", FUNC_FLOAT, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&MovePlan.pathV, "PathV", FUNC_FLOAT, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&MovePlan.pscStart, "Psc0", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&MovePlan.pscCruise, "PscN", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&_TargetFeedRateInMmPerMin, "Feed", FUNC_FLOAT, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&MovePlan.pathAccel, "Accel", FUNC_FLOAT, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ 0, "", FUNC_INT, 0, 0, 0 }
+};
+
+/* Page 5: one row per MotorStructure axis. Offset = motor index. */
+LcdVariableInfo MotionAxisTable[] = {
+	{ (uint32_t)1, "AXES", FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Motors[0], "X", FUNC_MOTOR_STATUS, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Motors[1], "Y", FUNC_MOTOR_STATUS, COLOR_WHITE, COLOR_LIME, 1 },
+	{ (uint32_t)&Motors[2], "Z", FUNC_MOTOR_STATUS, COLOR_WHITE, COLOR_LIME, 2 },
+	{ (uint32_t)&Motors[3], "A", FUNC_MOTOR_STATUS, COLOR_WHITE, COLOR_YELLOW, 3 },
+	{ (uint32_t)&Motors[4], "B", FUNC_MOTOR_STATUS, COLOR_WHITE, COLOR_YELLOW, 4 },
+	{ (uint32_t)&Motors[5], "C", FUNC_MOTOR_STATUS, COLOR_WHITE, COLOR_CYAN, 5 },
+	{ (uint32_t)&Motors[M_C].POSITION, "Cpos", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Motors[M_C].PULSES_IN_MOVE, "Cpls", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Motors[M_C].DIRECTION, "Cdir", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Motors[M_C].MasterTicksPerStep, "Ctck", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Motors[M_C].MasterTicksPerStepPlus1, "Ctck1", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Motors[M_C].Plus1StepCount, "C+1n", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Motors[M_C].Dominant2AxisPulseRatio, "Cratio", FUNC_FLOAT, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Motors[M_C].unitVector, "Cuvec", FUNC_FLOAT, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&MovePlan.deltaUnits[M_C], "Cdelt", FUNC_FLOAT, COLOR_WHITE, COLOR_MAGENTA, 0 },
 	{ 0, "", FUNC_INT, 0, 0, 0 }
 };

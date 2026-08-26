@@ -3,6 +3,7 @@ firmware/VisualGDB/
 firmware/output.map
 firmware/_buildcheck/
 firmware/_buildcheck.bat
+H743/firmware/_buildcheck/
 *.user
 *.suo
 *.sdf

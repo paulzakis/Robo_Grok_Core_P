@@ -14,8 +14,71 @@
 
 uint16_t IncrementalMove;
 
-void G_Code_G0(void) { (void)WorkingCommand; }
-void G_Code_G1(void) { (void)WorkingCommand; }
+static const uint32_t axisPresentBit[MAX_NUMBER_OF_MOTORS] = {
+	GCODE_PRESENT_X, GCODE_PRESENT_Y, GCODE_PRESENT_Z,
+	GCODE_PRESENT_A, GCODE_PRESENT_B, GCODE_PRESENT_C
+};
+
+static float axis_word(int i)
+{
+	switch (i)
+	{
+	case M_X: return WorkingCommand.X;
+	case M_Y: return WorkingCommand.Y;
+	case M_Z: return WorkingCommand.Z;
+	case M_A: return WorkingCommand.A;
+	case M_B: return WorkingCommand.B;
+	case M_C: return WorkingCommand.C;
+	default: return 0.0f;
+	}
+}
+
+static void execute_linear_move(int useRapid)
+{
+	float delta[MAX_NUMBER_OF_MOTORS];
+	float cur;
+	float target;
+	float V;
+	int i;
+
+	if (MotionIsBusy())
+		return;
+
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		delta[i] = 0.0f;
+		if (!Motors[i].MotorInstalled)
+			continue;
+		if (Motors[i].Timer.Role != AXIS_TIMER_DRIVE)
+			continue;
+		if ((WorkingCommand.Present & axisPresentBit[i]) == 0u)
+			continue;
+		cur = (float)Motors[i].POSITION * Motors[i].UnitsPerPulse;
+		target = axis_word(i);
+		if (_IncrementalMove)
+			target = cur + target;
+		delta[i] = target - cur;
+	}
+
+	if (WorkingCommand.Present & GCODE_PRESENT_F)
+	{
+		if (WorkingCommand.F > 0.0f)
+			_TargetFeedRateInMmPerMin = WorkingCommand.F;
+	}
+	if (useRapid && ((WorkingCommand.Present & GCODE_PRESENT_F) == 0u))
+		V = Motors[M_X].RatesInUPS[RAPID];
+	else
+		V = _TargetFeedRateInMmPerMin / 60.0f;
+	if (V <= 0.0f)
+		V = 100.0f / 60.0f;
+
+	if (PrepareMoveFromDeltas(delta) != PASS)
+		return;
+	StartCoordinatedMove(V);
+}
+
+void G_Code_G0(void) { execute_linear_move(1); }
+void G_Code_G1(void) { execute_linear_move(0); }
 void G_Code_G2(void) { (void)WorkingCommand; }
 void G_Code_G3(void) { (void)WorkingCommand; }
 void G_Code_G4(void) { (void)WorkingCommand; }
@@ -49,6 +112,32 @@ void G_Code_G82(void) { (void)WorkingCommand; }
 void G_Code_G83(void) { (void)WorkingCommand; }
 void G_Code_G84(void) { (void)WorkingCommand; }
 void G_Code_G85(void) { (void)WorkingCommand; }
+
+boolean motorArgPresent(MotorStructure *M)
+{
+	return (boolean)(getMotorArg(M) != INVALID_ARG_VALUE);
+}
+
+float getMotorArg(MotorStructure *M)
+{
+	if (M == 0)
+		return INVALID_ARG_VALUE;
+	switch ((int)M->Axis)
+	{
+	case M_X: return (WorkingCommand.Present & GCODE_PRESENT_X) ? WorkingCommand.X : INVALID_ARG_VALUE;
+	case M_Y: return (WorkingCommand.Present & GCODE_PRESENT_Y) ? WorkingCommand.Y : INVALID_ARG_VALUE;
+	case M_Z: return (WorkingCommand.Present & GCODE_PRESENT_Z) ? WorkingCommand.Z : INVALID_ARG_VALUE;
+	case M_A: return (WorkingCommand.Present & GCODE_PRESENT_A) ? WorkingCommand.A : INVALID_ARG_VALUE;
+	case M_B: return (WorkingCommand.Present & GCODE_PRESENT_B) ? WorkingCommand.B : INVALID_ARG_VALUE;
+	case M_C: return (WorkingCommand.Present & GCODE_PRESENT_C) ? WorkingCommand.C : INVALID_ARG_VALUE;
+	default: return INVALID_ARG_VALUE;
+	}
+}
+
+float getMotorArgInNativeUnits(MotorStructure *M)
+{
+	return getMotorArg(M);
+}
 
 void G_Code_G90(void)
 {

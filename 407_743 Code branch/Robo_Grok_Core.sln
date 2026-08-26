@@ -1,0 +1,31 @@
+
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 16
+VisualStudioVersion = 16.0.32630.194
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Robo_Grok_Core", "firmware\Robo_Grok_Core.vcxproj", "{B7E4C201-8A3F-4D91-9E12-7C3A91F40701}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		F407|VisualGDB = F407|VisualGDB
+		F407_Release|VisualGDB = F407_Release|VisualGDB
+		H743|VisualGDB = H743|VisualGDB
+		H743_Release|VisualGDB = H743_Release|VisualGDB
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{B7E4C201-8A3F-4D91-9E12-7C3A91F40701}.F407|VisualGDB.ActiveCfg = F407|VisualGDB
+		{B7E4C201-8A3F-4D91-9E12-7C3A91F40701}.F407|VisualGDB.Build.0 = F407|VisualGDB
+		{B7E4C201-8A3F-4D91-9E12-7C3A91F40701}.F407_Release|VisualGDB.ActiveCfg = F407_Release|VisualGDB
+		{B7E4C201-8A3F-4D91-9E12-7C3A91F40701}.F407_Release|VisualGDB.Build.0 = F407_Release|VisualGDB
+		{B7E4C201-8A3F-4D91-9E12-7C3A91F40701}.H743|VisualGDB.ActiveCfg = H743|VisualGDB
+		{B7E4C201-8A3F-4D91-9E12-7C3A91F40701}.H743|VisualGDB.Build.0 = H743|VisualGDB
+		{B7E4C201-8A3F-4D91-9E12-7C3A91F40701}.H743_Release|VisualGDB.ActiveCfg = H743_Release|VisualGDB
+		{B7E4C201-8A3F-4D91-9E12-7C3A91F40701}.H743_Release|VisualGDB.Build.0 = H743_Release|VisualGDB
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {C8F5D302-9B4E-5EA2-AF23-8D4B02743002}
+	EndGlobalSection
+EndGlobal

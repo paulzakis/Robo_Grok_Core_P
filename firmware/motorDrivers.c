@@ -18,8 +18,8 @@ motionQStruct motionQ;
 
 boolean _IncrementalMove  = FALSE;
 boolean _IncrementalEMove = FALSE;
-float _TargetFeedRateInMmPerSec = 5.0f;
-float _CurrentRequestedFeedrateInMmPerSec = 5.0f;
+float _TargetFeedRateInMmPerMin = 100.0f; /* G-code F, mm/min */
+float _CurrentRequestedFeedrateInMmPerSec = 100.0f / 60.0f;
 float _ActualVectorRateInMmPerSec = 0.0f;
 float _LastExtrusionRate = INVALID_ARG_VALUE;
 
@@ -36,6 +36,7 @@ MotorStructure *FirstAxisMotorPtr;
 MotorStructure *LastAxisMotorPtr;
 MotorStructure *_movingAxesPtrs[MAX_NUMBER_OF_MOTORS];
 int _numMovingAxes;
+MovePlan_t MovePlan;
 
 char getAxisLabel(int axisIndex)
 {
@@ -163,6 +164,900 @@ float SumOfAllMotorOffsets(MotorStructure *M)
 void ResetAllMotionOffsetIndices(void) { }
 void DisableMotionTimers(void) { }
 void loadDominantTimer(void) { }
+#if defined(STM32H743xx)
+#define AXIS5_TIM  TIM15
+#else
+#define AXIS5_TIM  TIM9
+#endif
+
+typedef struct {
+	TIM_TypeDef *tim;
+	pinType ch1;
+	pinType ch2;
+	pinType home1;
+	pinType home2;
+	boolean countUpOnly;
+} MotorTimerMapEntry;
+
+/* CH1 = STEP, CH2 = DIR GPIO. TIM5 is MajorAxisShadowCounter, not a motor. */
+static const MotorTimerMapEntry MotorTimerMap[MAX_NUMBER_OF_MOTORS] = {
+	{ TIM4,      PIN_AXIS1_STEP_PD12, PIN_AXIS1_DIR_PD13, PIN_AXIS1_HOME1_PE10, PIN_AXIS1_HOME2_PE8,  0 },
+	{ TIM8,      PIN_AXIS2_STEP_PC6,  PIN_AXIS2_DIR_PC7,  PIN_AXIS2_HOME1_PD9,  PIN_AXIS2_HOME2_PD10, 0 },
+	{ TIM2,      PIN_AXIS3_STEP_PA5,  PIN_AXIS3_DIR_PB3,  PIN_AXIS3_HOME1_PB13, PIN_AXIS3_HOME2_PB12, 0 },
+	{ TIM3,      PIN_AXIS4_STEP_PB4,  PIN_AXIS4_DIR_PB5,  PIN_AXIS4_HOME1_PB15, PIN_AXIS4_HOME2_PE14, 0 },
+	{ AXIS5_TIM, PIN_AXIS5_STEP_PE5,  PIN_AXIS5_DIR_PE6,  PIN_AXIS5_HOME1_PD15, PIN_AXIS5_HOME2_PD14, 1 },
+	{ 0,         PIN_AXIS6_STEP_PA0,  PIN_AXIS6_DIR_PA1,  PIN_AXIS6_HOME1_PC5,  PIN_AXIS6_HOME2_PB2,  0 },
+};
+
+static void BindOneMotorTimer(MotorStructure *M, const MotorTimerMapEntry *map)
+{
+	M->Timer.Role = AXIS_TIMER_DRIVE;
+	M->Timer.CountUpOnly = map->countUpOnly;
+	M->Timer.TIMx = map->tim;
+	M->Timer.Ch1 = map->ch1;
+	M->Timer.Ch2 = map->ch2;
+	M->Timer.Home1 = map->home1;
+	M->Timer.Home2 = map->home2;
+	M->TimerBase = map->tim;
+	M->Step.gpioPort = pinExtractPortPtr(map->ch1);
+	M->Step.gpioMask = pinExtractPinMask(map->ch1);
+	M->Step.Bit = pinExtractPinNum(map->ch1);
+	M->Direction.gpioPort = pinExtractPortPtr(map->ch2);
+	M->Direction.gpioMask = pinExtractPinMask(map->ch2);
+	M->Direction.Bit = pinExtractPinNum(map->ch2);
+}
+
+void BindMotorTimers(void)
+{
+	int i;
+
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+		BindOneMotorTimer(&Motors[i], &MotorTimerMap[i]);
+}
+
+static int axis_can_be_major(int i);
+
+void SetAxisTimerRole(MotorStructure *M, axisTimerRole_t role)
+{
+	if (M == 0)
+		return;
+	M->Timer.Role = role;
+}
+
+int32_t ReadAxisMonitorCount(MotorStructure *M)
+{
+	if ((M == 0) || (M->Timer.TIMx == 0))
+		return 0;
+	if (M->Timer.Role != AXIS_TIMER_MONITOR)
+		return 0;
+	return (int32_t)M->Timer.TIMx->CNT;
+}
+
+static int32_t pulses_from_delta(float deltaUnits, float pulsesPerUnit)
+{
+	float p;
+
+	p = deltaUnits * pulsesPerUnit;
+	if (p >= 0.0f)
+		return (int32_t)(p + 0.5f);
+	return (int32_t)(p - 0.5f);
+}
+
+static uint32_t pulses_abs_u32(int32_t p)
+{
+	if (p < 0)
+		return (uint32_t)(-p);
+	return (uint32_t)p;
+}
+
+static float fsqrt(float x)
+{
+	union { float f; uint32_t u; } v;
+	int i;
+
+	if (x <= 0.0f)
+		return 0.0f;
+	v.f = x;
+	v.u = (v.u >> 1) + 0x1fc00000u;
+	for (i = 0; i < 6; i++)
+		v.f = 0.5f * (v.f + x / v.f);
+	return v.f;
+}
+
+/* TIM1 ARR=1 => 2 TRGOs per major step. TIM5 counts those TRGOs. */
+static uint32_t ticks_per_major_pulse(int major)
+{
+	(void)major;
+	return 2u;
+}
+
+/*
+ * Prepare one coordinated segment from per-axis deltas (units).
+ * Major = most pulses, first axis wins a tie.
+ * TIM1 / K scale from the major axis only.
+ * Non-major axes get T and T+1; 1 kHz dithers between them (Bresenham)
+ * so path error stays ~1 pulse, not one lump in the middle of the move.
+ */
+passFail_t PrepareMoveFromDeltas(const float deltaUnits[MAX_NUMBER_OF_MOTORS])
+{
+	int i;
+	int major;
+	uint32_t maxPulses;
+	uint32_t kMajor;
+	uint32_t totalTicks;
+	uint32_t pAbs;
+	uint32_t t;
+	uint32_t r;
+	int32_t pulses;
+
+	if (deltaUnits == 0)
+		return FAIL;
+
+	memset(&MovePlan, 0, sizeof(MovePlan));
+	_numMovingAxes = 0;
+	major = -1;
+	maxPulses = 0;
+
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		Motors[i].PULSES_IN_MOVE = 0;
+		Motors[i].PULSES_TO_GO = 0;
+		Motors[i].MasterTicksPerStep = 0;
+		Motors[i].MasterTicksPerStepPlus1 = 0;
+		Motors[i].Plus1StepCount = 0;
+		Motors[i].CurrentMasterTicks = 0;
+		Motors[i].DitherAcc = 0;
+		Motors[i].Dominant2AxisPulseRatio = 0.0f;
+		Motors[i].unitVector = 0.0f;
+		Motors[i].PulsePending = FALSE;
+		_movingAxesPtrs[i] = 0;
+		MovePlan.deltaUnits[i] = deltaUnits[i];
+
+		if (Motors[i].Timer.Role != AXIS_TIMER_DRIVE)
+			continue;
+		if (Motors[i].Timer.TIMx == 0)
+			continue;
+
+		pulses = pulses_from_delta(deltaUnits[i], Motors[i].PulsesPerUnit);
+		if (pulses > 0)
+			Motors[i].DIRECTION = 1;
+		else if (pulses < 0)
+			Motors[i].DIRECTION = -1;
+		else
+			Motors[i].DIRECTION = 0;
+
+		pAbs = pulses_abs_u32(pulses);
+		Motors[i].PULSES_IN_MOVE = (int32_t)pAbs;
+		Motors[i].PULSES_TO_GO = (int32_t)pAbs;
+		if (pAbs == 0u)
+			continue;
+
+		MovePlan.movingMask |= (1u << i);
+		_movingAxesPtrs[_numMovingAxes] = &Motors[i];
+		_numMovingAxes++;
+
+		if (axis_can_be_major(i) && (pAbs > maxPulses))
+		{
+			maxPulses = pAbs;
+			major = i;
+		}
+	}
+
+	if ((major < 0) || (maxPulses == 0u))
+		return FAIL;
+
+	kMajor = ticks_per_major_pulse(major);
+	MovePlan.majorAxis = major;
+	MovePlan.majorPulses = maxPulses;
+	MovePlan.ticksPerMajorPulse = kMajor;
+	totalTicks = maxPulses * kMajor;
+	MovePlan.totalMasterTicks = totalTicks;
+	MovePlan.decelStartCount = 0;
+	DominantAxisPtr = &Motors[major];
+
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		pAbs = (uint32_t)Motors[i].PULSES_IN_MOVE;
+		if (pAbs == 0u)
+			continue;
+
+		Motors[i].Dominant2AxisPulseRatio = (float)pAbs / (float)maxPulses;
+
+		if (i == major)
+		{
+			Motors[i].MasterTicksPerStep = kMajor;
+			Motors[i].MasterTicksPerStepPlus1 = kMajor;
+			Motors[i].Plus1StepCount = 0;
+			Motors[i].CurrentMasterTicks = kMajor;
+			Motors[i].DitherAcc = 0;
+			continue;
+		}
+
+		t = totalTicks / pAbs;
+		r = totalTicks % pAbs;
+		if (t == 0u)
+			t = 1u;
+		Motors[i].MasterTicksPerStep = t;
+		Motors[i].MasterTicksPerStepPlus1 = t + 1u;
+		Motors[i].Plus1StepCount = r;
+		Motors[i].CurrentMasterTicks = (r != 0u) ? (t + 1u) : t;
+		Motors[i].DitherAcc = (int32_t)(pAbs / 2u);
+	}
+
+	return PASS;
+}
+
+/* 1 kHz: keep each non-major axis within ~1 pulse of the major-axis ratio
+ * by toggling that slave's divide between T and T+1 (Bresenham / closed loop). */
+void ApplyMovePeriodDither(void)
+{
+	int i;
+	int major;
+	uint32_t majorDone;
+	uint32_t majorPulses;
+	uint32_t pAbs;
+	uint32_t have;
+	uint32_t want;
+	MotorStructure *M;
+
+	major = MovePlan.majorAxis;
+	majorPulses = MovePlan.majorPulses;
+	if ((major < 0) || (majorPulses == 0u) || (DominantAxisPtr == 0))
+		return;
+
+	majorDone = (uint32_t)(DominantAxisPtr->PULSES_IN_MOVE - DominantAxisPtr->PULSES_TO_GO);
+	if (majorDone > majorPulses)
+		majorDone = majorPulses;
+
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		if (i == major)
+			continue;
+		M = &Motors[i];
+		pAbs = (uint32_t)M->PULSES_IN_MOVE;
+		if (pAbs == 0u)
+			continue;
+
+		want = (uint32_t)(((uint64_t)majorDone * (uint64_t)pAbs) / (uint64_t)majorPulses);
+		have = (uint32_t)(M->PULSES_IN_MOVE - M->PULSES_TO_GO);
+		if (have < want)
+			M->CurrentMasterTicks = M->MasterTicksPerStep;
+		else
+			M->CurrentMasterTicks = M->MasterTicksPerStepPlus1;
+		if ((M->Timer.TIMx != 0) && (M->CurrentMasterTicks > 0u))
+			M->Timer.TIMx->ARR = M->CurrentMasterTicks - 1u;
+	}
+}
+
+#define VEL_LUT_N     512u
+#define TIM1_ARR_VAL  1u  /* ARR=0 blocks the counter; period = (PSC+1)*(ARR+1) */
+
+typedef enum {
+	MOVE_IDLE = 0,
+	MOVE_ACCEL,
+	MOVE_CRUISE,
+	MOVE_DECEL
+} movePhase_t;
+
+static uint16_t velLutPsc[VEL_LUT_N];
+static uint32_t lutIdx;
+static movePhase_t movePhase;
+static uint32_t tim1ClkHz;
+static uint32_t trgoTickResid;
+static uint32_t pulseTickResid[MAX_NUMBER_OF_MOTORS];
+static float moveVStart;
+static float moveVCruise;
+static float moveAccel;
+
+/* Axis PWM clocks from TIM1 TRGO (ITR0). F407 TIM9 has no TIM1 ITR. */
+#if defined(STM32H743xx)
+static const uint8_t axisUsesItr0[MAX_NUMBER_OF_MOTORS] = { 1, 1, 1, 1, 1, 0 };
+#else
+static const uint8_t axisUsesItr0[MAX_NUMBER_OF_MOTORS] = { 1, 1, 1, 1, 0, 0 };
+#endif
+
+static int axis_can_be_major(int i)
+{
+	if ((i < 0) || (i >= (int)MAX_NUMBER_OF_MOTORS))
+		return 0;
+	if (Motors[i].Timer.TIMx == 0)
+		return 0;
+	return (axisUsesItr0[i] != 0);
+}
+
+boolean MotionIsBusy(void)
+{
+	return (boolean)(movePhase != MOVE_IDLE);
+}
+
+static uint32_t axis_timer_clk(const MotorStructure *M)
+{
+#if defined(STM32H743xx)
+	(void)M;
+	return 200000000u;
+#else
+	TIM_TypeDef *t = M->Timer.TIMx;
+	if ((t == TIM1) || (t == TIM8) || (t == TIM9) || (t == TIM10) || (t == TIM11))
+		return 168000000u;
+	return 84000000u;
+#endif
+}
+
+static void rcc_enable_tim(TIM_TypeDef *t)
+{
+#if defined(STM32H743xx)
+	if (t == TIM1) { RCC->APB2ENR |= RCC_APB2ENR_TIM1EN; (void)RCC->APB2ENR; }
+	else if (t == TIM8) { RCC->APB2ENR |= RCC_APB2ENR_TIM8EN; (void)RCC->APB2ENR; }
+	else if (t == TIM15) { RCC->APB2ENR |= RCC_APB2ENR_TIM15EN; (void)RCC->APB2ENR; }
+	else if (t == TIM2) { RCC->APB1LENR |= RCC_APB1LENR_TIM2EN; (void)RCC->APB1LENR; }
+	else if (t == TIM3) { RCC->APB1LENR |= RCC_APB1LENR_TIM3EN; (void)RCC->APB1LENR; }
+	else if (t == TIM4) { RCC->APB1LENR |= RCC_APB1LENR_TIM4EN; (void)RCC->APB1LENR; }
+	else if (t == TIM5) { RCC->APB1LENR |= RCC_APB1LENR_TIM5EN; (void)RCC->APB1LENR; }
+#else
+	if (t == TIM1) { RCC->APB2ENR |= RCC_APB2ENR_TIM1EN; (void)RCC->APB2ENR; }
+	else if (t == TIM8) { RCC->APB2ENR |= RCC_APB2ENR_TIM8EN; (void)RCC->APB2ENR; }
+	else if (t == TIM9) { RCC->APB2ENR |= RCC_APB2ENR_TIM9EN; (void)RCC->APB2ENR; }
+	else if (t == TIM2) { RCC->APB1ENR |= RCC_APB1ENR_TIM2EN; (void)RCC->APB1ENR; }
+	else if (t == TIM3) { RCC->APB1ENR |= RCC_APB1ENR_TIM3EN; (void)RCC->APB1ENR; }
+	else if (t == TIM4) { RCC->APB1ENR |= RCC_APB1ENR_TIM4EN; (void)RCC->APB1ENR; }
+	else if (t == TIM5) { RCC->APB1ENR |= RCC_APB1ENR_TIM5EN; (void)RCC->APB1ENR; }
+#endif
+}
+
+static int tim_needs_moe(TIM_TypeDef *t)
+{
+	if ((t == TIM1) || (t == TIM8))
+		return 1;
+#if defined(STM32H743xx)
+	if (t == TIM15)
+		return 1;
+#endif
+	return 0;
+}
+
+/* CH1 OC1M. 4 = forced inactive (STEP idle low), 6 = PWM mode 1. */
+static void axis_ch1_mode(TIM_TypeDef *t, uint32_t oc1m, int preload)
+{
+	uint32_t ccmr;
+
+	if (t == 0)
+		return;
+	ccmr = t->CCMR1;
+	ccmr &= ~((7u << 4) | TIM_CCMR1_OC1PE);
+	ccmr |= (oc1m << 4);
+	if (preload)
+		ccmr |= TIM_CCMR1_OC1PE;
+	t->CCMR1 = ccmr;
+}
+
+static void set_dir_gpio(MotorStructure *M)
+{
+	if ((M == 0) || (M->Timer.Ch2 == PIN_UNDEFINED))
+		return;
+	pinWrite(M->Timer.Ch2, (M->DIRECTION >= 0) ? 1u : 0u);
+}
+
+static void init_one_axis_timer(int i)
+{
+	MotorStructure *M = &Motors[i];
+	TIM_TypeDef *t = M->Timer.TIMx;
+
+	if (t == 0)
+		return;
+	rcc_enable_tim(t);
+	pinInit(M->Timer.Ch1);
+	pinInit(M->Timer.Ch2);
+	set_dir_gpio(M);
+
+	t->CR1 = 0;
+	t->CR2 = 0;
+	t->SMCR = 0;
+	t->DIER = 0;
+	t->CCER = 0;
+	t->PSC = 0;
+	t->ARR = 31u;
+	t->CCR1 = 16u;
+	t->CCMR1 = 0;
+	axis_ch1_mode(t, 4u, 0); /* STEP idle low until a move */
+	t->CCER = TIM_CCER_CC1E;
+	if (tim_needs_moe(t))
+		t->BDTR = TIM_BDTR_MOE | TIM_BDTR_AOE;
+	if (axisUsesItr0[i])
+		t->SMCR = 7u; /* SMS=111 ext clk 1, TS=ITR0. Not H7 TIM_SMCR_SMS (includes SMS_3). */
+	t->EGR = TIM_EGR_UG;
+	t->SR = 0;
+}
+
+static void tim5_set_itr(uint32_t itr)
+{
+	uint32_t smcr;
+
+	smcr = 7u; /* SMS = external clock mode 1. Not H7 TIM_SMCR_SMS (includes SMS_3). */
+	smcr |= (itr & 7u) << 4;
+#if defined(STM32H743xx)
+	smcr |= ((itr >> 3) & 3u) << 20;
+#endif
+	TIM5->SMCR = smcr;
+}
+
+static void init_tim5_counter(void)
+{
+	rcc_enable_tim(TIM5);
+	TIM5->CR1 = 0;
+	TIM5->CR2 = 0;
+	TIM5->SMCR = 0;
+	TIM5->DIER = 0;
+	TIM5->CCER = 0;
+	TIM5->PSC = 0;
+	TIM5->ARR = 0xFFFFFFFFu;
+	TIM5->CNT = 0;
+	TIM5->EGR = TIM_EGR_UG;
+	TIM5->CNT = 0;
+	TIM5->SR = 0;
+	NVIC_SetPriority(TIM5_IRQn, 4u);
+	NVIC_EnableIRQ(TIM5_IRQn);
+}
+
+/* TIM5 counts TIM1 TRGO (H743 ITR0=TIM1). F407 ITR0 is TIM2, not TIM1.
+ * Load N*2 because TIM1 ARR=1 (2 TRGOs per major step). Stop TIM1 at 0. */
+static int arm_tim5_major_counter(void)
+{
+	uint32_t pulses;
+	uint32_t trgos;
+
+	pulses = MovePlan.majorPulses;
+	if (pulses == 0u)
+		return 0;
+#if defined(STM32H743xx)
+	trgos = pulses * (TIM1_ARR_VAL + 1u); /* ITR0 = TIM1, ARR=1 => *2 */
+#else
+	trgos = pulses; /* ITR0 = TIM2; TIM2 ARR=1 already halves TIM1 TRGO */
+#endif
+
+	rcc_enable_tim(TIM5);
+	TIM5->DIER = 0;
+	TIM5->CCER = 0;
+	TIM5->PSC = 0;
+	TIM5->CR1 = TIM_CR1_DIR;
+	TIM5->ARR = trgos - 1u;
+	tim5_set_itr(0u); /* ITR0 */
+	TIM5->EGR = TIM_EGR_UG;
+	TIM5->CNT = trgos - 1u;
+	TIM5->SR = (uint32_t)~TIM_SR_UIF;
+	MovePlan.pulsesLeft = pulses;
+	TIM5->CR1 = TIM_CR1_DIR | TIM_CR1_OPM | TIM_CR1_CEN;
+	return 1;
+}
+
+void InitMotionTimers(void)
+{
+	int i;
+
+#if defined(STM32H743xx)
+	tim1ClkHz = 200000000u;
+#else
+	tim1ClkHz = 168000000u;
+#endif
+	rcc_enable_tim(TIM1);
+	pinInit(PIN_TIM1_ETR_PE7);
+	pinInit(PIN_TIM1_CH2_PE11);
+	TIM1->CR1 = 0;
+	TIM1->CR2 = (2u << 4); /* MMS = update TRGO */
+	TIM1->SMCR = 0;
+	TIM1->DIER = 0;
+	TIM1->CCER = 0;
+	TIM1->PSC = 65535u;
+	TIM1->ARR = TIM1_ARR_VAL;
+	TIM1->CCR2 = 1u;
+	TIM1->CCMR1 = (6u << 12) | TIM_CCMR1_OC2PE;
+	TIM1->CCER = TIM_CCER_CC2E;
+	TIM1->BDTR = TIM_BDTR_MOE | TIM_BDTR_AOE;
+	TIM1->EGR = TIM_EGR_UG;
+	TIM1->SR = 0;
+	TIM1->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
+
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+		init_one_axis_timer(i);
+	init_tim5_counter();
+
+	movePhase = MOVE_IDLE;
+}
+
+static void motion_stop(void)
+{
+	int i;
+
+	TIM1->CR1 &= (uint16_t)~TIM_CR1_CEN;
+	TIM5->CR1 &= (uint16_t)~TIM_CR1_CEN;
+	TIM5->DIER &= (uint16_t)~TIM_DIER_UIE;
+	MovePlan.pulsesLeft = TIM5->CNT;
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		if (Motors[i].Timer.TIMx != 0)
+		{
+			axis_ch1_mode(Motors[i].Timer.TIMx, 4u, 0);
+			Motors[i].Timer.TIMx->CR1 &= (uint16_t)~TIM_CR1_CEN;
+		}
+		pulseTickResid[i] = 0;
+	}
+	trgoTickResid = 0;
+	movePhase = MOVE_IDLE;
+}
+
+void TIM5_IRQHandler(void)
+{
+	if ((TIM5->SR & TIM_SR_UIF) == 0)
+		return;
+	TIM5->SR = (uint32_t)~TIM_SR_UIF;
+	if (movePhase == MOVE_IDLE)
+		return;
+	if ((TIM5->CR1 & TIM_CR1_CEN) && (TIM5->CNT != 0u))
+		return;
+	TIM5->DIER &= (uint16_t)~TIM_DIER_UIE;
+	motion_stop();
+}
+
+static uint32_t psc_from_v(float Vpath, float D, uint32_t pulsesMajor, uint32_t k)
+{
+	float pps;
+	float trgo;
+	uint32_t psc;
+
+	if ((Vpath <= 0.0f) || (D <= 0.0f) || (pulsesMajor == 0u) || (k == 0u))
+		return 65535u;
+	pps = ((float)pulsesMajor * Vpath) / D;
+	if (pps < 1.0f)
+		pps = 1.0f;
+	trgo = pps * (float)k;
+	psc = (uint32_t)((float)tim1ClkHz / (trgo * (float)(TIM1_ARR_VAL + 1u)) + 0.5f);
+	if (psc <= 1u)
+		return 0u;
+	psc -= 1u;
+	if (psc > 65535u)
+		psc = 65535u;
+	return psc;
+}
+
+static void build_vel_lut(uint32_t pscStart, uint32_t pscCruise)
+{
+	uint32_t k;
+	float t0;
+	float t1;
+	float tk;
+	float vk;
+	uint32_t psc;
+
+	if (pscCruise > pscStart)
+		pscCruise = pscStart;
+	t0 = (float)(pscStart + 1u);
+	t1 = (float)(pscCruise + 1u);
+	for (k = 0; k < VEL_LUT_N; k++)
+	{
+		vk = (float)k / (float)(VEL_LUT_N - 1u);
+		/* period ∝ 1/v with v linear in idx => constant accel */
+		tk = t1 / (1.0f / (t0 / t1) + vk * (1.0f - 1.0f / (t0 / t1)));
+		if (vk <= 0.0f)
+			tk = t0;
+		else if (vk >= 1.0f)
+			tk = t1;
+		else
+		{
+			/* v = v0 + (v1-v0)*vk; T = T1 * (v1/v) = T1 / (T1/T0 * (1-vk) + vk) wait
+			   T = c/v, v = v0+(v1-v0)k, T0=c/v0, T1=c/v1
+			   T(k) = T0 * T1 / (T1 + (T0-T1)*k) */
+			tk = (t0 * t1) / (t1 + (t0 - t1) * vk);
+		}
+		psc = (uint32_t)(tk + 0.5f);
+		if (psc <= 1u)
+			psc = 0u;
+		else
+			psc -= 1u;
+		if (psc > 65535u)
+			psc = 65535u;
+		velLutPsc[k] = (uint16_t)psc;
+	}
+	velLutPsc[0] = (uint16_t)pscStart;
+	velLutPsc[VEL_LUT_N - 1u] = (uint16_t)pscCruise;
+}
+
+static void apply_tim1_psc(uint32_t psc)
+{
+	int i;
+	uint32_t pscSlave;
+	uint32_t sclk;
+
+	if (psc > 65535u)
+		psc = 65535u;
+	TIM1->PSC = psc;
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		if (Motors[i].PULSES_IN_MOVE == 0)
+			continue;
+		if (axisUsesItr0[i])
+			continue;
+		if (Motors[i].Timer.TIMx == 0)
+			continue;
+		sclk = axis_timer_clk(&Motors[i]);
+		/* psc_s+1 = sclk * (psc1+1) * (ARR1+1) / tim1Clk so PWM = TRGO/K */
+		pscSlave = (uint32_t)(((uint64_t)sclk * (uint64_t)(psc + 1u) *
+			(uint64_t)(TIM1_ARR_VAL + 1u)) / (uint64_t)tim1ClkHz);
+		if (pscSlave <= 1u)
+			pscSlave = 0u;
+		else
+			pscSlave -= 1u;
+		if (pscSlave > 65535u)
+			pscSlave = 65535u;
+		Motors[i].Timer.TIMx->PSC = pscSlave;
+	}
+}
+
+static void load_slave_for_move(int i)
+{
+	MotorStructure *M = &Motors[i];
+	uint32_t ticks;
+
+	if ((M->Timer.TIMx == 0) || (M->PULSES_IN_MOVE <= 0))
+		return;
+	set_dir_gpio(M);
+	ticks = M->CurrentMasterTicks;
+	if (ticks == 0u)
+		ticks = M->MasterTicksPerStep;
+	if (ticks == 0u)
+		ticks = 1u;
+	M->Timer.TIMx->PSC = axisUsesItr0[i] ? 0u : M->Timer.TIMx->PSC;
+	M->Timer.TIMx->ARR = ticks - 1u;
+	M->Timer.TIMx->CCR1 = (ticks > 1u) ? (ticks / 2u) : 1u;
+	M->Timer.TIMx->CR2 = 0;
+#if !defined(STM32H743xx)
+	/* F407 TIM5 ITR0 is TIM2_TRGO, not TIM1. TIM2 must emit update. */
+	if (M->Timer.TIMx == TIM2)
+		M->Timer.TIMx->CR2 = (2u << 4);
+#endif
+	axis_ch1_mode(M->Timer.TIMx, 6u, 1);
+	M->Timer.TIMx->CCER |= TIM_CCER_CC1E;
+	if (tim_needs_moe(M->Timer.TIMx))
+		M->Timer.TIMx->BDTR = TIM_BDTR_MOE | TIM_BDTR_AOE;
+	M->Timer.TIMx->EGR = TIM_EGR_UG;
+	M->Timer.TIMx->CNT = 0;
+	/* CEN after TIM5 is armed so the first step is counted. */
+}
+
+void CalculateMoveTiming(float Vpath)
+{
+	int i;
+	int major;
+	float D;
+	float d;
+	float vmin;
+	uint32_t k;
+
+	major = MovePlan.majorAxis;
+	if ((major < 0) || (MovePlan.majorPulses == 0u))
+		return;
+
+	D = 0.0f;
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		d = MovePlan.deltaUnits[i];
+		D += d * d;
+	}
+	if (D <= 0.0f)
+		return;
+	D = fsqrt(D);
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		if (D > 0.0f)
+			Motors[i].unitVector = MovePlan.deltaUnits[i] / D;
+		else
+			Motors[i].unitVector = 0.0f;
+	}
+
+	if (Vpath <= 0.0f)
+		Vpath = Motors[major].RatesInUPS[RAPID];
+	if (Vpath > Motors[major].RatesInUPS[AXIS_MAX])
+		Vpath = Motors[major].RatesInUPS[AXIS_MAX];
+	vmin = Motors[major].RatesInUPS[AXIS_MIN];
+	if (vmin <= 0.0f)
+		vmin = 0.1f;
+	if (vmin >= Vpath)
+		vmin = Vpath * 0.05f;
+	if (vmin <= 0.0f)
+		vmin = 0.01f;
+
+	k = MovePlan.ticksPerMajorPulse;
+	if (k == 0u)
+		k = TIM1_OVERSAMPLE_MIN;
+	MovePlan.pathD = D;
+	MovePlan.pathV = Vpath;
+	MovePlan.pscCruise = psc_from_v(Vpath, D, MovePlan.majorPulses, k);
+	MovePlan.pscStart = psc_from_v(vmin, D, MovePlan.majorPulses, k);
+	if (MovePlan.pscStart < MovePlan.pscCruise)
+		MovePlan.pscStart = MovePlan.pscCruise;
+	build_vel_lut(MovePlan.pscStart, MovePlan.pscCruise);
+	moveVStart = vmin;
+	moveVCruise = Vpath;
+	moveAccel = Motors[major].AccelerationConstant;
+	if (moveAccel <= 0.0f)
+		moveAccel = 500.0f;
+	MovePlan.pathAccel = moveAccel;
+}
+
+void StartCoordinatedMove(float Vpath)
+{
+	int i;
+
+	if (movePhase != MOVE_IDLE)
+		return;
+	CalculateMoveTiming(Vpath);
+	if ((MovePlan.majorAxis < 0) || (MovePlan.majorPulses == 0u))
+		return;
+
+	lutIdx = 0;
+	MovePlan.decelStartCount = 0;
+	trgoTickResid = 0;
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+		pulseTickResid[i] = 0;
+
+	apply_tim1_psc(velLutPsc[0]);
+	TIM1->ARR = TIM1_ARR_VAL;
+	TIM1->EGR = TIM_EGR_UG;
+	TIM1->CNT = 0;
+	TIM1->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
+
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+		load_slave_for_move(i);
+	if (!arm_tim5_major_counter())
+		return;
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		if ((Motors[i].Timer.TIMx != 0) && (Motors[i].PULSES_IN_MOVE > 0))
+			Motors[i].Timer.TIMx->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
+	}
+
+	movePhase = MOVE_ACCEL;
+#if !defined(STM32H743xx)
+	/* TIM5 ITR0 = TIM2. If Z is idle, still run TIM2 as TIM1 ITR0 ARR=1 TRGO tap. */
+	if (Motors[M_Z].PULSES_IN_MOVE <= 0)
+	{
+		rcc_enable_tim(TIM2);
+		TIM2->SMCR = 7u;
+		TIM2->PSC = 0;
+		TIM2->ARR = TIM1_ARR_VAL;
+		TIM2->CCR1 = 1u;
+		TIM2->CR2 = (2u << 4);
+		axis_ch1_mode(TIM2, 4u, 0);
+		TIM2->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
+	}
+#endif
+	TIM5->SR = (uint32_t)~TIM_SR_UIF;
+	TIM5->DIER = TIM_DIER_UIE;
+}
+
+static void account_pulses_1ms(void)
+{
+	int i;
+	uint32_t remain;
+	uint32_t done;
+	uint32_t majorPulses;
+	uint32_t pAbs;
+	uint32_t want;
+	uint32_t have;
+	uint32_t np;
+	MotorStructure *M;
+
+	majorPulses = MovePlan.majorPulses;
+	if (majorPulses == 0u)
+		return;
+
+	if ((TIM5->CR1 & TIM_CR1_CEN) == 0)
+		remain = 0;
+#if defined(STM32H743xx)
+	else
+		remain = (TIM5->CNT + 2u) / 2u; /* N*2 TIM1 TRGOs */
+#else
+	else
+		remain = TIM5->CNT + 1u; /* F407 TIM5 ITR0=TIM2, one tick per step */
+#endif
+	if (remain > majorPulses)
+		remain = majorPulses;
+	MovePlan.pulsesLeft = remain;
+	done = majorPulses - remain;
+
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		M = &Motors[i];
+		pAbs = (uint32_t)M->PULSES_IN_MOVE;
+		if (pAbs == 0u)
+			continue;
+		if (i == MovePlan.majorAxis)
+			want = done;
+		else
+			want = (uint32_t)(((uint64_t)done * (uint64_t)pAbs) / (uint64_t)majorPulses);
+		if (want > pAbs)
+			want = pAbs;
+		have = (uint32_t)(M->PULSES_IN_MOVE - M->PULSES_TO_GO);
+		if (want <= have)
+			continue;
+		np = want - have;
+		M->PULSES_TO_GO = (int32_t)(pAbs - want);
+		M->POSITION += M->DIRECTION * (int32_t)np;
+	}
+}
+
+void MotionService_1kHz(void)
+{
+	uint32_t done;
+	uint32_t remain;
+	float vspan;
+	float di;
+	uint32_t step;
+	int i;
+	int any;
+
+	if (movePhase == MOVE_IDLE)
+		return;
+
+	account_pulses_1ms();
+
+	any = 0;
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		if (Motors[i].PULSES_TO_GO > 0)
+			any = 1;
+	}
+	if (!any)
+	{
+		motion_stop();
+		return;
+	}
+
+	if (DominantAxisPtr == 0)
+		return;
+	done = (uint32_t)(DominantAxisPtr->PULSES_IN_MOVE - DominantAxisPtr->PULSES_TO_GO);
+	remain = (uint32_t)DominantAxisPtr->PULSES_TO_GO;
+
+	vspan = moveVCruise - moveVStart;
+	if (vspan < 0.01f)
+		vspan = 0.01f;
+	di = ((float)(VEL_LUT_N - 1u) * moveAccel * 0.001f) / vspan;
+	step = (uint32_t)(di + 0.5f);
+	if (step == 0u)
+		step = 1u;
+
+	if (movePhase == MOVE_ACCEL)
+	{
+		if (remain <= done)
+		{
+			movePhase = MOVE_DECEL;
+		}
+		else
+		{
+			lutIdx += step;
+			if (lutIdx >= (VEL_LUT_N - 1u))
+			{
+				lutIdx = VEL_LUT_N - 1u;
+				MovePlan.decelStartCount = done;
+				movePhase = MOVE_CRUISE;
+			}
+		}
+	}
+	if (movePhase == MOVE_CRUISE)
+	{
+		if (remain <= MovePlan.decelStartCount)
+			movePhase = MOVE_DECEL;
+	}
+	if (movePhase == MOVE_DECEL)
+	{
+		if (lutIdx > step)
+			lutIdx -= step;
+		else
+			lutIdx = 0;
+	}
+
+	apply_tim1_psc(velLutPsc[lutIdx]);
+	ApplyMovePeriodDither();
+}
+
 void loadMotorTimer(MotorStructure *M) { (void)M; }
 void StartMove(void) { }
 void setupLatheModeToRun(MotorStructure *M, float s, direction_t d)
@@ -294,10 +1189,10 @@ void InitializeMotorParameters(void)
 		Motors[i].Axis = (uint32_t)i;
 		Motors[i].AxisLabel = labels[i];
 		Motors[i].AxisType = LINEAR;
-		Motors[i].MotorInstalled = (boolean)(i <= (int)M_Z);
+		Motors[i].MotorInstalled = TRUE;
 		Motors[i].DIRECTION = 1;
-		Motors[i].PulsesPerUnit = 80.0f;
-		Motors[i].UnitsPerPulse = 1.0f / 80.0f;
+		Motors[i].PulsesPerUnit = 100.0f;
+		Motors[i].UnitsPerPulse = 1.0f / 100.0f;
 		Motors[i].MaximumTravelInUnits = 300.0f;
 		Motors[i].RatesInUPS[AXIS_MIN] = 0.1f;
 		Motors[i].RatesInUPS[AXIS_MAX] = 500.0f;
@@ -312,5 +1207,7 @@ void InitializeMotorParameters(void)
 		_movingAxesPtrs[i] = 0;
 	}
 
+	BindMotorTimers();
+	InitMotionTimers();
 	motionQ_init();
 }

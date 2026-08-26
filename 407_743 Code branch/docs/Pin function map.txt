@@ -1,0 +1,181 @@
+ROBO_GROK_CORE — PIN FUNCTION MAP
+STM32F407VGT6 and STM32H743VGT6  (same pins unless AF column differs)
+================================================================================
+CONFIRMED 2026-08-26. TIM5 = MajorAxisShadowCounter (32-bit), not a motor.
+Homing not coded. Motion / HSS / CAN / SPI2 not pinInited.
+
+Each Motors[] axis has Timer { Role, TIMx, Ch1, Ch2, Home1, Home2 }.
+  AXIS_TIMER_DRIVE   CH1/CH2 output to a stepper driver.
+  AXIS_TIMER_MONITOR CH1/CH2 input; jumper from a DRIVE connector to count.
+
+Firmware LIVE: heartbeat, SPI3 LCD, ADC2, USB, USART1, USART2, USART3, TIM6 leftover, SysTick.
+
+  TIM8 PC6/PC7 is AF3 (not AF2). H743 TIM15 PE5/PE6 is AF4 (not AF3).
+  JTAG: Axis 3 PB3 (JTDO) and Axis 4 PB4 (NJTRST). Keep SWD.
+
+
+--------------------------------------------------------------------------------
+1. MASTER CLOCK  TIM1
+--------------------------------------------------------------------------------
+  Pin     Signal        AF    Use
+  PE7     TIM1_ETR      AF1   Slave input from another CPU, or unused
+  PE11    TIM1_CH2      AF1   Velocity clock (out as master, or in as slave)
+  TRGO -> ITR0 gates all axis timers.
+
+  Leave OFF (pins used as GPIO):
+  PE9     TIM1_CH1      HSS1
+  PE8     TIM1_CH1N     Axis 1 Home2
+  PE10    TIM1_CH2N     Axis 1 Home1
+  PE14    TIM1_CH4      Axis 4 Home2
+
+
+--------------------------------------------------------------------------------
+2. SIX AXES
+--------------------------------------------------------------------------------
+  Axis  Timer              STEP      DIR       AF F4 / H7     Counter
+  1     TIM4               PD12      PD13      AF2 / AF2      16-bit up/down
+  2     TIM8               PC6       PC7       AF3 / AF3      16-bit up/down
+  3     TIM2               PA5       PB3       AF1 / AF1      32-bit up/down   PB3 JTDO
+  4     TIM3               PB4       PB5       AF2 / AF2      16-bit up/down   PB4 NJTRST
+  5     F4 TIM9 / H7 TIM15 PE5       PE6       AF3 / AF4      COUNT-UP ONLY
+  6     TIM5               PA0       PA1       AF2 / AF2      32-bit shadow (not PWM)
+
+  TIM5 is MajorAxisShadowCounter: counts major-axis TRGO, remaining = TIM5->CNT.
+  Axis 5 as input counter: TIM9 (F407) and TIM15 (H743) cannot down-count.
+  Net direction is firmware. C (Axis 6) has no STEP generator.
+
+
+--------------------------------------------------------------------------------
+3. HOME SWITCHES  GPIO in, pull-up. Home1 = coarse, Home2 = fine.
+--------------------------------------------------------------------------------
+  Axis   Home1      Home2      Notes
+  1      PE10       PE8        PE10 TIM1_CH2N unused
+  2      PD9        PD10       TIM8 connector
+  3      PB13       PB12
+  4      PB15       PE14       PE14 TIM1_CH4 unused
+  5      PD15       PD14       TIM9/TIM15 connector
+  6      PC5        PB2        TIM5 shadow; PB2 is F407 BOOT1
+
+
+--------------------------------------------------------------------------------
+4. PWM / TACH / HSS
+--------------------------------------------------------------------------------
+  Function          Timer                 Pin    AF F4 / H7
+  Tach / RPM        TIM12 CH1             PB14   AF9 / AF9
+  Laser max 0-5 V   F4 TIM10 / H7 TIM16   PB8    AF3 / AF1
+  Spindle 0-10 V    F4 TIM11 / H7 TIM17   PB9    AF3 / AF1
+  Laser fire gate   TIM13 CH1             PA6    AF9 / AF9
+  HSS2 PWM or GPIO  TIM14 CH1             PA7    AF9 / AF9
+  HSS1 GPIO out     —                     PE9    GPIO     TIM1_CH1 unused
+
+  HSS2 PWM is TIM14 on PA7, not TIM13. TIM13 stays laser gate on PA6.
+
+
+--------------------------------------------------------------------------------
+5. COMM  UART1, UART2, UART3 only. No UART4/5/6.
+--------------------------------------------------------------------------------
+  Com  UART     TX     RX      Baud     Function                 Status
+  0    USB      PA11   PA12    —        TinyUSB CDC              LIVE
+  1    USART1   PB6    PA10    115200   CH340 hardware USB       LIVE
+  2    USART2   PD5    PD6     115200   SC01 operator / SSD      LIVE
+  3    USART3   PB10   PB11    19200    laser power supply       LIVE
+
+  PA9 is LCD RST, not USB VBUS, not USART1_TX.
+
+
+--------------------------------------------------------------------------------
+6. SPI / CAN / ADC
+--------------------------------------------------------------------------------
+  SPI3 LCD (LIVE)   SCK PC10  MOSI PC12  RS PC11  CS PE2  RST PA9
+  SPI2 aux          SCK PD3   MOSI PC3   MISO PC0  CS PD7  RST PC2
+  CAN1  500 kHz     TX  PD1   RX   PD0     F4 CAN1 AF9 / H7 FDCAN1 AF9
+  ADC2 (LIVE)       PA2 HSS1 I-sense   PA3 HSS2 I-sense   PA4 1k RTD
+
+
+--------------------------------------------------------------------------------
+7. SYSTEM
+--------------------------------------------------------------------------------
+  PC13     Heartbeat LED
+  PA13     SWDIO
+  PA14     SWCLK
+  TIM6     leftover 1 MHz / 80 us — do not reassign
+  TIM7     free
+  SysTick  8000 Hz 8/8/8/8 — do not change
+
+
+--------------------------------------------------------------------------------
+8. PIN-BY-PIN
+--------------------------------------------------------------------------------
+  Pin    Function                              AF / mode          Live?
+  PA0    TIM5 shadow / Axis 6  TIM5_CH1        AF2                spec  (not PWM)
+  PA1    TIM5 shadow / Axis 6  TIM5_CH2        AF2                spec
+  PA2    ADC HSS1 current                      analog             LIVE
+  PA3    ADC HSS2 current                      analog             LIVE
+  PA4    ADC 1k RTD                            analog             LIVE
+  PA5    Axis 3 STEP  TIM2_CH1                 AF1                spec
+  PA6    Laser gate   TIM13_CH1                AF9                spec
+  PA7    HSS2 PWM     TIM14_CH1                AF9                spec
+  PA9    LCD RST                               GPIO out           LIVE
+  PA10   USART1 RX                             AF7                LIVE
+  PA11   USB DM                                AF10               LIVE
+  PA12   USB DP                                AF10               LIVE
+  PA13   SWDIO                                 AF0                keep
+  PA14   SWCLK                                 AF0                keep
+
+  PB2    Axis 6 Home2                          GPIO in            spec  (F4 BOOT1)
+  PB3    Axis 3 DIR   TIM2_CH2                 AF1                spec  (JTDO)
+  PB4    Axis 4 STEP  TIM3_CH1                 AF2                spec  (NJTRST)
+  PB5    Axis 4 DIR   TIM3_CH2                 AF2                spec
+  PB6    USART1 TX                             AF7                LIVE
+  PB8    Laser max PWM  TIM10 / TIM16          AF3 / AF1          spec
+  PB9    Spindle PWM    TIM11 / TIM17          AF3 / AF1          spec
+  PB10   USART3 TX                             AF7                LIVE
+  PB11   USART3 RX                             AF7                LIVE
+  PB12   Axis 3 Home2                          GPIO in            spec
+  PB13   Axis 3 Home1                          GPIO in            spec
+  PB14   Tach TIM12_CH1                        AF9                spec
+  PB15   Axis 4 Home1                          GPIO in            spec
+
+  PC0    SPI2 MISO                             AF5                spec
+  PC2    SPI2 RST                              GPIO out           spec
+  PC3    SPI2 MOSI                             AF5                spec
+  PC5    Axis 6 Home1                          GPIO in            spec
+  PC6    Axis 2 STEP  TIM8_CH1                 AF3                spec
+  PC7    Axis 2 DIR   TIM8_CH2                 AF3                spec
+  PC10   SPI3 LCD SCK                          AF6                LIVE
+  PC11   SPI3 LCD RS                           GPIO out           LIVE
+  PC12   SPI3 LCD MOSI                         AF6                LIVE
+  PC13   Heartbeat                             GPIO out           LIVE
+
+  PD0    CAN1 RX                               AF9                spec
+  PD1    CAN1 TX                               AF9                spec
+  PD3    SPI2 SCK                              AF5                spec
+  PD5    USART2 TX                             AF7                LIVE
+  PD6    USART2 RX                             AF7                LIVE
+  PD7    SPI2 CS                               GPIO out           spec
+  PD9    Axis 2 Home1                          GPIO in            spec
+  PD10   Axis 2 Home2                          GPIO in            spec
+  PD12   Axis 1 STEP  TIM4_CH1                 AF2                spec
+  PD13   Axis 1 DIR   TIM4_CH2                 AF2                spec
+  PD14   Axis 5 Home2                          GPIO in            spec
+  PD15   Axis 5 Home1                          GPIO in            spec
+
+  PE2    SPI3 LCD CS                           GPIO out           LIVE
+  PE5    Axis 5 STEP  TIM9 / TIM15             AF3 / AF4          spec
+  PE6    Axis 5 DIR   TIM9 / TIM15             AF3 / AF4          spec
+  PE7    TIM1_ETR                              AF1                spec
+  PE8    Axis 1 Home2                          GPIO in            spec
+  PE9    HSS1                                  GPIO out           spec
+  PE10   Axis 1 Home1                          GPIO in            spec
+  PE11   TIM1_CH2 velocity clock               AF1                spec
+  PE14   Axis 4 Home2                          GPIO in            spec
+
+
+--------------------------------------------------------------------------------
+9. CONSTRAINTS
+--------------------------------------------------------------------------------
+  Do not enable TIM1 CH1 (PE9), CH1N (PE8), CH2N (PE10), or CH4 (PE14).
+  Release JTAG before Axis 3/4 (PB3/PB4); keep SWD on PA13/PA14.
+  Axis 5 input-counter path is count-up only on both MCUs (TIM9 / TIM15).
+  TIM5 is the 32-bit MajorAxisShadowCounter (remaining = TIM5->CNT).
+  TIM6 leftover and SysTick 8000 Hz stay as-is.

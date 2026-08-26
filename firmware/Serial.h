@@ -80,7 +80,12 @@ typedef enum {
 #define LAST_RX_LINE_SIZE         40
 #define COMMAND_QUEUE_SIZE        16u
 
+#define GCODE_PRESENT_A  (1u << 0)
+#define GCODE_PRESENT_B  (1u << 1)
+#define GCODE_PRESENT_C  (1u << 2)
+#define GCODE_PRESENT_F  (1u << 5)
 #define GCODE_PRESENT_G  (1u << 6)
+#define GCODE_PRESENT_Q  (1u << 16)
 #define GCODE_PRESENT_M  (1u << 12)
 #define GCODE_PRESENT_S  (1u << 18)
 #define GCODE_PRESENT_T  (1u << 19)
@@ -95,6 +100,11 @@ typedef struct {
 	float X;
 	float Y;
 	float Z;
+	float A;
+	float B;
+	float C;
+	float F;
+	float Q;
 	float S;
 	float T;
 } GCodeCommand;
@@ -162,10 +172,13 @@ typedef struct {
 	uint32_t uart_rcc;
 	uint32_t Pin_Tx;
 	uint32_t Pin_Rx;
-	uint32_t Port;
+	uint32_t Port;                /* TX port */
 	uint32_t Afunction;
 	volatile uint32_t *gpio_aphb;
 	uint32_t gpio_rcc;
+	uint32_t Port_Rx;
+	volatile uint32_t *gpio_rx_aphb;
+	uint32_t gpio_rx_rcc;
 	volatile uint32_t *dma_aphb;
 	uint32_t dma_rcc;
 	uint8_t dma_channel;          /* F4 CHSEL, H7 DMAMUX request ID */
@@ -214,6 +227,11 @@ extern char ParseArgM[MAX_CHARS_FOR_PARAMETER];
 extern char ParseArgX[MAX_CHARS_FOR_PARAMETER];
 extern char ParseArgY[MAX_CHARS_FOR_PARAMETER];
 extern char ParseArgZ[MAX_CHARS_FOR_PARAMETER];
+extern char ParseArgA[MAX_CHARS_FOR_PARAMETER];
+extern char ParseArgB[MAX_CHARS_FOR_PARAMETER];
+extern char ParseArgC[MAX_CHARS_FOR_PARAMETER];
+extern char ParseArgF[MAX_CHARS_FOR_PARAMETER];
+extern char ParseArgQ[MAX_CHARS_FOR_PARAMETER];
 extern char ParseArgS[MAX_CHARS_FOR_PARAMETER];
 extern char ParseArgT[MAX_CHARS_FOR_PARAMETER];
 extern float ParseValG;
@@ -221,6 +239,11 @@ extern float ParseValM;
 extern float ParseValX;
 extern float ParseValY;
 extern float ParseValZ;
+extern float ParseValA;
+extern float ParseValB;
+extern float ParseValC;
+extern float ParseValF;
+extern float ParseValQ;
 extern float ParseValS;
 extern float ParseValT;
 extern GCodeCommand WorkingCommand;
