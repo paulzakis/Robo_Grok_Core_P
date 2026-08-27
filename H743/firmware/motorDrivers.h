@@ -462,9 +462,9 @@ extern int Tim1IsSlave; /* 0 = PE11 drives net, 1 = PE11 Hi-Z, PE7 ETR */
 extern int32_t Lptim1Cnt;  /* Axis 1 encoder pos (LPTIM1 IN1/IN2), unwrapped */
 extern uint32_t Lptim2Cnt; /* major shadow LPTIM2 (latched at move end) */
 extern uint32_t Axis1DirPin; /* GPIOB IDR PB7, refreshed 1 kHz */
-extern uint32_t Tim5Raw;   /* TIM5->CNT hardware pulse count */
-extern uint32_t Tim5Smcr;
-extern uint32_t Pa0Pin;    /* GPIOA IDR PA0 */
+extern uint32_t Tim2Raw;   /* TIM2->CNT hardware pulse count */
+extern uint32_t Tim2Smcr;
+extern uint32_t Pa5Pin;    /* GPIOA IDR PA5 STEP-in */
 extern uint32_t Tim4Cnt;   /* TIM4->CNT, intra-step PWM count not pulse count */
 extern uint32_t DiagMptg;
 extern int32_t MoveTargetPos[MAX_NUMBER_OF_MOTORS];

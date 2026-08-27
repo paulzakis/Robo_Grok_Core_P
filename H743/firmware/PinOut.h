@@ -204,7 +204,7 @@ typedef union {
 #define PIN_LPTIM2_IN1_PB10 (PIN_PORT_B | PIN_NUM_10 | PIN_AF_LPTIM2) /* net PE11-PE7-PB10 */
 #define PIN_LPTIM2_IN2_PD11 (PIN_PORT_D | PIN_NUM_11 | PIN_AF_LPTIM2)
 
-/* Motion map: all six axes TIM1 ITR0. Axis 1 TIM4 on PB6/PB7.
+/* Motion map: all six axes TIM1 ITR0. G-code X = TIM15 PE5/PE6 (axis 6).
    One jumper net: PE11, PE7, PB10. Master: PE11 drives. Slave: PE11 Hi-Z. */
 #define PIN_TIM1_ETR_PE7      (PIN_PORT_E | PIN_NUM_07 | PIN_AF_TIM1)
 #define PIN_TIM1_ETR_PE7_IN   (PIN_PORT_E | PIN_NUM_07 | INPUT_FLOATING) /* master: do not fight PE11 */

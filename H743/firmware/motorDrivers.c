@@ -19,9 +19,9 @@ int Tim1IsSlave = TIM1_SYNC_MASTER;
 int32_t Lptim1Cnt = 0;
 uint32_t Lptim2Cnt = 0;
 uint32_t Axis1DirPin = 0;
-uint32_t Tim5Raw = 0;
-uint32_t Tim5Smcr = 0;
-uint32_t Pa0Pin = 0;
+uint32_t Tim2Raw = 0;
+uint32_t Tim2Smcr = 0;
+uint32_t Pa5Pin = 0;
 uint32_t Tim4Cnt = 0;
 uint32_t DiagMptg = 0;
 int32_t MoveTargetPos[MAX_NUMBER_OF_MOTORS];
@@ -186,14 +186,15 @@ typedef struct {
 	axisMode_t mode;
 } MotorTimerMapEntry;
 
-/* CH1 = STEP, CH2 = DIR GPIO. ITR0 = TIM1. LPTIM2 shadows the PE11-PE7-PB10 net. */
+/* CH1 = STEP, CH2 = DIR GPIO. ITR0 = TIM1. LPTIM2 shadows the PE11-PE7-PB10 net.
+   G-code X is physical axis 6: TIM15 PE5/PE6, homes PC5/PB2 (count-up only). */
 static const MotorTimerMapEntry MotorTimerMap[MAX_NUMBER_OF_MOTORS] = {
-	{ TIM4,      PIN_AXIS1_STEP_PB6,  PIN_AXIS1_DIR_PB7,  PIN_AXIS1_HOME1_PE12, PIN_AXIS1_HOME2_PE13,  0, MtrDriver },
-	{ TIM5,      PIN_AXIS2_STEP_PA0,  PIN_AXIS2_DIR_PA1,  PIN_AXIS2_HOME1_PC5,  PIN_AXIS2_HOME2_PB2,  0, PulseCounter },
-	{ TIM2,      PIN_AXIS3_STEP_PA5,  PIN_AXIS3_DIR_PB3,  PIN_AXIS3_HOME1_PB13, PIN_AXIS3_HOME2_PB12, 0, MtrDriver },
+	{ AXIS6_TIM, PIN_AXIS6_STEP_PE5,  PIN_AXIS6_DIR_PE6,  PIN_AXIS2_HOME1_PC5,  PIN_AXIS2_HOME2_PB2,  1, MtrDriver },
+	{ TIM5,      PIN_AXIS2_STEP_PA0,  PIN_AXIS2_DIR_PA1,  PIN_AXIS1_HOME1_PE12, PIN_AXIS1_HOME2_PE13,  0, MtrDriver },
+	{ TIM2,      PIN_AXIS3_STEP_PA5,  PIN_AXIS3_DIR_PB3,  PIN_AXIS3_HOME1_PB13, PIN_AXIS3_HOME2_PB12, 0, PulseCounter },
 	{ TIM3,      PIN_AXIS4_STEP_PB4,  PIN_AXIS4_DIR_PB5,  PIN_AXIS4_HOME1_PB15, PIN_AXIS4_HOME2_PE14, 0, MtrDriver },
 	{ TIM8,      PIN_AXIS5_STEP_PC6,  PIN_AXIS5_DIR_PC7,  PIN_AXIS5_HOME1_PD9,  PIN_AXIS5_HOME2_PD10, 0, MtrDriver },
-	{ AXIS6_TIM, PIN_AXIS6_STEP_PE5,  PIN_AXIS6_DIR_PE6,  PIN_AXIS6_HOME1_PD15, PIN_AXIS6_HOME2_PD14, 1, MtrDriver },
+	{ TIM4,      PIN_AXIS1_STEP_PB6,  PIN_AXIS1_DIR_PB7,  PIN_AXIS6_HOME1_PD15, PIN_AXIS6_HOME2_PD14, 0, MtrDriver },
 };
 
 static void BindOneMotorTimer(MotorStructure *M, const MotorTimerMapEntry *map)
@@ -757,7 +758,8 @@ static void init_pulse_counter_axis(int i)
 	t->CNT = 0;
 	/* CH1 = TI1 input. Ext clk mode 1, TS=TI1FP1 (0x57). SMS=000 + CEN = 200 MHz. */
 	t->CCMR1 = TIM_CCMR1_CC1S_0 | TIM_CCMR1_CC2S_0;
-	t->CCER = TIM_CCER_CC1E;
+	/* Oneshot: idle low, pulse high. Count falling (return to idle). */
+	t->CCER = TIM_CCER_CC1E | TIM_CCER_CC1P;
 	t->SMCR = TIM_SMCR_SMS_0 | TIM_SMCR_SMS_1 | TIM_SMCR_SMS_2 |
 		TIM_SMCR_TS_0 | TIM_SMCR_TS_2;
 	t->EGR = TIM_EGR_UG;
@@ -766,7 +768,53 @@ static void init_pulse_counter_axis(int i)
 	t->SR = 0;
 	t->CNT = 0;
 	t->CR1 = TIM_CR1_CEN;
-	pulseCntLast[i] = 0;
+	pulseCntLast[i] = t->CNT;
+}
+
+/* Ext-clk-1 only counts. CR1 DIR makes CNT up or down from the DIR pin (no IRQ). */
+static void pulse_counter_apply_dir(void)
+{
+	int i;
+	MotorStructure *M;
+	TIM_TypeDef *t;
+	uint32_t cr1;
+
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		M = &Motors[i];
+		t = M->Timer.TIMx;
+		if ((M->MODE != PulseCounter) || (t == 0))
+			continue;
+		cr1 = t->CR1;
+		if (pinRead(M->Timer.Ch2) != 0u)
+			cr1 &= ~TIM_CR1_DIR;
+		else
+			cr1 |= TIM_CR1_DIR;
+		t->CR1 = cr1;
+	}
+}
+
+static void pulse_counter_hw_zero(int i)
+{
+	MotorStructure *M = &Motors[i];
+	TIM_TypeDef *t;
+
+	if ((i < 0) || (i >= (int)MAX_NUMBER_OF_MOTORS))
+		return;
+	M = &Motors[i];
+	t = M->Timer.TIMx;
+	if ((M->MODE != PulseCounter) || (t == 0))
+		return;
+	t->CR1 = 0;
+	t->CNT = 0;
+	t->EGR = TIM_EGR_UG;
+	t->SMCR = TIM_SMCR_SMS_0 | TIM_SMCR_SMS_1 | TIM_SMCR_SMS_2 |
+		TIM_SMCR_TS_0 | TIM_SMCR_TS_2;
+	t->CNT = 0;
+	t->SR = 0;
+	t->CR1 = TIM_CR1_CEN;
+	pulse_counter_apply_dir();
+	pulseCntLast[i] = t->CNT;
 }
 
 static void init_drive_axis(int i)
@@ -873,7 +921,7 @@ static uint32_t lptim1_cnt(void)
 	return a & 0xFFFFu;
 }
 
-/* Axis 1 shadow: count STEP on IN1=PD12, sign from PB7. ENC off (DIR
+/* Axis 1 (G-code X / TIM15 PE5) shadow: IN1=PD12 STEP, sign from X DIR. ENC off (DIR
    edges were phantom counts). CKSEL off: async external clock eats the
    first ~3–5 IN1 edges to sync, so G28 then G0 X52 read 5195 not 5200.
    COUNTMODE=1 samples IN1 with the kernel clock so COUNTRST and the
@@ -935,11 +983,8 @@ void AxisZeroPosition(int axis)
 	M->HasBeenHomed = TRUE;
 	if (axis == (int)M_X)
 		lptim1_arm_zero();
-	if ((M->MODE == PulseCounter) && (M->Timer.TIMx != 0))
-	{
-		M->Timer.TIMx->CNT = 0;
-		pulseCntLast[axis] = 0;
-	}
+	if (M->MODE == PulseCounter)
+		pulse_counter_hw_zero(axis);
 }
 
 static void init_lptim2_counter(void)
@@ -1347,6 +1392,7 @@ void StartCoordinatedMove(float Vpath)
 	}
 	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 		load_slave_for_move(i);
+	pulse_counter_apply_dir();
 	if (!arm_lptim2_major_counter())
 		return;
 	lptim1_pos_at_start = Lptim1Cnt;
@@ -1448,7 +1494,7 @@ void MotionService_1kHz(void)
 		lptim1_last = c;
 		if (d != 0u)
 		{
-			if (pinRead(PIN_AXIS1_DIR_PB7) != 0u)
+			if (pinRead(Motors[M_X].Timer.Ch2) != 0u)
 				Lptim1Cnt += (int32_t)d;
 			else
 				Lptim1Cnt -= (int32_t)d;
@@ -1457,31 +1503,23 @@ void MotionService_1kHz(void)
 	{
 		int ai;
 		MotorStructure *PM;
-		uint32_t c;
-		uint32_t d;
-		uint32_t mask;
+		TIM_TypeDef *t;
 
+		pulse_counter_apply_dir();
 		for (ai = 0; ai < (int)MAX_NUMBER_OF_MOTORS; ai++)
 		{
 			PM = &Motors[ai];
-			if ((PM->MODE != PulseCounter) || (PM->Timer.TIMx == 0))
+			t = PM->Timer.TIMx;
+			if ((PM->MODE != PulseCounter) || (t == 0))
 				continue;
-			mask = ((PM->Timer.TIMx == TIM2) || (PM->Timer.TIMx == TIM5)) ?
-				0xFFFFFFFFu : 0xFFFFu;
-			c = PM->Timer.TIMx->CNT & mask;
-			d = (c - pulseCntLast[ai]) & mask;
-			pulseCntLast[ai] = c;
-			if (d != 0u)
-			{
-				if (pinRead(PM->Timer.Ch2) != 0u)
-					PM->POSITION += (int32_t)d;
-				else
-					PM->POSITION -= (int32_t)d;
-			}
+			if ((t == TIM2) || (t == TIM5))
+				PM->POSITION = (int32_t)t->CNT;
+			else
+				PM->POSITION = (int32_t)(int16_t)(t->CNT & 0xFFFFu);
 		}
-		Tim5Raw = TIM5->CNT;
-		Tim5Smcr = TIM5->SMCR;
-		Pa0Pin = pinRead(PIN_AXIS2_STEP_PA0);
+		Tim2Raw = TIM2->CNT;
+		Tim2Smcr = TIM2->SMCR;
+		Pa5Pin = pinRead(PIN_AXIS3_STEP_PA5);
 	}
 	if ((LPTIM2->CR & LPTIM_CR_ENABLE) != 0)
 	{
@@ -1490,11 +1528,11 @@ void MotionService_1kHz(void)
 			k = TIM1_TICKS_PER_MAJOR;
 		Lptim2Cnt = lptim2_total() / k;
 	}
-	if ((Motors[M_X].Timer.TIMx != 0) && (Motors[M_X].Timer.TIMx == TIM4))
+	if (Motors[M_X].Timer.TIMx != 0)
 		Tim4Cnt = Motors[M_X].Timer.TIMx->CNT;
 	else
-		Tim4Cnt = TIM4->CNT;
-	Axis1DirPin = pinRead(PIN_AXIS1_DIR_PB7);
+		Tim4Cnt = 0;
+	Axis1DirPin = pinRead(Motors[M_X].Timer.Ch2);
 	{
 		{
 			uint32_t k = MovePlan.ticksPerMajorPulse;
