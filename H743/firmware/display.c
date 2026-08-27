@@ -18,7 +18,7 @@
 #include "colortables.h"
 #include "LcdDefinitions.h"
 
-int DisplayIndex = 0; /* home page now includes parse G/X/Y/Z */
+int DisplayIndex = 6; /* boot on PULSE page (LPTIM / X..C) */
 uint32_t XmitDiagDisplay = 1u;
 uint32_t UpdateDiagLcdFlag = 1u; /* Com[2] 0x0B toggles remote LCD TX */
 char ssdDiagLCDLines[LCD_LINE_MAX_NUMBER][LCD_LINE_TEXT_LEN];
@@ -59,8 +59,13 @@ static void Format_Int32(uint8_t row, void *info, uint16_t *colorTable)
 	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
 	char strTempVal[40];
 	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
-	sprintf(strTempVal, "%d ", (int)(*((uint32_t *)varInfo->VariablePointer)));
-	DrawString(VALUE_POS, PADDING, strTempVal, colorTable[varInfo->Color_2]);
+	sprintf(strTempVal, "%d ", (int)(*((int32_t *)varInfo->VariablePointer)));
+	{
+		uint16_t vx = VALUE_POS;
+		if (varInfo->Label[8] != 0)
+			vx = 148;
+		DrawString(vx, PADDING, strTempVal, colorTable[varInfo->Color_2]);
+	}
 	StoreDiagLine(row, varInfo->Label, strTempVal);
 }
 
@@ -139,7 +144,8 @@ static void Format_MotorStatus(uint8_t row, void *info, uint16_t *colorTable)
 	if (ax >= (uint32_t)MAX_NUMBER_OF_MOTORS)
 		ax = 0;
 	M = &Motors[ax];
-	snprintf(strTempVal, sizeof(strTempVal), "p%ld d%ld t%lu r%lu",
+	snprintf(strTempVal, sizeof(strTempVal), "%s p%ld d%ld t%lu r%lu",
+		(M->MODE == PulseCounter) ? "Cnt" : "Drv",
 		(long)M->PULSES_IN_MOVE, (long)M->DIRECTION,
 		(unsigned long)M->MasterTicksPerStep,
 		(unsigned long)M->Plus1StepCount);
@@ -148,14 +154,93 @@ static void Format_MotorStatus(uint8_t row, void *info, uint16_t *colorTable)
 	StoreDiagLine(row, varInfo->Label, strTempVal);
 }
 
+static void Format_MajorDiag(uint8_t row, void *info, uint16_t *colorTable)
+{
+	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
+	char strTempVal[40];
+	char ax = 'X';
+	int i = MovePlan.majorAxis;
+
+	if ((i >= 0) && (i < (int)MAX_NUMBER_OF_MOTORS))
+		ax = getAxisLabel(i);
+	snprintf(strTempVal, sizeof(strTempVal), "%c  M_PTG %lu",
+		ax, (unsigned long)DiagMptg);
+	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
+	DrawString(VALUE_POS - 20, PADDING, strTempVal, colorTable[varInfo->Color_2]);
+	StoreDiagLine(row, varInfo->Label, strTempVal);
+}
+
+static void Format_ShadX(uint8_t row, void *info, uint16_t *colorTable)
+{
+	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
+	char strTempVal[40];
+
+	snprintf(strTempVal, sizeof(strTempVal), "L1 %lu  T4 %lu",
+		(unsigned long)Lptim1Cnt, (unsigned long)Tim4Cnt);
+	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
+	DrawString(VALUE_POS - 20, PADDING, strTempVal, colorTable[varInfo->Color_2]);
+	StoreDiagLine(row, varInfo->Label, strTempVal);
+}
+
+#define COL_LOC  36
+#define COL_TGT  110
+#define COL_DLT  178
+
+static void Format_ColHdr(uint8_t row, void *info, uint16_t *colorTable)
+{
+	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
+
+	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
+	DrawString(COL_LOC, PADDING, "LOC", colorTable[varInfo->Color_2]);
+	DrawString(COL_TGT, PADDING, "TGT", colorTable[varInfo->Color_2]);
+	DrawString(COL_DLT, PADDING, "DLT", colorTable[varInfo->Color_2]);
+	StoreDiagLine(row, "Ax", "LOC TGT DLT");
+}
+
+static void Format_AxisLive(uint8_t row, void *info, uint16_t *colorTable)
+{
+	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
+	MotorStructure *M;
+	char sLoc[16];
+	char sTgt[16];
+	char sDlt[16];
+	char strTempVal[52];
+	uint32_t ax;
+	int32_t loc;
+	int32_t tgt;
+	int32_t dlt;
+
+	ax = varInfo->Offset;
+	if (ax >= (uint32_t)MAX_NUMBER_OF_MOTORS)
+		ax = 0;
+	M = &Motors[ax];
+	loc = M->POSITION;
+	dlt = M->PULSES_TO_GO;
+	tgt = MoveTargetPos[ax];
+	if ((dlt == 0) && (M->PULSES_IN_MOVE == 0))
+		tgt = loc;
+	snprintf(sLoc, sizeof(sLoc), "%ld", (long)loc);
+	snprintf(sTgt, sizeof(sTgt), "%ld", (long)tgt);
+	snprintf(sDlt, sizeof(sDlt), "%ld", (long)dlt);
+	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
+	DrawString(COL_LOC, PADDING, sLoc, colorTable[varInfo->Color_2]);
+	DrawString(COL_TGT, PADDING, sTgt, colorTable[varInfo->Color_2]);
+	DrawString(COL_DLT, PADDING, sDlt, colorTable[varInfo->Color_2]);
+	snprintf(strTempVal, sizeof(strTempVal), "%s %s %s", sLoc, sTgt, sDlt);
+	StoreDiagLine(row, varInfo->Label, strTempVal);
+}
+
 static void Format_Title(uint8_t row, void *info, uint16_t *colorTable)
 {
 	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
-	DrawString(30, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
-	DrawHLine(0, 20, LCD_LINESIZE / 2, colorTable[varInfo->Color_2]);
-	DrawHLine((uint16_t)(LCD_WIDTH - 20), LCD_WIDTH - 1, LCD_LINESIZE / 2, colorTable[varInfo->Color_2]);
+	char *title;
+
+	title = varInfo->Label;
+	if (varInfo->VariablePointer > 1u)
+		title = (char *)varInfo->VariablePointer;
+	DrawString(4, PADDING, title, colorTable[varInfo->Color_1]);
 	if ((row < LCD_LINE_MAX_NUMBER) && XmitDiagDisplay)
-		snprintf(ssdDiagLCDLines[row], LCD_LINE_TEXT_LEN, "----   %s ------", varInfo->Label);
+		snprintf(ssdDiagLCDLines[row], LCD_LINE_TEXT_LEN, "----   %s ------", title);
 }
 
 /* Same pattern as ROBO25 Format_MotorStatus: label plus a packed status object. */
@@ -228,6 +313,18 @@ void UpdateScreen(SPI_LCD_HandleTypeDef *LcdHandler, LcdVariableInfo *table)
 				break;
 			case FUNC_MOTOR_STATUS:
 				Format_MotorStatus((uint8_t)row, &table[row], colorTable);
+				break;
+			case FUNC_MAJOR_DIAG:
+				Format_MajorDiag((uint8_t)row, &table[row], colorTable);
+				break;
+			case FUNC_SHAD_X:
+				Format_ShadX((uint8_t)row, &table[row], colorTable);
+				break;
+			case FUNC_AXIS_LIVE:
+				Format_AxisLive((uint8_t)row, &table[row], colorTable);
+				break;
+			case FUNC_COL_HDR:
+				Format_ColHdr((uint8_t)row, &table[row], colorTable);
 				break;
 			default:
 				break;

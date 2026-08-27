@@ -58,6 +58,7 @@ uint32_t CommandsProcessed;
 static GCodeCommand CommandQueue[COMMAND_QUEUE_SIZE];
 uint16_t CommandQueueHead;
 uint16_t CommandQueueTail;
+static float modalMotionG; /* last G0/G1; axis-only lines reuse this */
 
 /* Local G-code number parser. Do not call newlib atof from the SysTick slice. */
 static float ascii_to_float(const char *s)
@@ -195,6 +196,7 @@ void InitGcodeCommandQueue(void)
 	CommandQueueTail = 0;
 	CommandsQueued = 0;
 	CommandsProcessed = 0;
+	modalMotionG = 0.0f; /* G0 */
 	memset(&WorkingCommand, 0, sizeof(WorkingCommand));
 	memset(CommandQueue, 0, sizeof(CommandQueue));
 }
@@ -259,13 +261,46 @@ static int command_queue_try_enqueue(COMPORT *com)
 
 static void processcommand(const GCodeCommand *cmd)
 {
+	int g;
+
 	if (cmd == 0)
 		return;
 	WorkingCommand = *cmd;
 	if (cmd->Present & GCODE_PRESENT_G)
+	{
+		g = (int)cmd->G;
+		if ((g == 0) || (g == 1))
+			modalMotionG = cmd->G;
 		ProcessGcode();
+	}
 	else if (cmd->Present & GCODE_PRESENT_M)
 		ProcessMcode();
+	else if (cmd->Present & GCODE_PRESENT_AXIS)
+	{
+		WorkingCommand.G = modalMotionG;
+		WorkingCommand.Present |= GCODE_PRESENT_G;
+		ProcessGcode();
+	}
+}
+
+static int queued_cmd_needs_motion_idle(const GCodeCommand *cmd)
+{
+	int g;
+
+	if (cmd == 0)
+		return 0;
+	if (cmd->Present & GCODE_PRESENT_G)
+	{
+		g = (int)cmd->G;
+		if ((g == 0) || (g == 1) || (g == 28))
+			return 1;
+		return 0;
+	}
+	if (cmd->Present & GCODE_PRESENT_M)
+		return 0;
+	if (cmd->Present & GCODE_PRESENT_AXIS)
+		return 1;
+	return 0;
 }
 
 void ProcessCommandQueue(void)
@@ -275,6 +310,8 @@ void ProcessCommandQueue(void)
 	if (CommandQueueHead == CommandQueueTail)
 		return;
 	cmd = CommandQueue[CommandQueueTail];
+	if (MotionIsBusy() && queued_cmd_needs_motion_idle(&cmd))
+		return;
 	CommandQueueTail = (uint16_t)((CommandQueueTail + 1u) & (COMMAND_QUEUE_SIZE - 1u));
 	CommandsProcessed++;
 	processcommand(&cmd);

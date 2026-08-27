@@ -81,6 +81,8 @@ extern volatile uint32_t milliseconds;
 extern uint8_t  heartbeatState;
 extern uint8_t  heartbeatCount;
 extern uint32_t HeartBeat;
+extern uint32_t MY_CAN_ADDRESS; /* PE0 b0, PA8 b1, PE4 b2, PE3 b3; PU, 1=high */
+extern char HeartBeatString[40]; /* "RGC_001   My_Can_Address n" */
 extern int _heartbeatRateControl;
 extern pinType HEARTBEAT_PIN;
 

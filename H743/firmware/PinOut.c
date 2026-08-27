@@ -107,8 +107,13 @@ void pinInitAll(void)
 	pinInit(SPI3_LCD_RST);
 	pinInit(SPI3_LCD_SCK);
 	pinInit(SPI3_LCD_MOSI);
-	/* Motion / home / HSS / CAN / SPI2 macros are not inited here.
-	   Homes recorded, not inited. Axis 1 Home1 is PE10. */
+	pinInit(PIN_CAN_ADDR0_PE0);
+	pinInit(PIN_CAN_ADDR1_PA8);
+	pinInit(PIN_CAN_ADDR2_PE4);
+	pinInit(PIN_CAN_ADDR3_PE3);
+	pinInit(PIN_SAFETY_IN_PE15);
+	/* Motion / home / HSS / CAN / SPI2 macros: homes bound, not inited.
+	   Axis 1 Home1/Home2 = PE12/PE13. LCD RST is PA15 (JTDI as GPIO). */
 }
 
 void pinClear(pinType pin)

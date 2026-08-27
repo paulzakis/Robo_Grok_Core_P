@@ -92,6 +92,8 @@ typedef enum {
 #define GCODE_PRESENT_X  (1u << 23)
 #define GCODE_PRESENT_Y  (1u << 24)
 #define GCODE_PRESENT_Z  (1u << 25)
+#define GCODE_PRESENT_AXIS (GCODE_PRESENT_X | GCODE_PRESENT_Y | GCODE_PRESENT_Z | \
+	GCODE_PRESENT_A | GCODE_PRESENT_B | GCODE_PRESENT_C)
 
 typedef struct {
 	uint32_t Present;

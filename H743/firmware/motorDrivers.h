@@ -33,8 +33,9 @@
 #define MOTIONQ_FIRST_ENTRY_AGE_TIME_MS 50
 #define MOTIONQ_WAIT_FOR_MOTOR_EN_TIME_MS 500
 #define MOTIONQ_ENTIRES_TO_START_PROCESSING 4
-/* TIM1 TRGO ticks per major-axis step (10-100x oversampling). Slaves divide this. */
-#define MASTER_TICKS_PER_MAJOR_PULSE  32u
+/* TIM1 TRGO ticks per major-axis step. Was 2; 100x gives 200 so slave T/T+1 is fine. */
+#define TIM1_TICKS_PER_MAJOR          200u
+#define MASTER_TICKS_PER_MAJOR_PULSE  TIM1_TICKS_PER_MAJOR
 #define TIM1_OVERSAMPLE_MIN           10u
 #define TIM1_OVERSAMPLE_MAX           100u
 /* Cruise TRGO target until TIM1 is programmed. Major PPS * K must fit this. */
@@ -170,6 +171,12 @@ typedef enum {
 	AXIS_TIMER_MONITOR = 1
 } axisTimerRole_t;
 
+/* Axis MODE: drive a motor, or count STEP/DIR from another axis. */
+typedef enum {
+	MtrDriver = 0,
+	PulseCounter = 1
+} axisMode_t;
+
 typedef struct {
 	axisTimerRole_t Role;
 	boolean         CountUpOnly;
@@ -192,6 +199,7 @@ typedef struct MotorStructure {
 	boolean axisSelfHomingInProgress;
 	canMotorState_t canMotors[MAX_NUM_CAN_MOTORS_PER_AXIS];
 	boolean MotorInstalled;
+	int32_t MODE; /* MtrDriver=0, PulseCounter=1 */
 	boolean SendStepViaCanbus;
 	boolean SubstituteAxisArgWithArgE;
 	int32_t POSITION;
@@ -451,7 +459,17 @@ void InitMotionTimers(void);
 #define TIM1_SYNC_MASTER  0
 #define TIM1_SYNC_SLAVE   1
 extern int Tim1IsSlave; /* 0 = PE11 drives net, 1 = PE11 Hi-Z, PE7 ETR */
+extern int32_t Lptim1Cnt;  /* Axis 1 encoder pos (LPTIM1 IN1/IN2), unwrapped */
+extern uint32_t Lptim2Cnt; /* major shadow LPTIM2 (latched at move end) */
+extern uint32_t Axis1DirPin; /* GPIOB IDR PB7, refreshed 1 kHz */
+extern uint32_t Tim5Raw;   /* TIM5->CNT hardware pulse count */
+extern uint32_t Tim5Smcr;
+extern uint32_t Pa0Pin;    /* GPIOA IDR PA0 */
+extern uint32_t Tim4Cnt;   /* TIM4->CNT, intra-step PWM count not pulse count */
+extern uint32_t DiagMptg;
+extern int32_t MoveTargetPos[MAX_NUMBER_OF_MOTORS];
 void SetTim1SyncRole(int slave);
+void AxisZeroPosition(int axis);
 void StartCoordinatedMove(float Vpath);
 void MotionService_1kHz(void);
 boolean MotionIsBusy(void);

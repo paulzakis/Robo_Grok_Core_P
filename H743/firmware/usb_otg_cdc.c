@@ -11,6 +11,7 @@
 //
 ////////////////////////////////////////////////////////////////////////////////
 
+#include <stdio.h>
 #include "Main.h"
 #include "usb_otg_cdc.h"
 #include "tusb.h"
@@ -122,7 +123,7 @@ void InitUsbCdc(void)
 	NVIC_SetPriority(OTG_FS_IRQn, 5u);
 	tud_init(BOARD_TUD_RHPORT);
 #if defined(STM32H743xx)
-	/* PA9 is LCD RST, not OTG_FS_VBUS. Disable analog VBUS detect and
+	/* PA9 is USART1 TX, not OTG_FS_VBUS. Disable analog VBUS detect and
 	   force B-session / VBUS-valid. Cube waits after FDMOD. */
 	USB_OTG_FS->GCCFG &= ~USB_OTG_GCCFG_VBDEN;
 	USB_OTG_FS->GOTGCTL |= USB_OTG_GOTGCTL_BVALOEN | USB_OTG_GOTGCTL_BVALOVAL
@@ -214,7 +215,11 @@ void PingUsb(void)
 		return;
 	if (UsbCdcConfigured == 0u)
 		return;
-	AddSerialStringToBuffer(&Com[COM_USB].TxBuffer, "Test\n");
+	{
+		char line[24];
+		sprintf(line, "Test A%u\n", (unsigned)MY_CAN_ADDRESS);
+		AddSerialStringToBuffer(&Com[COM_USB].TxBuffer, line);
+	}
 }
 
 void UsbCdc_TryTx(COMPORT *com)

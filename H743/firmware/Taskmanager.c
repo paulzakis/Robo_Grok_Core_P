@@ -10,6 +10,7 @@
 //
 ////////////////////////////////////////////////////////////////////////////////
 
+#include <stdio.h>
 #include "Main.h"
 #include "usb_otg_cdc.h"
 
@@ -54,6 +55,23 @@ void BlinkHeartBeat(void)
 		heartbeatState ^= 1u;
 		pinWrite(HEARTBEAT_PIN, heartbeatState);
 	}
+}
+
+void ReadMyCanAddress(void)
+{
+	uint32_t a = 0;
+
+	if (pinRead(PIN_CAN_ADDR0_PE0) != 0u)
+		a |= 1u;
+	if (pinRead(PIN_CAN_ADDR1_PA8) != 0u)
+		a |= 2u;
+	if (pinRead(PIN_CAN_ADDR2_PE4) != 0u)
+		a |= 4u;
+	if (pinRead(PIN_CAN_ADDR3_PE3) != 0u)
+		a |= 8u;
+	MY_CAN_ADDRESS = a;
+	snprintf(HeartBeatString, sizeof(HeartBeatString),
+		"%s   My_Can_Address %u", HB_STRING, (unsigned)a);
 }
 
 void loop_1Hz_simple_work(void)
@@ -105,6 +123,6 @@ const PFUNC F1HZ[NUM_1HZ] =
 	PingCom2, /* 1 Hz: "L1*test\\n" on Com[2] USART2 PD5/PD6 */
 	Spare, /* amplifier_timer_countdown */
 	Spare, /* SendChannelStatus */
-	Spare,
+	ReadMyCanAddress, /* PE0/PA8/PE4/PE3 -> MY_CAN_ADDRESS + HeartBeatString */
 	loop_1Hz_simple_work,
 };

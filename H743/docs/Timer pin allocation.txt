@@ -13,7 +13,7 @@ A. Motion timers
 
   Block            Timer              STEP / out     DIR / other      AF F4 / H7     HW up/down
   Master clock     TIM1               PE7 ETR        PE11 CH2         AF1 / AF1      Sync master
-  Axis 1           TIM4               PD12           PD13             AF2 / AF2      Yes 16-bit
+  Axis 1           TIM4               PB6            PB7              AF2 / AF2      Yes 16-bit
   Axis 2           TIM8               PC6            PC7              AF3 / AF3      Yes 16-bit
   Axis 3           TIM2               PA5            PB3              AF1 / AF1      Yes 32-bit
   Axis 4           TIM3               PB4            PB5              AF2 / AF2      Yes 16-bit
@@ -42,7 +42,7 @@ B. Homes
 C. COMM / buses / HSS — unchanged
 ---------------------------------
   Com[0] USB PA11/PA12
-  Com[1] USART1 PB6/PA10 115200 CH340
+  Com[1] USART1 RX PA10 (TX was PB6; PB6 is Axis 1 STEP)
   Com[2] USART2 PD5/PD6 115200 SC01
   Com[3] USART3 PD8/PB11 19200 laser  (TX was PB10; PB10 is LPTIM2_IN1)
   CAN1 PD1/PD0   SPI2 PD3/PC3/PC0 CS PD7 RST PC2

@@ -49,7 +49,7 @@ static void execute_linear_move(int useRapid)
 		delta[i] = 0.0f;
 		if (!Motors[i].MotorInstalled)
 			continue;
-		if (Motors[i].Timer.Role != AXIS_TIMER_DRIVE)
+		if (Motors[i].MODE != MtrDriver)
 			continue;
 		if ((WorkingCommand.Present & axisPresentBit[i]) == 0u)
 			continue;
@@ -90,7 +90,27 @@ void G_Code_G18(void) { (void)WorkingCommand; }
 void G_Code_G19(void) { (void)WorkingCommand; }
 void G_Code_G20(void) { (void)WorkingCommand; }
 void G_Code_G21(void) { (void)WorkingCommand; }
-void G_Code_G28(void) { (void)WorkingCommand; }
+void G_Code_G28(void)
+{
+	int i;
+	int any;
+
+	if (MotionIsBusy())
+		return;
+	any = 0;
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		if ((WorkingCommand.Present & axisPresentBit[i]) == 0u)
+			continue;
+		AxisZeroPosition(i);
+		any = 1;
+	}
+	if (!any)
+	{
+		for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+			AxisZeroPosition(i);
+	}
+}
 void G_Code_G29(void) { (void)WorkingCommand; }
 void G_Code_G38(void) { (void)WorkingCommand; }
 void G_Code_G53(void) { (void)WorkingCommand; }

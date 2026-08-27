@@ -64,7 +64,7 @@ void InitSerialBuffers(void)
 	uint32_t i;
 
 	Com[COM_USB].ComType = COMTYPE_MAIN;
-	Com[COM_UART1].ComType = COMTYPE_MAIN; /* USART1 PB6/PA10 CH340 */
+	Com[COM_UART1].ComType = COMTYPE_MAIN; /* USART1 PA9/PA10 CH340 */
 	Com[COM_UART2].ComType = COMTYPE_MAIN; /* USART2 PD5/PD6 SC01 */
 	Com[COM_UART3].ComType = COMTYPE_EQUIP; /* USART3 PD8/PB11 laser */
 
@@ -189,8 +189,9 @@ void sendRevisionString(COMPORT *com, char *reason)
 		port = "UART3";
 	else
 		port = "UART";
-	sprintf(line, ">Hy: %s :%s:%s:%s:%s\n",
-		reason, HB_STRING, MajorStep, MCU_NAME, port);
+	sprintf(line, ">Hy: %s :%s:%s:%s:%s:A%u\n",
+		reason, HeartBeatString, MajorStep, MCU_NAME, port,
+		(unsigned)MY_CAN_ADDRESS);
 	AddSerialStringToBuffer(&com->TxBuffer, line);
 }
 
@@ -524,7 +525,7 @@ void ProcessWaitingCommands(void)
 }
 
 /* The table MUST have SERIAL_UART_NUM (6) entries. Index 0 is USB.
-   Com[1] = USART1 PB6/PA10. Com[2] = USART2. Com[3] = USART3 PD8/PB11 19200.
+   Com[1] = USART1 PA9/PA10. Com[2] = USART2. Com[3] = USART3 PD8/PB11 19200.
    F4 dma_channel = CHSEL. H7 dma_channel = DMAMUX request ID. */
 #if defined(STM32H743xx)
 #define UART_DMAMUX_USART1_RX  41u
@@ -545,7 +546,7 @@ static const Uart_configuration Uart_Configurations[SERIAL_UART_NUM] = {
 	{ NULL },
 	{ NULL },
 	{ USART1, 115200, &RCC->APB2ENR, RCC_APB2ENR_USART1EN,
-		PIN_NUM_06, PIN_NUM_10, PIN_PORT_B, PIN_AF_USART1, &RCC->AHB4ENR, RCC_AHB4ENR_GPIOBEN,
+		PIN_NUM_09, PIN_NUM_10, PIN_PORT_A, PIN_AF_USART1, &RCC->AHB4ENR, RCC_AHB4ENR_GPIOAEN,
 		PIN_PORT_A, &RCC->AHB4ENR, RCC_AHB4ENR_GPIOAEN,
 		&RCC->AHB1ENR, RCC_AHB1ENR_DMA2EN, UART_DMAMUX_USART1_RX, DMA2_Stream2, &Com[COM_UART1],
 		100000000u, &DMA2->LIFCR, (0x3Fu << 16), &DMAMUX1_Channel10->CCR },
@@ -626,7 +627,8 @@ void Init_Uart(uint8_t port)
 		*cfg.gpio_rx_aphb |= cfg.gpio_rx_rcc;
 		(void)*cfg.gpio_rx_aphb;
 	}
-	pinInit(cfg.Pin_Tx | cfg.Port | cfg.Afunction);
+	if (cfg.Pin_Tx != PIN_UNDEFINED)
+		pinInit(cfg.Pin_Tx | cfg.Port | cfg.Afunction);
 	pinInit(cfg.Pin_Rx | cfg.Port_Rx | cfg.Afunction | PIN_PUPPD_PULLUP);
 
 	*cfg.dma_aphb |= cfg.dma_rcc;
@@ -727,7 +729,11 @@ void PingUarts(void)
 			continue;
 		if (i == (uint32_t)COM_UART2)
 			continue;
-		AddSerialStringToBuffer(&Com[i].TxBuffer, "Test\n");
+		{
+			char line[24];
+			sprintf(line, "Test A%u\n", (unsigned)MY_CAN_ADDRESS);
+			AddSerialStringToBuffer(&Com[i].TxBuffer, line);
+		}
 	}
 }
 
@@ -737,5 +743,9 @@ void PingCom2(void)
 		return;
 	if (Com[COM_UART2].UartHandler == 0)
 		return;
-	(void)AddSerialStringToBuffer(&Com[COM_UART2].TxBuffer, "L1*test\n");
+	{
+		char line[24];
+		sprintf(line, "L1*test A%u\n", (unsigned)MY_CAN_ADDRESS);
+		(void)AddSerialStringToBuffer(&Com[COM_UART2].TxBuffer, line);
+	}
 }

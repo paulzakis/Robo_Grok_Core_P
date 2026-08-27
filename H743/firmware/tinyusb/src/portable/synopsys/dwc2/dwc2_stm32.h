@@ -150,7 +150,7 @@ static inline void dwc2_phy_init(dwc2_regs_t* dwc2, uint8_t hs_phy_type) {
     /* F4 bit 21 is NOVBUSSENS. */
     dwc2->stm32_gccfg |= (1u << 21);
 #elif CFG_TUSB_MCU == OPT_MCU_STM32H7
-    /* H7 bit 21 is VBDEN (enable). PA9 is LCD RST, not VBUS. */
+    /* H7 bit 21 is VBDEN (enable). PA9 is USART1 TX, not VBUS. */
     dwc2->stm32_gccfg &= ~STM32_GCCFG_VBDEN;
 #endif
 

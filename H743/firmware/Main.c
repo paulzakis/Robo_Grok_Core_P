@@ -20,6 +20,8 @@ volatile uint32_t milliseconds;
 uint8_t  heartbeatState;
 uint8_t  heartbeatCount;
 uint32_t HeartBeat = 0;
+uint32_t MY_CAN_ADDRESS = 0;
+char HeartBeatString[40] = HB_STRING;
 int _heartbeatRateControl = HEARTBEAT_MODE_NORMAL;
 pinType HEARTBEAT_PIN = PIN_UNDEFINED;
 SPI_LCD_HandleTypeDef LCDSpi1;
@@ -113,6 +115,7 @@ int main(void)
 
 	NVIC_SetPriorityGrouping(3u);
 	pinInitAll();
+	ReadMyCanAddress();
 
 	/* Eight fast edges so a dead SysTick is still obvious: GPIO works. */
 	for (i = 0; i < 8u; i++)
@@ -156,6 +159,9 @@ int main(void)
 			break;
 		case 5:
 			UpdateScreen(&LCDSpi1, MotionAxisTable);
+			break;
+		case 6:
+			UpdateScreen(&LCDSpi1, MotionPulseTable);
 			break;
 		default:
 			UpdateScreen(&LCDSpi1, LcdVarsTable);

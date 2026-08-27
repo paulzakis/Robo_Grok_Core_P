@@ -14,7 +14,7 @@
 
 #include <stdint.h>
 
-#define NUMBER_OF_DISPLAY_LISTS 6
+#define NUMBER_OF_DISPLAY_LISTS 7
 
 typedef enum {
 	FUNC_INT,
@@ -28,12 +28,16 @@ typedef enum {
 	FUNC_ASCII,
 	FUNC_BOOLEAN,
 	FUNC_MOTOR_STATUS,
-	FUNC_BUFFER_STATUS
+	FUNC_BUFFER_STATUS,
+	FUNC_MAJOR_DIAG,
+	FUNC_SHAD_X,
+	FUNC_AXIS_LIVE,
+	FUNC_COL_HDR
 } DISPLAYFUNCTYPE;
 
 typedef struct {
 	uint32_t        VariablePointer;
-	char            Label[9];
+	char            Label[16];
 	DISPLAYFUNCTYPE FuncType;
 	uint8_t         Color_1;
 	uint8_t         Color_2;
@@ -53,5 +57,6 @@ extern LcdVariableInfo ComUsbTable[];
 extern LcdVariableInfo ComUartTable[];
 extern LcdVariableInfo MotionPlanTable[];
 extern LcdVariableInfo MotionAxisTable[];
+extern LcdVariableInfo MotionPulseTable[];
 
 #endif

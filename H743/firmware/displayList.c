@@ -13,8 +13,9 @@
 #include "usb_otg_cdc.h"
 
 LcdVariableInfo LcdVarsTable[] = {
-	{ (uint32_t)1,          HB_STRING, FUNC_TITLE, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ (uint32_t)HeartBeatString, HB_STRING, FUNC_TITLE, COLOR_WHITE, COLOR_MAGENTA, 0 },
 	{ (uint32_t)&HeartBeat, "HeartBt", FUNC_INT32, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ (uint32_t)&MY_CAN_ADDRESS, "CanAddr", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },
 	{ (uint32_t)&milliseconds, "msec", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
 	{ (uint32_t)&DisplayIndex, "DspPage", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
 	{ (uint32_t)&ParseLineCount, "Lines", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
@@ -102,6 +103,7 @@ LcdVariableInfo MotionPlanTable[] = {
 	{ (uint32_t)&Motors[M_B].POSITION, "Bpos", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
 	{ (uint32_t)&Motors[M_C].POSITION, "Cpos", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },
 	{ (uint32_t)&Motors[M_X].PULSES_TO_GO, "Xleft", FUNC_INT32, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ (uint32_t)&Lptim1Cnt, "LP1cnt", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },
 	{ (uint32_t)&MovePlan.pulsesLeft, "LP2cnt", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
 	{ (uint32_t)&Tim1IsSlave, "T1slv", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },
 	{ (uint32_t)&MovePlan.majorAxis, "Major", FUNC_INT32, COLOR_WHITE, COLOR_MAGENTA, 0 },
@@ -133,5 +135,29 @@ LcdVariableInfo MotionAxisTable[] = {
 	{ (uint32_t)&Motors[M_C].Dominant2AxisPulseRatio, "Cratio", FUNC_FLOAT, COLOR_WHITE, COLOR_YELLOW, 0 },
 	{ (uint32_t)&Motors[M_C].unitVector, "Cuvec", FUNC_FLOAT, COLOR_WHITE, COLOR_YELLOW, 0 },
 	{ (uint32_t)&MovePlan.deltaUnits[M_C], "Cdelt", FUNC_FLOAT, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ 0, "", FUNC_INT, 0, 0, 0 }
+};
+
+/* Page 6 (boot): Axis LOC / destination Target / PulsesToGo Delta. */
+LcdVariableInfo MotionPulseTable[] = {
+	{ (uint32_t)1, "AXIS", FUNC_TITLE, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ (uint32_t)1, "Ax", FUNC_COL_HDR, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Motors[0], "X", FUNC_AXIS_LIVE, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Motors[1], "Y", FUNC_AXIS_LIVE, COLOR_WHITE, COLOR_LIME, 1 },
+	{ (uint32_t)&Motors[2], "Z", FUNC_AXIS_LIVE, COLOR_WHITE, COLOR_LIME, 2 },
+	{ (uint32_t)&Motors[3], "A", FUNC_AXIS_LIVE, COLOR_WHITE, COLOR_YELLOW, 3 },
+	{ (uint32_t)&Motors[4], "B", FUNC_AXIS_LIVE, COLOR_WHITE, COLOR_YELLOW, 4 },
+	{ (uint32_t)&Motors[5], "C", FUNC_AXIS_LIVE, COLOR_WHITE, COLOR_CYAN, 5 },
+	{ (uint32_t)&Lptim1Cnt, "LP1_Shdw_X", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Motors[M_Y].POSITION, "TIM5_Shdw_X", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Tim5Raw, "TIM5_CNT", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Pa0Pin, "PA0", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Tim5Smcr, "T5SMCR", FUNC_HEX32, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Lptim2Cnt, "LP2_Shdw_Maj", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Motors[M_X].MODE, "Xmode", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Motors[M_Y].MODE, "Ymode", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Motors[M_Z].MODE, "Zmode", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Motors[M_X].DIRECTION, "Xdir", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Axis1DirPin, "PB7_DIR", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
 	{ 0, "", FUNC_INT, 0, 0, 0 }
 };
