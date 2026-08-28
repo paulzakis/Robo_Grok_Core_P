@@ -13,6 +13,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "Main.h"
+#include "usb_otg_cdc.h"
 
 uint8_t DMA_BUF Rx_Buffer[NUM_COM_PORTS][SERIAL_RX_BUFFER_SIZE];
 uint8_t DMA_BUF Tx_Buffer[NUM_COM_PORTS][SERIAL_TX_BUFFER_SIZE];
@@ -22,6 +23,7 @@ uint8_t Command_Buffer[NUM_COM_PORTS][SERIAL_CMD_BUFFER_SIZE];
 COMPORT Com[NUM_COM_PORTS];
 COMPORT *MasterCommPort;
 uint32_t TestHeartbeatEnable;
+int ParseReportingEnable = 0;
 
 static void init_one_combuffer(ComBuffer *cb, uint8_t *buf, size_t size)
 {
@@ -94,6 +96,22 @@ uint16_t ComBufferBytesFree(const ComBuffer *cb)
 	if (used >= (size - 1u))
 		return 0;
 	return (uint16_t)(size - 1u - used);
+}
+
+int SerialCanAck(const COMPORT *com)
+{
+	/* ROBO25 PrintCheck: send ACK only if the host may send another line. */
+	if (com == 0)
+		return 0;
+	if (ComBufferBytesFree(&com->RxBuffer) < SERIAL_ACK_RX_HEADROOM)
+		return 0;
+	if (ComBufferBytesFree(&com->CommandBuffer) < SERIAL_ACK_CMD_HEADROOM)
+		return 0;
+	if (CommandQueueFreeSlots() < SERIAL_ACK_QUEUE_HEADROOM)
+		return 0;
+	if (SoapAppendQueueIsFull())
+		return 0;
+	return 1;
 }
 
 void AddSerialCharToBuffer(ComBuffer *targetBuffer, uint8_t RawChar)
@@ -172,6 +190,21 @@ static void update_dma_head(COMPORT *com)
 	com->RxBuffer.Head = (uint16_t)((size - ndtr) & (size - 1u));
 }
 
+void sendError(char *s)
+{
+	COMPORT *host;
+	char line[160];
+
+	if ((s == 0) || (s[0] == 0))
+		return;
+	host = (MasterCommPort != 0) ? MasterCommPort : &Com[COM_USB];
+	if ((host == 0) || (host->TxBuffer.buffer == 0))
+		return;
+	snprintf(line, sizeof(line), ">ER:  0: N=%lu: %s\n",
+		(unsigned long)CommandsProcessed, s);
+	(void)AddSerialStringToBuffer(&host->TxBuffer, line);
+}
+
 void sendRevisionString(COMPORT *com, char *reason)
 {
 	char line[96];
@@ -197,6 +230,8 @@ void sendRevisionString(COMPORT *com, char *reason)
 
 void pingReply(COMPORT *com)
 {
+	if (com != 0)
+		MasterCommPort = com;
 	sendRevisionString(com, "PingReply");
 }
 
@@ -409,7 +444,8 @@ void Harvest_Parse(COMPORT *com)
 			(ch != (uint8_t)' '))
 		{
 			com->ParseStarted = 1u;
-			AddSerialStringToBuffer(&com->TxBuffer, "Parsing");
+			if (ParseReportingEnable)
+				AddSerialStringToBuffer(&com->TxBuffer, "Parsing");
 		}
 
 		if (com->CommentFlag)
@@ -691,7 +727,7 @@ static void Uart_TryTx(COMPORT *com)
 	{
 		if (!uart_txe(uart))
 			break;
-		if (com->AcksWaiting)
+		if (com->AcksWaiting && SerialCanAck(com))
 		{
 			uart_write_tdr(uart, (uint8_t)ASCII_ACK);
 			com->AcksWaiting--;
@@ -715,6 +751,8 @@ void ComHw_TryTx(COMPORT *com)
 		return;
 	if (com->HwKind == COM_HW_UART)
 		Uart_TryTx(com);
+	else if (com->HwKind == COM_HW_USB)
+		UsbCdc_TryTx(com);
 }
 
 void PingUarts(void)

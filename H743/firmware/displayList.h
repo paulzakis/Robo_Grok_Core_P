@@ -13,8 +13,9 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 #include <stdint.h>
+#include "PinOut.h"
 
-#define NUMBER_OF_DISPLAY_LISTS 7
+#define NUMBER_OF_DISPLAY_LISTS 8
 
 typedef enum {
 	FUNC_INT,
@@ -32,7 +33,8 @@ typedef enum {
 	FUNC_MAJOR_DIAG,
 	FUNC_SHAD_X,
 	FUNC_AXIS_LIVE,
-	FUNC_COL_HDR
+	FUNC_COL_HDR,
+	FUNC_HOME_HDR
 } DISPLAYFUNCTYPE;
 
 typedef struct {
@@ -51,6 +53,20 @@ typedef struct {
 	int *available;
 } BufferStatusStruct;
 
+/* ROBO25: one LCD/SSD row per axis. Pins are sampled in UpdateScreen. */
+typedef struct {
+	uint32_t MotorPosition; /* (uint32_t)&Motors[n].POSITION */
+	pinType GrossHomePin;   /* coarse H1 */
+	pinType FineHome;       /* fine H2 */
+} MotorStatusStruct;
+
+extern MotorStatusStruct MotorXStatus;
+extern MotorStatusStruct MotorYStatus;
+extern MotorStatusStruct MotorZStatus;
+extern MotorStatusStruct MotorAStatus;
+extern MotorStatusStruct MotorBStatus;
+extern MotorStatusStruct MotorCStatus;
+
 extern LcdVariableInfo LcdVarsTable[];
 extern LcdVariableInfo AdcValueTable[];
 extern LcdVariableInfo ComUsbTable[];
@@ -58,5 +74,6 @@ extern LcdVariableInfo ComUartTable[];
 extern LcdVariableInfo MotionPlanTable[];
 extern LcdVariableInfo MotionAxisTable[];
 extern LcdVariableInfo MotionPulseTable[];
+extern LcdVariableInfo HomeSenseTable[];
 
 #endif

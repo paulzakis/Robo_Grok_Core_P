@@ -57,20 +57,45 @@ static void execute_linear_move(int useRapid)
 		target = axis_word(i);
 		if (_IncrementalMove)
 			target = cur + target;
+		/* G0/G1 must not go past logical 0 (G928 is the exception). */
+		if (target < 0.0f)
+			target = 0.0f;
 		delta[i] = target - cur;
 	}
 
 	if (WorkingCommand.Present & GCODE_PRESENT_F)
 	{
 		if (WorkingCommand.F > 0.0f)
-			_TargetFeedRateInMmPerMin = WorkingCommand.F;
+			_TargetFeedRateInUPS = WorkingCommand.F;
 	}
 	if (useRapid && ((WorkingCommand.Present & GCODE_PRESENT_F) == 0u))
-		V = Motors[M_X].RatesInUPS[RAPID];
+	{
+		int maj;
+		float best;
+		float a;
+
+		maj = -1;
+		best = 0.0f;
+		for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+		{
+			a = delta[i];
+			if (a < 0.0f)
+				a = -a;
+			if (a > best)
+			{
+				best = a;
+				maj = i;
+			}
+		}
+		if (maj >= 0)
+			V = Motors[maj].RatesInUPS[RAPID];
+		else
+			V = Motors[M_X].RatesInUPS[RAPID];
+	}
 	else
-		V = _TargetFeedRateInMmPerMin / 60.0f;
+		V = _TargetFeedRateInUPS;
 	if (V <= 0.0f)
-		V = 100.0f / 60.0f;
+		V = 100.0f;
 
 	if (PrepareMoveFromDeltas(delta) != PASS)
 		return;
@@ -92,24 +117,9 @@ void G_Code_G20(void) { (void)WorkingCommand; }
 void G_Code_G21(void) { (void)WorkingCommand; }
 void G_Code_G28(void)
 {
-	int i;
-	int any;
-
-	if (MotionIsBusy())
-		return;
-	any = 0;
-	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
-	{
-		if ((WorkingCommand.Present & axisPresentBit[i]) == 0u)
-			continue;
-		AxisZeroPosition(i);
-		any = 1;
-	}
-	if (!any)
-	{
-		for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
-			AxisZeroPosition(i);
-	}
+	/* Coarse-home canned cycle (HomeSense only). Axis letters select
+	   which axes; G28 X0 homes X. Blocks the queue via MotionIsBusy. */
+	HomingBeginG28();
 }
 void G_Code_G29(void) { (void)WorkingCommand; }
 void G_Code_G38(void) { (void)WorkingCommand; }
@@ -176,7 +186,67 @@ void G_Code_G93(void) { (void)WorkingCommand; }
 void G_Code_G214(void) { (void)WorkingCommand; }
 void G_Code_G215(void) { (void)WorkingCommand; }
 void G_Code_G702(boolean flipDir) { (void)flipDir; (void)WorkingCommand; }
-void G_Code_G928(void) { (void)WorkingCommand; }
+void G_Code_G928(void)
+{
+	/* Present axes: set location to -arg (units), then G0 to 0.
+	   Jog past logical 0, then pull back onto 0. */
+	float delta[MAX_NUMBER_OF_MOTORS];
+	float arg;
+	float loc;
+	float p;
+	float V;
+	float a;
+	float best;
+	int i;
+	int maj;
+	int any;
+
+	if (MotionIsBusy())
+		return;
+
+	any = 0;
+	best = 0.0f;
+	maj = -1;
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		delta[i] = 0.0f;
+		if (!Motors[i].MotorInstalled)
+			continue;
+		if (Motors[i].MODE != MtrDriver)
+			continue;
+		if ((WorkingCommand.Present & axisPresentBit[i]) == 0u)
+			continue;
+		arg = axis_word(i);
+		loc = -arg;
+		p = loc * Motors[i].PulsesPerUnit;
+		if (p >= 0.0f)
+			Motors[i].POSITION = (int32_t)(p + 0.5f);
+		else
+			Motors[i].POSITION = (int32_t)(p - 0.5f);
+		Motors[i].Q_LastRequestedPositionInUnits = loc;
+		delta[i] = 0.0f - loc;
+		any = 1;
+		a = delta[i];
+		if (a < 0.0f)
+			a = -a;
+		if (a > best)
+		{
+			best = a;
+			maj = i;
+		}
+	}
+	if (!any)
+		return;
+	if (maj >= 0)
+		V = Motors[maj].RatesInUPS[RAPID];
+	else
+		V = Motors[M_X].RatesInUPS[RAPID];
+	if (V <= 0.0f)
+		V = 100.0f;
+	if (PrepareMoveFromDeltas(delta) != PASS)
+		return;
+	StartCoordinatedMove(V);
+}
 
 void ProcessGcode(void)
 {

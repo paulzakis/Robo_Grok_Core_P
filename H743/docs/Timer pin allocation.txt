@@ -1,56 +1,59 @@
-UNIFIED BOARD MAP — 2026-08-26 artwork correction
-STM32F407VGT6 and STM32H743VGT6 share this pin list unless noted.
+UNIFIED BOARD MAP — XYZABC = physical axes 1..6
+STM32H743VGT6. Canonical pin list: docs/Pin function map.txt
 ================================================================================
 
-Canonical pin list: docs/Pin function map.txt
-
-Status: TIM5 is MajorAxisShadowCounter (32-bit). Axis 2 is TIM8 PC6/PC7.
-Axis 5 is TIM9/TIM15 count-up only. Axis 1 Home1 is PE10.
+G-code X=1 Y=2 Z=3 A=4 B=5 C=6.
 
 
 A. Motion timers
 ----------------
 
-  Block            Timer              STEP / out     DIR / other      AF F4 / H7     HW up/down
-  Master clock     TIM1               PE7 ETR        PE11 CH2         AF1 / AF1      Sync master
-  Axis 1           TIM4               PB6            PB7              AF2 / AF2      Yes 16-bit
-  Axis 2           TIM8               PC6            PC7              AF3 / AF3      Yes 16-bit
-  Axis 3           TIM2               PA5            PB3              AF1 / AF1      Yes 32-bit
-  Axis 4           TIM3               PB4            PB5              AF2 / AF2      Yes 16-bit
-  Axis 5           F4 TIM9 / H7 TIM15 PE5            PE6              AF3 / AF4      COUNT-UP ONLY
-  Axis 6 / TIM5    TIM5               PA0            PA1              AF2 / AF2      32-bit shadow (not PWM)
-  Tachometer       TIM12              PB14 CH1       —                AF9 / AF9      Capture only
-  Laser max PWM    TIM10 / H7 TIM16   PB8            —                AF3 / AF1      PWM
-  Spindle PWM      TIM11 / H7 TIM17   PB9            —                AF3 / AF1      PWM
-  Laser gate PWM   TIM13              PA6            —                AF9 / AF9      PWM
-  HSS2 PWM         TIM14              PA7            —                AF9 / AF9      PWM
+  Block                  Timer     STEP / clock     DIR / other      AF F4 / H7     Role
+  Master clock           TIM1      PE7 ETR          PE11 CH2         AF1 / AF1      Sync master
+  Axis 1 X               TIM15     PE5              PE6              AF3 / AF4      COUNT-UP ONLY
+  Axis 2 Y               TIM8      PC6              PC7              AF3 / AF3      16-bit up/down
+  Axis 3 Z               TIM3      PB4              PB5              AF2 / AF2      16-bit up/down   PB4 NJTRST
+  Axis 4 A               TIM2      PA5              PB3              AF1 / AF1      32-bit up/down   PB3 JTDO
+  Axis 5 B               TIM5      PA0              PA1              AF2 / AF2      32-bit up/down
+  Axis 6 C               TIM4      PB6              PB7              AF2 / AF2      16-bit up/down
+  HARD_ShadowCounter     LPTIM1    PD12 IN1         PE1 IN2          AF1 / AF1      16-bit HW count
+  Major_Shadow_Counter   LPTIM2    PB10 IN1         —                AF3 / AF3      counts TIM1 PWM
+  Tachometer             TIM12     PB14 CH1         —                AF9 / AF9      Capture only
+  Laser max PWM          TIM10/16  PB8              —                AF3 / AF1      PWM
+  Spindle PWM            TIM11/17  PB9              —                AF3 / AF1      PWM
+  Laser gate PWM         TIM13     PA6              —                AF9 / AF9      PWM
+  HSS2 PWM               TIM14     PA7              —                AF9 / AF9      PWM
 
-  Table said TIM8 AF2; silicon is AF3 on PC6/PC7.
+  TIM8 PC6/PC7 is AF3 on silicon.
+
+  LPTIM1 HARD_ShadowCounter: PD12 (IN1) + PE1 (IN2) clock the counter.
+  Jumper the STEP (and DIR if needed) of the axis to monitor onto PD12 / PE1. Axis TBD.
+
+  LPTIM2 Major_Shadow_Counter: PB10 IN1 shorted to PE11 TIM1_CH2 (master PWM).
+  PE7 is TIM1_ETR on the same net for slave mode; PE7 is input only, never a driver.
 
 
 B. Homes
 --------
-  Axis   Home1      Home2
-  1      PE10       PE8
-  2      PD9        PD10
-  3      PB13       PB12
-  4      PB15       PE14
-  5      PD15       PD14
-  6      PC5        PB2
+  Axis   G    Home1      Home2
+  1      X    PD15       PD14
+  2      Y    PD9        PD10
+  3      Z    PB15       PE14
+  4      A    PB12       PB13
+  5      B    PC5        PB2
+  6      C    PE10       PE8
+
+  Leave TIM1 CH2N / CH1N off (PE10 / PE8 are C homes, GPIO in).
+  Leave LPTIM2_OUT off (PB13 is A Home2).
+  C is not PD9/PD10 — those are Y.
 
 
 C. COMM / buses / HSS — unchanged
 ---------------------------------
   Com[0] USB PA11/PA12
-  Com[1] USART1 RX PA10 (TX was PB6; PB6 is Axis 1 STEP)
+  Com[1] USART1 PA9/PA10  (TX is not PB6; PB6 is Axis 6 C STEP)
   Com[2] USART2 PD5/PD6 115200 SC01
   Com[3] USART3 PD8/PB11 19200 laser  (TX was PB10; PB10 is LPTIM2_IN1)
   CAN1 PD1/PD0   SPI2 PD3/PC3/PC0 CS PD7 RST PC2
-  SPI3 LCD PC10/PC12/PC11 CS PE2 RST PA9
-  ADC PA2/PA3/PA4    HSS1 PE9    HSS2 PA7 (TIM14)
-
-
-Notes
------
-  JTAG: Axis 3 PB3 and Axis 4 PB4, not Axis 2.
-  Leave TIM1 CH2N off (PE10 = Axis 1 Home1).
+  SPI3 LCD PC10/PC12/PC11 CS PE2 RST PA15
+  ADC PA2/PA3/PA4    HSS1 PE9    HSS2 PWM PA7 (TIM14)

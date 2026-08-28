@@ -49,6 +49,7 @@ void WaitMsec(uint32_t ms)
 
 void BlinkHeartBeat(void)
 {
+	HeartbeatWatchKick++;
 	if (++heartbeatCount >= (uint8_t)_heartbeatRateControl)
 	{
 		heartbeatCount = 0;
@@ -70,8 +71,21 @@ void ReadMyCanAddress(void)
 	if (pinRead(PIN_CAN_ADDR3_PE3) != 0u)
 		a |= 8u;
 	MY_CAN_ADDRESS = a;
-	snprintf(HeartBeatString, sizeof(HeartBeatString),
-		"%s   My_Can_Address %u", HB_STRING, (unsigned)a);
+	FormatCanSoapBanner();
+}
+
+void FormatCanSoapBanner(void)
+{
+	/* CAN_ADD=## SOAP_L=#### M*0816  — 29 chars. M* is addr[31:16] of last line. */
+	if (SoapMemPtr < SOAP_FLASH_BASE)
+		snprintf(HeartBeatString, sizeof(HeartBeatString),
+			"CAN_ADD=%02u SOAP_L=%04u M*----",
+			(unsigned)MY_CAN_ADDRESS, (unsigned)SoapLineCount);
+	else
+		snprintf(HeartBeatString, sizeof(HeartBeatString),
+			"CAN_ADD=%02u SOAP_L=%04u M*%04X",
+			(unsigned)MY_CAN_ADDRESS, (unsigned)SoapLineCount,
+			(unsigned)(SoapMemPtr >> 16));
 }
 
 void loop_1Hz_simple_work(void)
@@ -79,10 +93,85 @@ void loop_1Hz_simple_work(void)
 	HeartBeat++;
 }
 
+void ReportLivePosition(void)
+{
+	char line[96];
+	char num[16];
+	int i;
+	int n;
+	int wr;
+	int any;
+	int forceAll;
+	float u;
+	int neg;
+	int ip;
+	int frac;
+	COMPORT *host;
+
+	if (LivePositionTracking == 0)
+		return;
+	host = MasterCommPort;
+	if ((host == 0) || (host->TxBuffer.buffer == 0))
+		return;
+
+	forceAll = PositionReportForceAll;
+	PositionReportForceAll = 0;
+	n = 4;
+	line[0] = '>';
+	line[1] = 'P';
+	line[2] = 'O';
+	line[3] = ':';
+	any = 0;
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		if (!forceAll && !Motors[i].MotorInstalled)
+			continue;
+		if (!forceAll && (Motors[i].POSITION == Motors[i].LastReportedPosition))
+			continue;
+		Motors[i].LastReportedPosition = Motors[i].POSITION;
+		u = (float)Motors[i].POSITION * Motors[i].UnitsPerPulse;
+		neg = 0;
+		if (u < 0.0f)
+		{
+			neg = 1;
+			u = -u;
+		}
+		ip = (int)u;
+		frac = (int)((u - (float)ip) * 1000.0f + 0.5f);
+		if (frac >= 1000)
+		{
+			ip++;
+			frac = 0;
+		}
+		snprintf(num, sizeof(num), "%s%d.%03d", neg ? "-" : "", ip, frac);
+		if (any)
+		{
+			if (n >= (int)(sizeof(line) - 2))
+				break;
+			line[n++] = ':';
+		}
+		wr = snprintf(line + n, sizeof(line) - (size_t)n, "%c%s",
+			Motors[i].AxisLabel, num);
+		if (wr < 0)
+			return;
+		n += wr;
+		any = 1;
+		if (n >= (int)(sizeof(line) - 2))
+			break;
+	}
+	if (!any)
+		return;
+	if (n >= (int)(sizeof(line) - 1))
+		n = (int)sizeof(line) - 2;
+	line[n++] = '\n';
+	line[n] = '\0';
+	(void)AddSerialStringToBuffer(&host->TxBuffer, line);
+}
+
 const PFUNC F1000HZ[NUM_1000HZ] =
 {
 	Spare, /* slot 0: next slower table — never called */
-	Spare,
+	SoapService_1kHz, /* boot soap is main-loop RX inject, not 1 kHz */
 	Spare, /* CheckCanRxMessages */
 	ProcessWaitingCommands, /* ReadyForAtof -> AsciiToFloat -> CommandQueue Head++ */
 	ProcessCommandQueue, /* one queued command, later G/M switch */
@@ -106,7 +195,7 @@ const PFUNC F100HZ[NUM_100HZ] =
 const PFUNC F10HZ[NUM_10HZ] =
 {
 	Spare,
-	Spare, /* SubTaskBusExtendedMessageProcessor */
+	SoapDump_10Hz, /* M761: one soap line per tick if Tx has room */
 	Spare, /* CheckUserSwitches */
 	Spare, /* SendProcessProgrammingBuffer */
 	Spare, /* Tunning_Process_Troll */
@@ -121,7 +210,7 @@ const PFUNC F1HZ[NUM_1HZ] =
 	PingUsb, /* 1 Hz: "Test\\n" if USB is registered */
 	PingUarts, /* 1 Hz: "Test\\n" on UART1/3 (not Com[2]) */
 	PingCom2, /* 1 Hz: "L1*test\\n" on Com[2] USART2 PD5/PD6 */
-	Spare, /* amplifier_timer_countdown */
+	ReportLivePosition, /* M780 S1: 1 Hz >PO: on last Ping host */
 	Spare, /* SendChannelStatus */
 	ReadMyCanAddress, /* PE0/PA8/PE4/PE3 -> MY_CAN_ADDRESS + HeartBeatString */
 	loop_1Hz_simple_work,

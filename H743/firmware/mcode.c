@@ -12,6 +12,7 @@
 #include "mcode.h"
 #include "gcode.h"
 #include "motorDrivers.h"
+#include "soap.h"
 
 void M_Code_M0(void) { (void)WorkingCommand; }
 void M_Code_M1(void) { (void)WorkingCommand; }
@@ -34,15 +35,182 @@ void M_Code_M73(void) { (void)WorkingCommand; }
 void M_Code_M82(void) { (void)WorkingCommand; }
 void M_Code_M83(void) { (void)WorkingCommand; }
 void M_Code_M84(void) { (void)WorkingCommand; }
-void M_Code_M91(void) { (void)WorkingCommand; }
-void M_Code_M92(void) { (void)WorkingCommand; }
-void M_Code_M93(void) { (void)WorkingCommand; }
-void M_Code_M94(void) { (void)WorkingCommand; }
-void M_Code_M95(void) { (void)WorkingCommand; }
-void M_Code_M96(void) { (void)WorkingCommand; }
-void M_Code_M97(void) { (void)WorkingCommand; }
-void M_Code_M98(void) { (void)WorkingCommand; }
-void M_Code_M99(void) { (void)WorkingCommand; }
+static int32_t mcode_round_pulses(float v)
+{
+	if (v < 0.0f)
+		return (int32_t)(v - 0.5f);
+	return (int32_t)(v + 0.5f);
+}
+
+static int mcode_sense_mode(float v)
+{
+	int n;
+
+	n = mcode_round_pulses(v);
+	if (n < 0)
+		n = 0;
+	if (n > 2)
+		n = 2;
+	return n;
+}
+
+/* 0=active LOW, 1=active HIGH, 2=ignore */
+static void apply_home_sense(sensorStruct *s, int mode)
+{
+	if (s == 0)
+		return;
+	if (mode == 2)
+	{
+		s->Enabled = FALSE;
+		return;
+	}
+	s->Enabled = TRUE;
+	s->Polarity = (mode == 0) ? ACTIVE_LOW : ACTIVE_HIGH;
+}
+
+static void store_rate_ups(MotorStructure *M, rate_t rate, float ups)
+{
+	if (ups <= 0.0f)
+		return;
+	if (ups < M->RatesInUPS[AXIS_MIN])
+		ups = M->RatesInUPS[AXIS_MIN];
+	M->RatesInUPS[rate] = ups;
+}
+
+/* Apply the present X/Y/Z/A/B/C words of WorkingCommand to each axis. */
+static void apply_axis_mcode(int code)
+{
+	MotorStructure *M;
+	float v;
+	int mode;
+
+	if (MotionIsBusy())
+		return;
+
+	for (M = FirstAxisMotorPtr; M <= LastAxisMotorPtr; M++)
+	{
+		if (!motorArgPresent(M))
+			continue;
+		v = getMotorArgInNativeUnits(M);
+		switch (code)
+		{
+		case 91: /* max travel in units */
+			if (v < 0.0f)
+				break;
+			M->MaximumTravelInUnits = v;
+			UpdateAxisLimitAndRates(M);
+			break;
+		case 92: /* pulses per unit */
+			if (v <= 0.0f)
+				break;
+			M->PulsesPerUnit = v;
+			UpdateAxisLimitAndRates(M);
+			if (M->PulsesPerUnit > 0.0f)
+				M->HomeHysteresisInUnits = (float)M->HomeHysteresisInPulses / M->PulsesPerUnit;
+			M->HomeDestinationInPulses = (int32_t)(M->HomeDestinationInUnits * M->PulsesPerUnit);
+			break;
+		case 93: /* coarse home sense: 0=act LOW, 1=act HIGH, 2=ignore */
+			mode = mcode_sense_mode(v);
+			apply_home_sense(&M->HomeSense, mode);
+			break;
+		case 94: /* DIR pin polarity: 0=normal, 1=inverted, 2=leave as-is */
+			if (v < 0.5f)
+				M->Direction.InvertDefault = NO;
+			else if (v < 1.5f)
+				M->Direction.InvertDefault = YES;
+			break;
+		case 95: /* limit 1 sense */
+			mode = mcode_sense_mode(v);
+			apply_home_sense(&M->Limit1Sense, mode);
+			break;
+		case 96: /* limit 2 sense */
+			mode = mcode_sense_mode(v);
+			apply_home_sense(&M->Limit2Sense, mode);
+			break;
+		case 97: /* fault sense */
+			mode = mcode_sense_mode(v);
+			apply_home_sense(&M->FaultSense, mode);
+			break;
+		case 98: /* fine home sense: 0=act LOW, 1=act HIGH, 2=ignore */
+			mode = mcode_sense_mode(v);
+			apply_home_sense(&M->FineHomeSense, mode);
+			break;
+		case 99: /* enable polarity: 0=act LOW, 1=act HIGH, 2=ignore */
+			mode = mcode_sense_mode(v);
+			if (mode != 2)
+				M->Enable.Polarity = (mode == 0) ? ACTIVE_LOW : ACTIVE_HIGH;
+			break;
+		case 203: /* G0 default speed, units/s */
+			store_rate_ups(M, RAPID, v);
+			break;
+		case 204: /* jog / start accel, units/s^2 */
+			if (v < 0.0f)
+				break;
+			M->JogAccelerationConstant = v;
+			break;
+		case 205: /* coarse home speed, units/s */
+			store_rate_ups(M, HOMING, v);
+			break;
+		case 206: /* home hysteresis, pulses past sensor trip */
+			if (v < 0.0f)
+				break;
+			M->HomeHysteresisInPulses = mcode_round_pulses(v);
+			if (M->PulsesPerUnit > 0.0f)
+				M->HomeHysteresisInUnits = (float)M->HomeHysteresisInPulses / M->PulsesPerUnit;
+			else
+				M->HomeHysteresisInUnits = 0.0f;
+			break;
+		case 208: /* acceleration, units/s^2, clamp 100..1000 */
+			if (v < M208_ACCEL_MIN_UPS2)
+				v = M208_ACCEL_MIN_UPS2;
+			if (v > M208_ACCEL_MAX_UPS2)
+				v = M208_ACCEL_MAX_UPS2;
+			M->AccelerationConstant = v;
+			break;
+		case 210: /* max axis speed, units/s (not path speed) */
+			store_rate_ups(M, AXIS_MAX, v);
+			break;
+		case 213: /* 0=not installed, 1=installed */
+			M->MotorInstalled = (v >= 0.5f) ? TRUE : FALSE;
+			break;
+		case 214: /* 0=Linear, 1=Rotary-Polar */
+			M->AxisType = (v >= 0.5f) ? ROTARY : LINEAR;
+			break;
+		case 215: /* 0=home toward 0, 1=home away from zero */
+			M->HomingDirection = (v >= 0.5f) ? HOME_AWAY_FROM_ZERO : HOME_TOWARD_ZERO;
+			break;
+		case 216: /* home offset: POSITION after sensor home, usually 0 */
+			M->HomeDestinationInUnits = v;
+			M->HomeDestinationInPulses = (int32_t)(v * M->PulsesPerUnit);
+			break;
+		case 217: /* jog increment, units */
+			if (v < 0.0f)
+				v = -v;
+			M->JogIncrement = v;
+			break;
+		case 223: /* fine-home speed, units/s */
+			store_rate_ups(M, REHOMING, v);
+			break;
+		case 233: /* pop-off distance, units away from home before fine home */
+			if (v < 0.0f)
+				v = -v;
+			M->HomePopOffDistanceInUnits = v;
+			break;
+		default:
+			break;
+		}
+	}
+}
+
+void M_Code_M91(void) { apply_axis_mcode(91); }
+void M_Code_M92(void) { apply_axis_mcode(92); }
+void M_Code_M93(void) { apply_axis_mcode(93); }
+void M_Code_M94(void) { apply_axis_mcode(94); }
+void M_Code_M95(void) { apply_axis_mcode(95); }
+void M_Code_M96(void) { apply_axis_mcode(96); }
+void M_Code_M97(void) { apply_axis_mcode(97); }
+void M_Code_M98(void) { apply_axis_mcode(98); }
+void M_Code_M99(void) { apply_axis_mcode(99); }
 void M_Code_M101(void) { (void)WorkingCommand; }
 void M_Code_M102(void) { (void)WorkingCommand; }
 void M_Code_M103(void) { (void)WorkingCommand; }
@@ -58,26 +226,11 @@ void M_Code_M140(void) { (void)WorkingCommand; }
 void M_Code_M141(void) { (void)WorkingCommand; }
 void M_Code_M190(void) { (void)WorkingCommand; }
 void M_Code_M191(void) { (void)WorkingCommand; }
-void M_Code_M203(void) { (void)WorkingCommand; }
-void M_Code_M204(void) { (void)WorkingCommand; }
-void M_Code_M205(void) { (void)WorkingCommand; }
-void M_Code_M206(void) { (void)WorkingCommand; }
-void M_Code_M208(void)
-{
-	/* M208 ["X,Y,Z,A,B,C" <accelerationConstant>]  mm/s^2, per axis */
-	MotorStructure *M;
-	float a;
-
-	for (M = FirstAxisMotorPtr; M <= LastAxisMotorPtr; M++)
-	{
-		if (!motorArgPresent(M))
-			continue;
-		a = getMotorArgInNativeUnits(M);
-		if (a < DEFAULT_MIN_ACCELERATION_CONSTANT)
-			a = DEFAULT_MIN_ACCELERATION_CONSTANT;
-		M->AccelerationConstant = a;
-	}
-}
+void M_Code_M203(void) { apply_axis_mcode(203); }
+void M_Code_M204(void) { apply_axis_mcode(204); }
+void M_Code_M205(void) { apply_axis_mcode(205); }
+void M_Code_M206(void) { apply_axis_mcode(206); }
+void M_Code_M208(void) { apply_axis_mcode(208); }
 void M_Code_M209(void)
 {
 	/* M209 S0 = TIM1 master (PE11 drives PE11-PE7-PB10). M209 S1 = slave. */
@@ -90,20 +243,20 @@ void M_Code_M209(void)
 		slave = 1;
 	SetTim1SyncRole(slave);
 }
-void M_Code_M210(void) { (void)WorkingCommand; }
+void M_Code_M210(void) { apply_axis_mcode(210); }
 void M_Code_M211(void) { (void)WorkingCommand; }
 void M_Code_M212(void) { (void)WorkingCommand; }
-void M_Code_M213(void) { (void)WorkingCommand; }
-void M_Code_M214(void) { (void)WorkingCommand; }
-void M_Code_M215(void) { (void)WorkingCommand; }
-void M_Code_M216(void) { (void)WorkingCommand; }
-void M_Code_M217(void) { (void)WorkingCommand; }
+void M_Code_M213(void) { apply_axis_mcode(213); }
+void M_Code_M214(void) { apply_axis_mcode(214); }
+void M_Code_M215(void) { apply_axis_mcode(215); }
+void M_Code_M216(void) { apply_axis_mcode(216); }
+void M_Code_M217(void) { apply_axis_mcode(217); }
 void M_Code_M218(void) { (void)WorkingCommand; }
 void M_Code_M219(void) { (void)WorkingCommand; }
 void M_Code_M220(void) { (void)WorkingCommand; }
 void M_Code_M221(void) { (void)WorkingCommand; }
 void M_Code_M222(void) { (void)WorkingCommand; }
-void M_Code_M223(void) { (void)WorkingCommand; }
+void M_Code_M223(void) { apply_axis_mcode(223); }
 void M_Code_M224(void) { (void)WorkingCommand; }
 void M_Code_M225(void) { (void)WorkingCommand; }
 void M_Code_M226(void) { (void)WorkingCommand; }
@@ -113,7 +266,7 @@ void M_Code_M229(void) { (void)WorkingCommand; }
 void M_Code_M230(void) { (void)WorkingCommand; }
 void M_Code_M231(void) { (void)WorkingCommand; }
 void M_Code_M232(void) { (void)WorkingCommand; }
-void M_Code_M233(void) { (void)WorkingCommand; }
+void M_Code_M233(void) { apply_axis_mcode(233); }
 void M_Code_M234(void) { (void)WorkingCommand; }
 void M_Code_M235(void) { (void)WorkingCommand; }
 void M_Code_M236(void) { (void)WorkingCommand; }
@@ -144,6 +297,23 @@ void M_Code_M608(void) { (void)WorkingCommand; }
 void M_Code_M610(void) { (void)WorkingCommand; }
 void M_Code_M611(void) { (void)WorkingCommand; }
 void M_Code_M612(void) { (void)WorkingCommand; }
+void M_Code_M780(void)
+{
+	/* S1 = 1 Hz >PO: on (all axes next tick). S0 = off.
+	   P1 = Parsing/>RX/>PA echo on. P0 = off. S and P are independent. */
+	if (WorkingCommand.Present & GCODE_PRESENT_S)
+	{
+		if (WorkingCommand.S < 0.5f)
+			LivePositionTracking = 0;
+		else
+		{
+			LivePositionTracking = 1;
+			PositionReportForceAll = 1;
+		}
+	}
+	if (WorkingCommand.Present & GCODE_PRESENT_P)
+		ParseReportingEnable = (WorkingCommand.P >= 0.5f) ? 1 : 0;
+}
 
 void ProcessMcode(void)
 {
@@ -196,6 +366,7 @@ void ProcessMcode(void)
 	case 191: M_Code_M191(); break;
 	case 203: M_Code_M203(); break;
 	case 204: M_Code_M204(); break;
+	case 201: M_Code_M206(); break; /* alias: hysteresis pulses */
 	case 205: M_Code_M205(); break;
 	case 206: M_Code_M206(); break;
 	case 208: M_Code_M208(); break;
@@ -254,6 +425,9 @@ void ProcessMcode(void)
 	case 610: M_Code_M610(); break;
 	case 611: M_Code_M611(); break;
 	case 612: M_Code_M612(); break;
+	case 761: M_Code_M761(); break;
+	case 762: M_Code_M762(); break;
+	case 780: M_Code_M780(); break;
 	default:
 		break;
 	}

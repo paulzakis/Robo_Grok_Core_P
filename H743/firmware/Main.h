@@ -30,6 +30,7 @@
 #define FLASH_CODE_SIZE   0x00080000u
 #define FLASH_DATA_BASE   0x08100000u
 #define FLASH_DATA_SIZE   0x00080000u
+/* Soapstring: bank 2 sector 3, two 64 KB collections (see soap.h). */
 #else
 #error "Build config must define STM32F407xx or STM32H743xx"
 #endif
@@ -39,6 +40,7 @@
 #include "Taskmanager.h"
 #include "adc.h"
 #include "Serial.h"
+#include "soap.h"
 #include "display.h"
 #include "displayList.h"
 
@@ -82,9 +84,12 @@ extern uint8_t  heartbeatState;
 extern uint8_t  heartbeatCount;
 extern uint32_t HeartBeat;
 extern uint32_t MY_CAN_ADDRESS; /* PE0 b0, PA8 b1, PE4 b2, PE3 b3; PU, 1=high */
-extern char HeartBeatString[40]; /* "RGC_001   My_Can_Address n" */
+extern char HeartBeatString[40]; /* LCD title: CAN_ADD=## SOAP_L=#### M*xxxx */
 extern int _heartbeatRateControl;
 extern pinType HEARTBEAT_PIN;
+extern volatile uint32_t HeartbeatWatchKick;
+
+void InitHeartbeatWatchdog(void);
 
 extern const PFUNC F1000HZ[];
 extern const PFUNC F100HZ[];

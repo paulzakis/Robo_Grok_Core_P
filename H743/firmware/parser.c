@@ -15,6 +15,7 @@
 #include "Main.h"
 #include "gcode.h"
 #include "mcode.h"
+#include "soap.h"
 
 _Static_assert(offsetof(AsciiArgs, GCodeArgZ) == (25u * MAX_CHARS_FOR_PARAMETER),
 	"GCodeArgA..Z must be packed for letter index");
@@ -38,6 +39,7 @@ char ParseArgC[MAX_CHARS_FOR_PARAMETER];
 char ParseArgF[MAX_CHARS_FOR_PARAMETER];
 char ParseArgQ[MAX_CHARS_FOR_PARAMETER];
 char ParseArgS[MAX_CHARS_FOR_PARAMETER];
+char ParseArgP[MAX_CHARS_FOR_PARAMETER];
 char ParseArgT[MAX_CHARS_FOR_PARAMETER];
 float ParseValG;
 float ParseValM;
@@ -50,6 +52,7 @@ float ParseValC;
 float ParseValF;
 float ParseValQ;
 float ParseValS;
+float ParseValP;
 float ParseValT;
 GCodeCommand WorkingCommand;
 uint32_t CommandsQueued;
@@ -141,6 +144,8 @@ static int line_has_args(const COMPORT *com)
 		return 1;
 	if (com->AsciiArgs.GCodeArgT[0] != 0)
 		return 1;
+	if (com->AsciiArgs.GCodeArgP[0] != 0)
+		return 1;
 	return 0;
 }
 
@@ -167,6 +172,7 @@ void ConvertArgs2Float(COMPORT *com)
 	processArgs(com->AsciiArgs.GCodeArgF, &ParseValF);
 	processArgs(com->AsciiArgs.GCodeArgQ, &ParseValQ);
 	processArgs(com->AsciiArgs.GCodeArgS, &ParseValS);
+	processArgs(com->AsciiArgs.GCodeArgP, &ParseValP);
 	processArgs(com->AsciiArgs.GCodeArgT, &ParseValT);
 }
 
@@ -187,7 +193,9 @@ void SnapshotParseDisplay(COMPORT *com)
 	copy_arg_if_present(ParseArgF, com->AsciiArgs.GCodeArgF);
 	copy_arg_if_present(ParseArgQ, com->AsciiArgs.GCodeArgQ);
 	copy_arg_if_present(ParseArgS, com->AsciiArgs.GCodeArgS);
+	copy_arg_if_present(ParseArgP, com->AsciiArgs.GCodeArgP);
 	copy_arg_if_present(ParseArgT, com->AsciiArgs.GCodeArgT);
+	SoapCaptureComment(com);
 }
 
 void InitGcodeCommandQueue(void)
@@ -227,6 +235,8 @@ static uint32_t present_mask(const COMPORT *com)
 		m |= GCODE_PRESENT_Q;
 	if (com->AsciiArgs.GCodeArgS[0] != 0)
 		m |= GCODE_PRESENT_S;
+	if (com->AsciiArgs.GCodeArgP[0] != 0)
+		m |= GCODE_PRESENT_P;
 	if (com->AsciiArgs.GCodeArgT[0] != 0)
 		m |= GCODE_PRESENT_T;
 	return m;
@@ -252,11 +262,22 @@ static int command_queue_try_enqueue(COMPORT *com)
 	slot->C = ParseValC;
 	slot->F = ParseValF;
 	slot->Q = ParseValQ;
+	slot->P = ParseValP;
 	slot->S = ParseValS;
 	slot->T = ParseValT;
+	memcpy(slot->Comment, com->AsciiArgs.GCodeArgComment, COMMENT_STRING_LENGTH);
+	slot->Comment[COMMENT_STRING_LENGTH - 1u] = 0;
 	CommandQueueHead = next;
 	CommandsQueued++;
 	return 1;
+}
+
+int CommandQueueFreeSlots(void)
+{
+	uint16_t used;
+
+	used = (uint16_t)((CommandQueueHead - CommandQueueTail) & (COMMAND_QUEUE_SIZE - 1u));
+	return (int)(COMMAND_QUEUE_SIZE - 1u - used);
 }
 
 static void processcommand(const GCodeCommand *cmd)
@@ -266,6 +287,15 @@ static void processcommand(const GCodeCommand *cmd)
 	if (cmd == 0)
 		return;
 	WorkingCommand = *cmd;
+	/* Concatenated soap RX (missing LF) can set both G and M. During init
+	   that looks like a fake G0/G1. Prefer the M-code. */
+	if (ExecuteSoapStringInitialization &&
+		(cmd->Present & GCODE_PRESENT_G) && (cmd->Present & GCODE_PRESENT_M))
+	{
+		WorkingCommand.Present &= ~GCODE_PRESENT_G;
+		ProcessMcode();
+		return;
+	}
 	if (cmd->Present & GCODE_PRESENT_G)
 	{
 		g = (int)cmd->G;
@@ -277,6 +307,8 @@ static void processcommand(const GCodeCommand *cmd)
 		ProcessMcode();
 	else if (cmd->Present & GCODE_PRESENT_AXIS)
 	{
+		if (ExecuteSoapStringInitialization)
+			return;
 		WorkingCommand.G = modalMotionG;
 		WorkingCommand.Present |= GCODE_PRESENT_G;
 		ProcessGcode();
@@ -292,7 +324,7 @@ static int queued_cmd_needs_motion_idle(const GCodeCommand *cmd)
 	if (cmd->Present & GCODE_PRESENT_G)
 	{
 		g = (int)cmd->G;
-		if ((g == 0) || (g == 1) || (g == 28))
+		if ((g == 0) || (g == 1) || (g == 28) || (g == 928))
 			return 1;
 		return 0;
 	}
@@ -303,6 +335,21 @@ static int queued_cmd_needs_motion_idle(const GCodeCommand *cmd)
 	return 0;
 }
 
+static int queued_cmd_is_soap_append(const GCodeCommand *cmd)
+{
+	if (cmd == 0)
+		return 0;
+	if ((cmd->Present & GCODE_PRESENT_M) == 0u)
+		return 0;
+	if ((int)(cmd->M + 0.5f) != 762)
+		return 0;
+	if ((cmd->Present & GCODE_PRESENT_S) == 0u)
+		return 0;
+	if (cmd->S < 0.5f)
+		return 0;
+	return 1;
+}
+
 void ProcessCommandQueue(void)
 {
 	GCodeCommand cmd;
@@ -311,6 +358,10 @@ void ProcessCommandQueue(void)
 		return;
 	cmd = CommandQueue[CommandQueueTail];
 	if (MotionIsBusy() && queued_cmd_needs_motion_idle(&cmd))
+		return;
+	/* M762 S1 copies the comment into the soap RAM ring. Do not dequeue
+	   if that ring is full — otherwise the line is lost. */
+	if (queued_cmd_is_soap_append(&cmd) && SoapAppendQueueIsFull())
 		return;
 	CommandQueueTail = (uint16_t)((CommandQueueTail + 1u) & (COMMAND_QUEUE_SIZE - 1u));
 	CommandsProcessed++;
@@ -335,12 +386,15 @@ void AsciiToFloat(COMPORT *com)
 	if (command_queue_try_enqueue(com) == 0)
 		return;
 	ParseLineCount++;
-	sprintf(line, ">RX:%s\n", LastRxLine);
-	AddSerialStringToBuffer(&com->TxBuffer, line);
-	sprintf(line, ">PA:%s:%s:%s:%s:%s:%s:%s\n",
-		ParseArgG, ParseArgM, ParseArgX, ParseArgY,
-		ParseArgZ, ParseArgS, ParseArgT);
-	AddSerialStringToBuffer(&com->TxBuffer, line);
+	if (ParseReportingEnable)
+	{
+		sprintf(line, ">RX:%s\n", LastRxLine);
+		AddSerialStringToBuffer(&com->TxBuffer, line);
+		sprintf(line, ">PA:%s:%s:%s:%s:%s:%s:%s\n",
+			ParseArgG, ParseArgM, ParseArgX, ParseArgY,
+			ParseArgZ, ParseArgS, ParseArgT);
+		AddSerialStringToBuffer(&com->TxBuffer, line);
+	}
 	if (com->CommandBuffer.CommandWaiting > 0u)
 		com->CommandBuffer.CommandWaiting--;
 	ResetGcodeParseBuffer(com);
@@ -450,7 +504,8 @@ void AddCharacterToAsciiArgs(COMPORT *com, uint8_t rawChar)
 	{
 		com->ParseStarted = 1u;
 		/* No extra LF — the host line already ends with a single 0x0A. */
-		AddSerialStringToBuffer(&com->TxBuffer, "Parsing");
+		if (ParseReportingEnable)
+			AddSerialStringToBuffer(&com->TxBuffer, "Parsing");
 	}
 
 	if (com->CommentFlag)
@@ -460,7 +515,6 @@ void AddCharacterToAsciiArgs(COMPORT *com, uint8_t rawChar)
 			*com->GCodeArgPtr = 0;
 			com->CommentFlag = 0;
 			set_ready_for_atof(com);
-			com->AcksWaiting++;
 			return;
 		}
 		*com->GCodeArgPtr++ = (char)rawChar;
@@ -474,7 +528,6 @@ void AddCharacterToAsciiArgs(COMPORT *com, uint8_t rawChar)
 		*com->GCodeArgPtr = 0;
 		com->CommentFlag = 0;
 		set_ready_for_atof(com);
-		com->AcksWaiting++;
 		return;
 	case '0':
 	case '1':

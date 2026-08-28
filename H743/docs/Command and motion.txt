@@ -29,8 +29,8 @@ Motors (table present, motion not generating steps)
     Timer.Role = AXIS_TIMER_DRIVE or AXIS_TIMER_MONITOR.
     DRIVE: connector feeds a stepper driver.
     MONITOR: jumper from a DRIVE connector; hardware counts position
-             (Axis 5 TIM9/TIM15 is count-up only — direction is firmware).
-             TIM5 is MajorAxisShadowCounter (32-bit remaining), not a motor.
+             (Axis 1 TIM15 is count-up only — direction is firmware).
+             LPTIM2 is the major shadow. TIM5 is Axis 5 B.
     Default Role is DRIVE. SetAxisTimerRole() flips the flag; timer HW
     init is later. Timers are not started yet.
 
@@ -59,21 +59,18 @@ Prepare one coordinated move (PrepareMoveFromDeltas)
      Sum of periods still equals totalMasterTicks at the end.
   6. Cruise: latch major count -> decelStartCount.
 
-G0/G1: PrepareMoveFromDeltas then StartCoordinatedMove. First live test: Axis 1
-TIM4 PD12/PD13, ITR0 from TIM1. Example: G0 X10 F100 (100 mm/min).
-MotionService_1kHz walks TIM1 PSC. LCD pages 4/5 still show the plan.
+G0/G1: PrepareMoveFromDeltas then StartCoordinatedMove. Axis 1 X is TIM15 PE5/PE6.
+Example: G0 X10 F100. MotionService_1kHz walks TIM1 PSC.
 
   Do not change SysTick 8000 Hz. Do not reuse TIM6 (leftover 1 MHz / 80 us).
 
 
-Next session — unified pin map (see docs/Pin function map.txt)
--------------------------------------------------------------
-  Artwork axes: TIM4 / TIM8 / TIM2 / TIM3 / TIM9(TIM15) / TIM5-shadow.
-  TIM1 PE7/PE11 master. Com[1] USART1 PB6/PA10.
+Pin map (see docs/Pin function map.txt)
+---------------------------------------
+  XYZABC = axes 1..6: TIM15 / TIM8 / TIM3 / TIM2 / TIM5 / TIM4.
+  TIM1 PE7/PE11 master. Com[1] USART1 PA9/PA10.
 
-  Map: Axis 1 TIM4 PD12/PD13, Axis 2 TIM8 PC6/PC7, Axis 3 TIM2,
-  Axis 4 TIM3, Axis 5 TIM9/TIM15 COUNT-UP ONLY, TIM5 = shadow counter.
-  JTAG on Axis 3 PB3 and Axis 4 PB4.
+  JTAG leftover: Axis 4 A PB3 (JTDO), Axis 3 Z PB4 (NJTRST).
 
   Constraints that stay:
     SysTick 8000 Hz 8/8/8/8 cascade

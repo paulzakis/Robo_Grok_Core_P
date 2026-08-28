@@ -22,6 +22,8 @@
 #define INVALID_ARG_VALUE        ((float)-999999)
 #define MICRONS_TO_MM            0.001f
 #define DEFAULT_MIN_ACCELERATION_CONSTANT 0.1f
+#define M208_ACCEL_MIN_UPS2               100.0f
+#define M208_ACCEL_MAX_UPS2               1000.0f
 #define JOG_MAXIMUM_VALUE_IN_MICRONS 10000.0f
 #define JOG_DEFAULT_VALUE_IN_MICRONS 20.0f
 #define JOG_MINIMUM_CHANGE_OF_DIRECTION_DELAY_MS 100
@@ -38,8 +40,8 @@
 #define MASTER_TICKS_PER_MAJOR_PULSE  TIM1_TICKS_PER_MAJOR
 #define TIM1_OVERSAMPLE_MIN           10u
 #define TIM1_OVERSAMPLE_MAX           100u
-/* Cruise TRGO target until TIM1 is programmed. Major PPS * K must fit this. */
-#define TIM1_TRGO_CRUISE_HZ           2000000u
+/* Max TIM1 TRGO (PE11). K is chosen so major PPS * K stays at or under this. */
+#define TIM1_TRGO_CRUISE_HZ           10000000u
 
 typedef enum {
 	FAIL = 0,
@@ -165,7 +167,7 @@ typedef struct {
 /* CH1 = STEP (or encoder A). CH2 = DIR (or encoder B).
    DRIVE:  timer outputs step/dir to a motor driver connector.
    MONITOR: same pins as inputs; jumper from a DRIVE connector to count
-            actual position (hardware up/down except Axis 6). */
+            actual position (hardware up/down except Axis 1 TIM15). */
 typedef enum {
 	AXIS_TIMER_DRIVE   = 0,
 	AXIS_TIMER_MONITOR = 1
@@ -258,6 +260,7 @@ typedef struct MotorStructure {
 	homingDirection_t HomingDirection;
 	float HomeDestinationInUnits;
 	int32_t HomeDestinationInPulses;
+	int32_t HomeHysteresisInPulses;
 	float HomeHysteresisInUnits;
 	float HomePopOffDistanceInUnits;
 	boolean HasBeenHomed;
@@ -269,7 +272,8 @@ typedef struct MotorStructure {
 	float latheAccelPer10ms;
 	float latheTargetSpeedPPS;
 	float latheCurrSpeedPPS;
-	sensorStruct HomeSense;
+	sensorStruct HomeSense;      /* coarse home, Home1 pin; M93 0=act LOW 1=act HIGH 2=ignore */
+	sensorStruct FineHomeSense;  /* fine home, Home2 pin; M98 same encoding */
 	sensorStruct FaultSense;
 	sensorStruct Limit1Sense;
 	sensorStruct Limit2Sense;
@@ -289,17 +293,17 @@ typedef struct MotorStructure {
 } MotorStructure;
 
 typedef struct {
-	int      majorAxis;
-	uint32_t majorPulses;
-	uint32_t ticksPerMajorPulse;
-	uint32_t totalMasterTicks;
-	uint32_t decelStartCount;
+	int      majorAxis;           /* Motors[] index of the axis with the most STEPs */
+	uint32_t majorPulses;         /* STEPs this move on that axis = |delta| * PPU (M92) */
+	uint32_t ticksPerMajorPulse;  /* k: TIM1 PWM pulses per one major STEP (ARR=k-1). Not PPU. Not TIM1 PSC. */
+	uint32_t totalMasterTicks;    /* majorPulses * k */
+	uint32_t decelStartCount;     /* major STEPs done when accel hit cruise; decel when remain <= this */
 	uint32_t movingMask;
 	float    pathD;
 	float    pathV;
 	float    pathAccel;
-	uint32_t pscStart;
-	uint32_t pscCruise;
+	uint32_t pscStart;            /* TIM1->PSC at vmin (slow); LUT[0] */
+	uint32_t pscCruise;           /* TIM1->PSC at Vpath (fast); LUT[N-1] */
 	uint32_t pulsesLeft; /* live copy of TIM5->CNT (major remaining) */
 	float    deltaUnits[MAX_NUMBER_OF_MOTORS];
 } MovePlan_t;
@@ -410,7 +414,7 @@ extern MotorStructure Motors[MAX_NUMBER_OF_MOTORS];
 extern motionQStruct motionQ;
 extern boolean _IncrementalMove;
 extern boolean _IncrementalEMove;
-extern float _TargetFeedRateInMmPerMin; /* modal F, G-code mm/min */
+extern float _TargetFeedRateInUPS; /* modal F, units/s */
 extern float _CurrentRequestedFeedrateInMmPerSec;
 extern float _ActualVectorRateInMmPerSec;
 extern int FirstAxisMotor;
@@ -427,6 +431,8 @@ extern DominantStruct _Dominant;
 extern jogZStruct _jogZ;
 extern joggingStruct _jogging;
 extern ABjoggingStruct _ABjogging;
+extern int LivePositionTracking; /* M780 S1: 1 Hz >PO: on last Ping port */
+extern int PositionReportForceAll; /* 1 = next tick report all axes */
 
 char getAxisLabel(int axisIndex);
 float ClampToMachineLimitsInPulsesPerSec(float);
@@ -448,6 +454,7 @@ void ClearAllMotorHeadOffsets(void);
 float SumOfAllMotorOffsets(MotorStructure *);
 void ResetAllMotionOffsetIndices(void);
 void DisableMotionTimers(void);
+#define STOP_ALL_TIMERS() DisableMotionTimers()
 void loadDominantTimer(void);
 void BindMotorTimers(void);
 void SetAxisTimerRole(MotorStructure *M, axisTimerRole_t role);
@@ -460,11 +467,12 @@ void InitMotionTimers(void);
 #define TIM1_SYNC_SLAVE   1
 extern int Tim1IsSlave; /* 0 = PE11 drives net, 1 = PE11 Hi-Z, PE7 ETR */
 extern int32_t Lptim1Cnt;  /* Axis 1 encoder pos (LPTIM1 IN1/IN2), unwrapped */
-extern uint32_t Lptim2Cnt; /* major shadow LPTIM2 (latched at move end) */
-extern uint32_t Axis1DirPin; /* GPIOB IDR PB7, refreshed 1 kHz */
+extern uint32_t Lptim2Cnt; /* LPTIM2->CNT hardware, 16-bit 0..65535 */
+extern uint32_t Lptim2Maj; /* unwrapped TIM1_CH2 edges / K (major steps) */
+extern uint32_t Axis1DirPin; /* X DIR PE6, refreshed 1 kHz */
 extern uint32_t Tim2Raw;   /* TIM2->CNT hardware pulse count */
 extern uint32_t Tim2Smcr;
-extern uint32_t Pa5Pin;    /* GPIOA IDR PA5 STEP-in */
+extern uint32_t Pa5Pin;    /* GPIOA IDR PA5 Axis 4 A STEP */
 extern uint32_t Tim4Cnt;   /* TIM4->CNT, intra-step PWM count not pulse count */
 extern uint32_t DiagMptg;
 extern int32_t MoveTargetPos[MAX_NUMBER_OF_MOTORS];
@@ -473,6 +481,7 @@ void AxisZeroPosition(int axis);
 void StartCoordinatedMove(float Vpath);
 void MotionService_1kHz(void);
 boolean MotionIsBusy(void);
+void HomingBeginG28(void); /* G28: coarse-home canned sequence */
 void loadMotorTimer(MotorStructure *M);
 void StartMove(void);
 void setupLatheModeToRun(MotorStructure *, float, direction_t);

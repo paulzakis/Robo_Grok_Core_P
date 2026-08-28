@@ -22,6 +22,11 @@
 #define SERIAL_CMD_BUFFER_SIZE           0x400u   /* 1K CommandBuffer */
 #define PROCESS_MAX_CHARS_PER_SLICE      50u
 #define SLICE_LEFTOVER_USEC              80u
+/* Withhold ASCII_ACK (0x06) until this much RX/cmd room remains.
+   Repetrel treats a missing ACK as NAK / wait. There is no NAK byte. */
+#define SERIAL_ACK_RX_HEADROOM           512u
+#define SERIAL_ACK_CMD_HEADROOM          256u
+#define SERIAL_ACK_QUEUE_HEADROOM        4
 
 /* MEG407 / ROBO25 control chars — classified while copying RxBuffer -> CommandBuffer. */
 #define NULL_CHAR                        0
@@ -78,7 +83,7 @@ typedef enum {
 #define MAX_CHARS_FOR_PARAMETER   20
 #define COMMENT_STRING_LENGTH     (256 + 3)
 #define LAST_RX_LINE_SIZE         40
-#define COMMAND_QUEUE_SIZE        16u
+#define COMMAND_QUEUE_SIZE        64u
 
 #define GCODE_PRESENT_A  (1u << 0)
 #define GCODE_PRESENT_B  (1u << 1)
@@ -87,6 +92,7 @@ typedef enum {
 #define GCODE_PRESENT_G  (1u << 6)
 #define GCODE_PRESENT_Q  (1u << 16)
 #define GCODE_PRESENT_M  (1u << 12)
+#define GCODE_PRESENT_P  (1u << 15)
 #define GCODE_PRESENT_S  (1u << 18)
 #define GCODE_PRESENT_T  (1u << 19)
 #define GCODE_PRESENT_X  (1u << 23)
@@ -107,8 +113,10 @@ typedef struct {
 	float C;
 	float F;
 	float Q;
+	float P;
 	float S;
 	float T;
+	char Comment[COMMENT_STRING_LENGTH];
 } GCodeCommand;
 
 typedef struct {
@@ -215,6 +223,10 @@ struct COMPORT {
 
 extern COMPORT Com[NUM_COM_PORTS];
 extern COMPORT *MasterCommPort;
+extern int ParseReportingEnable; /* M780 P1=echo Parsing/>RX/>PA, P0=off */
+
+void ParseRawLine(COMPORT *com, const char *line);
+int CommandQueueFreeSlots(void);
 extern uint32_t TestHeartbeatEnable; /* 0 = off (default). Set 1 to send Test\n on COMs. */
 extern uint32_t ParseLineCount;
 extern uint32_t ParseCharCount; /* chars fed to AddCharacterToAsciiArgs */
@@ -265,12 +277,14 @@ void InitCom_Buffers(COMPORT *com, uint8_t *rx_buffer, size_t rx_size,
 	uint8_t *rxUrgent_buffer, size_t rxUrgent_size,
 	uint8_t *cmd_buffer, size_t cmd_size);
 uint16_t ComBufferBytesFree(const ComBuffer *cb);
+int SerialCanAck(const COMPORT *com); /* 1 if ACK handshake may send 0x06 */
 void AddSerialCharToBuffer(ComBuffer *targetBuffer, uint8_t RawChar);
 void AddSerialBufferToBuffer(ComBuffer *targetBuffer, uint8_t *buf, uint16_t size);
 int AddSerialStringToBuffer(ComBuffer *targetBuffer, char *SourceString);
 void Harvest_Parse(COMPORT *com); /* RxBuffer -> parse; EOL sets ReadyForAtof */
 void HarvestDmaRx(COMPORT *com);  /* alias of Harvest_Parse */
 void ProcessRawRxChar(COMPORT *com, uint8_t rawChar);
+void sendError(char *s); /* ">ER:  0: N=line: ...\\n" */
 void sendRevisionString(COMPORT *com, char *reason);
 void pingReply(COMPORT *com);
 void ProcessSliceLeftover(void);

@@ -120,5 +120,8 @@ void M_Code_M608(void);
 void M_Code_M610(void);
 void M_Code_M611(void);
 void M_Code_M612(void);
+void M_Code_M761(void);
+void M_Code_M762(void);
+void M_Code_M780(void);
 
 #endif

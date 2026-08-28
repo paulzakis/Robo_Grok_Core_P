@@ -139,7 +139,6 @@ void UsbCdc_Service(void)
 	uint8_t buf[64];
 	uint32_t n;
 	uint32_t i;
-	uint32_t room;
 	COMPORT *com = &Com[COM_USB];
 
 	/* timeout 0: return immediately if the event queue is empty. */
@@ -168,45 +167,7 @@ void UsbCdc_Service(void)
 		ComHw_PushRx(com, buf, (uint16_t)n);
 	}
 
-	/* Many terminals never assert DTR, so tud_ready() stays 0. TX if enumerated. */
-	if (UsbCdcConfigured == 0u)
-		return;
-
-	room = tud_cdc_write_available();
-	if (room > sizeof(buf))
-		room = sizeof(buf);
-
-	n = 0;
-	if (com->AcksWaiting && (room > 0u))
-	{
-		buf[n++] = (uint8_t)ASCII_ACK;
-		com->AcksWaiting--;
-	}
-	if ((com->TxBuffer.buffer != 0) && (n < room))
-	{
-		for (i = n; i < room; i++)
-		{
-			if (com->TxBuffer.Head == com->TxBuffer.Tail)
-				break;
-			buf[i] = com->TxBuffer.buffer[com->TxBuffer.Tail];
-			com->TxBuffer.Tail++;
-			com->TxBuffer.Tail &= (uint16_t)(com->TxBuffer.Buffer_Size - 1u);
-			n++;
-			com->NumberOfCharactersSent++;
-		}
-	}
-	if (n)
-	{
-		uint32_t wr = tud_cdc_write(buf, n);
-		if (wr < n)
-		{
-			/* Put unsent bytes back so UsbTx only counts what USB accepted. */
-			com->TxBuffer.Tail = (uint16_t)((com->TxBuffer.Tail + com->TxBuffer.Buffer_Size - (n - wr))
-				& (com->TxBuffer.Buffer_Size - 1u));
-			com->NumberOfCharactersSent -= (n - wr);
-		}
-	}
-	(void)tud_cdc_write_flush();
+	UsbCdc_TryTx(com);
 }
 
 void PingUsb(void)
@@ -224,7 +185,66 @@ void PingUsb(void)
 
 void UsbCdc_TryTx(COMPORT *com)
 {
-	(void)com;
+	uint8_t buf[64];
+	uint32_t room;
+	uint32_t n;
+	uint32_t i;
+	uint32_t wr;
+	uint32_t ack_n;
+	uint32_t data_n;
+
+	/* ROBO25 PrintCheck: ACK first, and only if the host may send another line. */
+	if ((com == 0) || (UsbCdcConfigured == 0u))
+		return;
+	if (!tud_mounted())
+		return;
+
+	room = tud_cdc_write_available();
+	if (room == 0u)
+		return;
+	if (room > sizeof(buf))
+		room = sizeof(buf);
+
+	n = 0;
+	ack_n = 0;
+	while ((n < room) && com->AcksWaiting && SerialCanAck(com))
+	{
+		buf[n++] = (uint8_t)ASCII_ACK;
+		com->AcksWaiting--;
+		ack_n++;
+	}
+	if ((com->TxBuffer.buffer != 0) && (n < room))
+	{
+		for (i = n; i < room; i++)
+		{
+			if (com->TxBuffer.Head == com->TxBuffer.Tail)
+				break;
+			buf[i] = com->TxBuffer.buffer[com->TxBuffer.Tail];
+			com->TxBuffer.Tail++;
+			com->TxBuffer.Tail &= (uint16_t)(com->TxBuffer.Buffer_Size - 1u);
+			n++;
+		}
+	}
+	if (n == 0u)
+		return;
+
+	wr = tud_cdc_write(buf, n);
+	data_n = n - ack_n;
+	if (wr < n)
+	{
+		uint32_t sent_acks = (wr > ack_n) ? ack_n : wr;
+		uint32_t sent_data = (wr > ack_n) ? (wr - ack_n) : 0u;
+		uint32_t unsent_data = data_n - sent_data;
+
+		com->AcksWaiting += (ack_n - sent_acks);
+		if (unsent_data != 0u)
+		{
+			com->TxBuffer.Tail = (uint16_t)((com->TxBuffer.Tail + com->TxBuffer.Buffer_Size - unsent_data)
+				& (com->TxBuffer.Buffer_Size - 1u));
+		}
+	}
+	com->NumberOfCharactersSent += wr;
+	(void)tud_cdc_write_flush();
 }
 
 void InitComHardware(void)

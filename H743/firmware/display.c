@@ -18,7 +18,7 @@
 #include "colortables.h"
 #include "LcdDefinitions.h"
 
-int DisplayIndex = 6; /* boot on PULSE page (LPTIM / X..C) */
+int DisplayIndex = 7; /* boot on HOME sensor page (H1/H2 boxes) */
 uint32_t XmitDiagDisplay = 1u;
 uint32_t UpdateDiagLcdFlag = 1u; /* Com[2] 0x0B toggles remote LCD TX */
 char ssdDiagLCDLines[LCD_LINE_MAX_NUMBER][LCD_LINE_TEXT_LEN];
@@ -133,25 +133,112 @@ static void Format_Float3_3(uint8_t row, void *info, uint16_t *colorTable)
 	StoreDiagLine(row, varInfo->Label, strTempVal);
 }
 
+#define HOME_BOX_Y1     2u
+#define HOME_BOX_Y2     16u
+#define HOME_BOX_W      28u
+#define HOME_BOX_H1_X   80u
+#define HOME_BOX_H2_X   140u
+#define HOME_BOX_BRD    2u
+
+static void draw_home_sensor_box(uint16_t x, uint16_t *colorTable,
+	boolean enabled, sensorState_t state)
+{
+	uint16_t x2;
+	uint16_t border;
+	uint16_t fill;
+
+	x2 = (uint16_t)(x + HOME_BOX_W);
+	if (enabled == FALSE)
+	{
+		border = colorTable[COLOR_GRAY];
+		fill = colorTable[COLOR_BLACK];
+	}
+	else if (state == SENSOR_TRIPPED)
+	{
+		border = colorTable[COLOR_LIME];
+		fill = colorTable[COLOR_LIME];
+	}
+	else
+	{
+		border = colorTable[COLOR_RED];
+		fill = colorTable[COLOR_RED];
+	}
+	FillRect(x, HOME_BOX_Y1, x2, HOME_BOX_Y2, border);
+	FillRect((uint16_t)(x + HOME_BOX_BRD), (uint16_t)(HOME_BOX_Y1 + HOME_BOX_BRD),
+		(uint16_t)(x2 - HOME_BOX_BRD), (uint16_t)(HOME_BOX_Y2 - HOME_BOX_BRD), fill);
+}
+
+static MotorStructure *motor_from_position_ptr(uint32_t p)
+{
+	int i;
+
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		if ((uint32_t)&Motors[i].POSITION == p)
+			return &Motors[i];
+	}
+	return 0;
+}
+
+static sensorState_t home_pin_state(pinType pin, const sensorStruct *s)
+{
+	uint32_t high;
+
+	high = pinRead(pin);
+	if ((s != 0) && (s->Polarity == ACTIVE_LOW))
+		return high ? SENSOR_OPEN : SENSOR_TRIPPED;
+	return high ? SENSOR_TRIPPED : SENSOR_OPEN;
+}
+
 static void Format_MotorStatus(uint8_t row, void *info, uint16_t *colorTable)
 {
 	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
+	MotorStatusStruct *ms;
 	MotorStructure *M;
-	char strTempVal[40];
-	uint32_t ax;
+	char SSD_string[40];
+	char posStr[16];
+	int32_t pos;
+	sensorState_t h1st;
+	sensorState_t h2st;
+	boolean h1en;
+	boolean h2en;
+	char h1ch;
+	char h2ch;
 
-	ax = varInfo->Offset;
-	if (ax >= (uint32_t)MAX_NUMBER_OF_MOTORS)
-		ax = 0;
-	M = &Motors[ax];
-	snprintf(strTempVal, sizeof(strTempVal), "%s p%ld d%ld t%lu r%lu",
-		(M->MODE == PulseCounter) ? "Cnt" : "Drv",
-		(long)M->PULSES_IN_MOVE, (long)M->DIRECTION,
-		(unsigned long)M->MasterTicksPerStep,
-		(unsigned long)M->Plus1StepCount);
+	ms = (MotorStatusStruct *)varInfo->VariablePointer;
+	M = 0;
+	pos = 0;
+	h1en = FALSE;
+	h2en = FALSE;
+	h1st = SENSOR_OPEN;
+	h2st = SENSOR_OPEN;
+	if (ms != 0)
+	{
+		if (ms->MotorPosition != 0u)
+			pos = *(int32_t *)ms->MotorPosition;
+		M = motor_from_position_ptr(ms->MotorPosition);
+		if (M != 0)
+		{
+			h1en = M->HomeSense.Enabled;
+			h2en = M->FineHomeSense.Enabled;
+			h1st = home_pin_state(ms->GrossHomePin, &M->HomeSense);
+			h2st = home_pin_state(ms->FineHome, &M->FineHomeSense);
+		}
+		else
+		{
+			h1st = home_pin_state(ms->GrossHomePin, 0);
+			h2st = home_pin_state(ms->FineHome, 0);
+		}
+	}
+	h1ch = ((h1en != FALSE) && (h1st == SENSOR_TRIPPED)) ? '#' : '-';
+	h2ch = ((h2en != FALSE) && (h2st == SENSOR_TRIPPED)) ? '#' : '-';
+	snprintf(posStr, sizeof(posStr), "%ld", (long)pos);
+	snprintf(SSD_string, sizeof(SSD_string), "%ld  %c %c", (long)pos, h1ch, h2ch);
 	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
-	DrawString(VALUE_POS - 20, PADDING, strTempVal, colorTable[varInfo->Color_2]);
-	StoreDiagLine(row, varInfo->Label, strTempVal);
+	DrawString(24, PADDING, posStr, colorTable[varInfo->Color_2]);
+	draw_home_sensor_box(HOME_BOX_H1_X, colorTable, h1en, h1st);
+	draw_home_sensor_box(HOME_BOX_H2_X, colorTable, h2en, h2st);
+	StoreDiagLine(row, varInfo->Label, SSD_string);
 }
 
 static void Format_MajorDiag(uint8_t row, void *info, uint16_t *colorTable)
@@ -228,6 +315,16 @@ static void Format_AxisLive(uint8_t row, void *info, uint16_t *colorTable)
 	DrawString(COL_DLT, PADDING, sDlt, colorTable[varInfo->Color_2]);
 	snprintf(strTempVal, sizeof(strTempVal), "%s %s %s", sLoc, sTgt, sDlt);
 	StoreDiagLine(row, varInfo->Label, strTempVal);
+}
+
+static void Format_HomeHdr(uint8_t row, void *info, uint16_t *colorTable)
+{
+	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
+
+	DrawString(LEFT_PADDING, PADDING, varInfo->Label, colorTable[varInfo->Color_1]);
+	DrawString(HOME_BOX_H1_X, PADDING, "H1", colorTable[varInfo->Color_2]);
+	DrawString(HOME_BOX_H2_X, PADDING, "H2", colorTable[varInfo->Color_2]);
+	StoreDiagLine(row, "AXIS", "H1 H2");
 }
 
 static void Format_Title(uint8_t row, void *info, uint16_t *colorTable)
@@ -325,6 +422,9 @@ void UpdateScreen(SPI_LCD_HandleTypeDef *LcdHandler, LcdVariableInfo *table)
 				break;
 			case FUNC_COL_HDR:
 				Format_ColHdr((uint8_t)row, &table[row], colorTable);
+				break;
+			case FUNC_HOME_HDR:
+				Format_HomeHdr((uint8_t)row, &table[row], colorTable);
 				break;
 			default:
 				break;
