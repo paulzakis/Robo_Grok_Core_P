@@ -15,7 +15,8 @@ Ports
 -----
   Index     Name      Hardware
   Com[0]    USB       PA11 / PA12
-  Com[1]    USART1    PA9 TX / PA10 RX  115200 CH340 (LCD RST moved to PA15)
+  Com[1]    USART1    PA9 TX / PA10 RX  115200 CH340 on 743 (LCD RST is PA15)
+                      unused on 407 (PA9 is LCD RST; PB6 is C STEP)
   Com[2]    USART2    PD5 TX / PD6 RX   115200 SC01 / SSD
   Com[3]    USART3    PD8 TX / PB11 RX 19200  laser PSU  (TX was PB10; PB10 is LPTIM2_IN1)
   Com[4..6]           table { NULL }  (no UART4/5/6)

@@ -68,14 +68,15 @@ Example: G0 X10 F100. MotionService_1kHz walks TIM1 PSC.
 Pin map (see docs/Pin function map.txt)
 ---------------------------------------
   XYZABC = axes 1..6: TIM15 / TIM8 / TIM3 / TIM2 / TIM5 / TIM4.
-  TIM1 PE7/PE11 master. Com[1] USART1 PA9/PA10.
+  TIM1 PE7/PE11 master. 743 Com[1] USART1 PA9/PA10.
 
   JTAG leftover: Axis 4 A PB3 (JTDO), Axis 3 Z PB4 (NJTRST).
 
   Constraints that stay:
     SysTick 8000 Hz 8/8/8/8 cascade
     TIM6 leftover only
-    PA9 LCD RST (not USB VBUS)
+    743 LCD RST PA15 (USART1 TX PA9)
+    407 LCD RST PA9 (not USB VBUS, USART1 unused)
     PE2 LCD CS
     register-level timers, no HAL
 

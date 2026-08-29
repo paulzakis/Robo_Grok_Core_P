@@ -9,9 +9,11 @@ Each Motors[] axis has Timer { Role, TIMx, Ch1, Ch2, Home1, Home2 }.
   AXIS_TIMER_MONITOR  same pins as inputs.
 
 Firmware LIVE:
-  heartbeat, SPI3 LCD (RST PA15), ADC2, USB CDC, USART1 PA9/PA10,
-  USART2, USART3 PD8/PB11, TIM1, six axis STEP/DIR, LPTIM1, LPTIM2,
+  heartbeat, SPI3 LCD, ADC2, USB CDC, USART2, USART3 PD8/PB11,
+  TIM1, six axis STEP/DIR, LPTIM1, LPTIM2,
   CAN address GPIOs, Safety_IN, TIM6 leftover, SysTick.
+  743: LCD RST PA15, USART1 PA9/PA10.
+  407 Monitor: LCD RST PA9 (not USART1 TX, not VBUS). USART1 unused.
 
 Silicon notes:
   TIM8 PC6/PC7 AF3. TIM15 PE5 AF4. LPTIM1_IN2 PE1 is AF1 (not AF10).
@@ -75,19 +77,24 @@ Silicon notes:
   5     B   TIM5    PA0      PA1
   6     C   TIM4    PB6      PB7
 
-  Monitor  (no TIM1 master; TIM1/2/3/4/5/8 encoder mode 1 = STEP/DIR up-down)
-  Axis  G   Timer   STEP     DIR
-  1     X   TIM1    PE9      PE11     TIM15 cannot up/down; jumper X STEP/DIR here
-  2     Y   TIM8    PC6      PC7
-  3     Z   TIM3    PB4      PB5
-  4     A   TIM2    PA5      PB3
-  5     B   TIM5    PA0      PA1
-  6     C   TIM4    PB6      PB7
+  Monitor  (no TIM1 master. 743 STEP/DIR tied 1:1 to 407 TIM CH1/CH2.
+            Extclk-1 on CH1 falling; CH2 is TI2 DIR, CR1 DIR follows the pin.
+            Encoder modes net to 0 on STEP/DIR — do not use them.)
+  Axis  G   Timer   STEP     DIR      1:1 743 <-> 407
+  1     X   TIM1    PE9      PE11     407 and H743 monitor (not TIM9)
+  2     Y   TIM8    PC6      PC7      yes
+  3     Z   TIM3    PB4      PB5      yes
+  4     A   TIM2    PA5      PB3      yes
+  5     B   TIM5    PA0      PA1      yes
+  6     C   TIM4    PB6      PB7      yes
 
-  Monitor: PE11 is X DIR, so LPTIM2 is not used (no TIM1 PWM).
+  407 Monitor X: TIM1 PE9 STEP / PE11 DIR (from 743 PE9/PE11). Not TIM9.
 
   Dual build: H743 CONTROL (ST-Link SN 4) + F407 MONITOR
   (ST-Link SN E1007200D0D2139393740544). build.bat / flash.bat do both.
+
+  407 LCD RST is PA9 (same as original MEG407). 743 LCD RST is PA15 so
+  USART1 TX can stay PA9. 407 USART1 is unused: PA9 is RST, PB6 is C STEP.
 
 
 --------------------------------------------------------------------------------
@@ -130,15 +137,17 @@ Silicon notes:
   2    USART2   PD5    PD6     115200   SC01 / SSD            LIVE
   3    USART3   PD8    PB11    19200    laser PSU             LIVE
 
-  USART1 TX is PA9, not PB6 (TIM4 Axis 6 C STEP) and not VBUS.
+  743 USART1 TX is PA9, not PB6 (TIM4 Axis 6 C STEP) and not VBUS.
   USART3 TX is PD8, not PB8 (laser PWM) and not PB10 (LPTIM2_IN1).
-  LCD RST is PA15, not PA9.
+  743 LCD RST is PA15 (frees PA9 for USART1 TX).
+  407 LCD RST is PA9. 407 USART1 is unused (PB6 is C STEP).
 
 
 --------------------------------------------------------------------------------
 6. SPI / CAN / ADC
 --------------------------------------------------------------------------------
-  SPI3 LCD (LIVE)  SCK PC10  MOSI PC12  RS PC11  CS PE2  RST PA15    AF6
+  SPI3 LCD (LIVE)  SCK PC10  MOSI PC12  RS PC11  CS PE2  AF6
+                   RST PA15 on 743, RST PA9 on 407.
                    SPI3 hardware NSS is also PA15 — keep AFCNTR=0 so
                    SPI3 does not claim PA15. CS stays GPIO PE2.
   SPI2 aux         SCK PD3   MOSI PC3   MISO PC0  CS PD7  RST PC2    AF5  spec
@@ -154,7 +163,7 @@ Silicon notes:
   PC13     Heartbeat LED
   PA13     SWDIO          (not JTDO — JTDO is PB3)
   PA14     SWCLK          (not NJTRST — NJTRST is PB4)
-  PA15     LCD RST        was JTDI; GPIO after pinInit
+  PA15     743 LCD RST    was JTDI; GPIO after pinInit. 407 unused.
   PB1      unassigned     H743 BOOT0 is its own pin; F407 BOOT1 was PB2
   PH0/PH1  HSE 8 MHz
   PC14/15  LSE / XTAL32
@@ -176,13 +185,13 @@ Silicon notes:
   PA6    Laser gate   TIM13_CH1                AF9                spec
   PA7    HSS2 PWM     TIM14_CH1                AF9                spec
   PA8    CanAddress1                           GPIO in PU         LIVE
-  PA9    USART1 TX                             AF7                LIVE
-  PA10   USART1 RX                             AF7                LIVE
+  PA9    743 USART1 TX / 407 LCD RST           AF7 / GPIO out     LIVE
+  PA10   USART1 RX (743)                       AF7                LIVE
   PA11   USB DM                                AF10               LIVE
   PA12   USB DP                                AF10               LIVE
   PA13   SWDIO                                 AF0                keep
   PA14   SWCLK                                 AF0                keep
-  PA15   LCD RST                               GPIO out           LIVE  (JTDI)
+  PA15   743 LCD RST (JTDI GPIO) / 407 unused  GPIO out           LIVE  (743)
 
   PB2    Axis 5 B Home2                        GPIO in            LIVE
   PB3    Axis 4 A DIR   GPIO                   GPIO out           LIVE  (JTDO)
@@ -265,8 +274,9 @@ Silicon notes:
 
   TAKEN from the dump:
 
-  LCD RST PA15              frees PA9 for USART1 TX. SPI3 AFCNTR must stay 0.
-  USART1 TX PA9 / RX PA10
+  743 LCD RST PA15          frees PA9 for USART1 TX. SPI3 AFCNTR must stay 0.
+  407 LCD RST PA9           USART1 unused (PB6 is C STEP). USB NOVBUSSENS.
+  USART1 TX PA9 / RX PA10   743 only
   USART3 TX PD8 / RX PB11
   Axis 6 homes PE10 / PE8   leave TIM1 CH2N / CH1N off
   CanAddress PE0 PA8 PE4 PE3

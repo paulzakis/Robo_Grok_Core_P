@@ -22,6 +22,7 @@ int32_t Lptim1Cnt = 0;
 uint32_t Lptim2Cnt = 0; /* LPTIM2->CNT, 16-bit hardware */
 uint32_t Lptim2Maj = 0; /* unwrapped TIM1 edges / K = major steps */
 static int32_t monitorHi[MAX_NUMBER_OF_MOTORS]; /* 16-bit timer overflow extension */
+static uint32_t pulseCntLast[MAX_NUMBER_OF_MOTORS];
 uint32_t Axis1DirPin = 0;
 uint32_t Tim2Raw = 0;
 uint32_t Tim2Smcr = 0;
@@ -227,6 +228,18 @@ static int timer_is_32bit(TIM_TypeDef *t)
 	return ((t == TIM2) || (t == TIM5)) ? 1 : 0;
 }
 
+/* TIM1/2/3/4/5/8 have CR1 DIR. TIM15 count up only. */
+static int timer_has_dir_bit(TIM_TypeDef *t)
+{
+	if (t == 0)
+		return 0;
+#if defined(STM32H743xx)
+	if (t == TIM15)
+		return 0;
+#endif
+	return 1;
+}
+
 int MonitorTimerNumber(int axis)
 {
 	TIM_TypeDef *t;
@@ -249,22 +262,16 @@ int MonitorTimerNumber(int axis)
 int32_t MonitorReadCount(int axis)
 {
 	TIM_TypeDef *t;
-	uint16_t cnt;
-	int32_t hi;
 
 	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
 		return 0;
 	t = Motors[axis].Timer.TIMx;
 	if (t == 0)
 		return Motors[axis].POSITION;
+	/* Read only. Never write CR1/EGR/SR/CNT — that looked like a reset on LCD refresh. */
 	if (timer_is_32bit(t))
 		return (int32_t)t->CNT;
-	do
-	{
-		hi = monitorHi[axis];
-		cnt = (uint16_t)t->CNT;
-	} while (hi != monitorHi[axis]);
-	return (hi * 65536) + (int32_t)cnt;
+	return (int32_t)(uint16_t)t->CNT;
 }
 
 static int axis_from_timer(TIM_TypeDef *t)
@@ -289,7 +296,7 @@ static void monitor_tim_up_isr(TIM_TypeDef *t)
 	axis = axis_from_timer(t);
 	if (axis < 0)
 		return;
-	if ((t->CR1 & TIM_CR1_DIR) != 0u)
+	if (timer_has_dir_bit(t) && ((t->CR1 & TIM_CR1_DIR) != 0u))
 		monitorHi[axis]--;
 	else
 		monitorHi[axis]++;
@@ -359,7 +366,8 @@ typedef struct {
 	axisMode_t mode;
 } MotorTimerMapEntry;
 
-/* CONTROL: TIM1 master, TIM15 drives X. MONITOR: TIM1/2/3/4/5/8 encoder STEP/DIR. */
+/* CONTROL: TIM1 master, TIM15 drives X.
+   MONITOR: 1:1 STEP->CH1 DIR->CH2. Extclk-1 on CH1, CH2 level -> CR1 DIR. */
 static const MotorTimerMapEntry MotorTimerMapControl[MAX_NUMBER_OF_MOTORS] = {
 	{ AXIS1_TIM, PIN_AXIS1_STEP_PE5,  PIN_AXIS1_DIR_PE6,  PIN_AXIS1_HOME1_PD15, PIN_AXIS1_HOME2_PD14, 1, MtrDriver }, /* X TIM15 */
 	{ TIM8,      PIN_AXIS2_STEP_PC6,  PIN_AXIS2_DIR_PC7,  PIN_AXIS2_HOME1_PD9,  PIN_AXIS2_HOME2_PD10, 0, MtrDriver }, /* Y */
@@ -369,9 +377,9 @@ static const MotorTimerMapEntry MotorTimerMapControl[MAX_NUMBER_OF_MOTORS] = {
 	{ TIM4,      PIN_AXIS6_STEP_PB6,  PIN_AXIS6_DIR_PB7,  PIN_AXIS6_HOME1_PE10, PIN_AXIS6_HOME2_PE8,  0, MtrDriver }, /* C */
 };
 
-/* X: TIM1 PE9/PE11 (TIM15 cannot up/down). Y..C: same STEP pins, DIR as TIM CH2 AF. */
+/* 407/H743 monitor X is TIM1 PE9/PE11 (not TIM9). Y..C 1:1 with 743. */
 static const MotorTimerMapEntry MotorTimerMapMonitor[MAX_NUMBER_OF_MOTORS] = {
-	{ TIM1, PIN_TIM1_CH1_PE9,     PIN_TIM1_CH2_PE11,    PIN_AXIS1_HOME1_PD15, PIN_AXIS1_HOME2_PD14, 0, PulseCounter },
+	{ TIM1, PIN_MON_X_STEP,       PIN_MON_X_DIR,        PIN_AXIS1_HOME1_PD15, PIN_AXIS1_HOME2_PD14, 0, PulseCounter },
 	{ TIM8, PIN_AXIS2_STEP_PC6,   PIN_AXIS2_DIR_IN_PC7, PIN_AXIS2_HOME1_PD9,  PIN_AXIS2_HOME2_PD10, 0, PulseCounter },
 	{ TIM3, PIN_AXIS3_STEP_PB4,   PIN_AXIS3_DIR_IN_PB5, PIN_AXIS3_HOME1_PB15, PIN_AXIS3_HOME2_PE14, 0, PulseCounter },
 	{ TIM2, PIN_AXIS4_STEP_PA5,   PIN_AXIS4_DIR_IN_PB3, PIN_AXIS4_HOME1_PB12, PIN_AXIS4_HOME2_PB13, 0, PulseCounter },
@@ -757,7 +765,6 @@ static uint32_t axisTickAcc[MAX_NUMBER_OF_MOTORS];
 static uint32_t axisPulsesIssued[MAX_NUMBER_OF_MOTORS];
 static uint32_t lptim1_last;
 static int32_t lptim1_pos_at_start;
-static uint32_t pulseCntLast[MAX_NUMBER_OF_MOTORS];
 
 /* 1 kHz: non-major slaves divide TIM1 between T and T+1.
  * have must be actual (or modeled) steps, not software POSITION — that is
@@ -935,13 +942,20 @@ static void rcc_enable_tim(TIM_TypeDef *t)
 	else if (t == TIM5)
 		rcc_release_tim(&RCC->APB1LENR, &RCC->APB1LRSTR, RCC_APB1LENR_TIM5EN);
 #else
-	if (t == TIM1) { RCC->APB2ENR |= RCC_APB2ENR_TIM1EN; (void)RCC->APB2ENR; }
-	else if (t == TIM8) { RCC->APB2ENR |= RCC_APB2ENR_TIM8EN; (void)RCC->APB2ENR; }
-	else if (t == TIM9) { RCC->APB2ENR |= RCC_APB2ENR_TIM9EN; (void)RCC->APB2ENR; }
-	else if (t == TIM2) { RCC->APB1ENR |= RCC_APB1ENR_TIM2EN; (void)RCC->APB1ENR; }
-	else if (t == TIM3) { RCC->APB1ENR |= RCC_APB1ENR_TIM3EN; (void)RCC->APB1ENR; }
-	else if (t == TIM4) { RCC->APB1ENR |= RCC_APB1ENR_TIM4EN; (void)RCC->APB1ENR; }
-	else if (t == TIM5) { RCC->APB1ENR |= RCC_APB1ENR_TIM5EN; (void)RCC->APB1ENR; }
+	if (t == TIM1)
+		rcc_release_tim(&RCC->APB2ENR, &RCC->APB2RSTR, RCC_APB2ENR_TIM1EN);
+	else if (t == TIM8)
+		rcc_release_tim(&RCC->APB2ENR, &RCC->APB2RSTR, RCC_APB2ENR_TIM8EN);
+	else if (t == TIM9)
+		rcc_release_tim(&RCC->APB2ENR, &RCC->APB2RSTR, RCC_APB2ENR_TIM9EN);
+	else if (t == TIM2)
+		rcc_release_tim(&RCC->APB1ENR, &RCC->APB1RSTR, RCC_APB1ENR_TIM2EN);
+	else if (t == TIM3)
+		rcc_release_tim(&RCC->APB1ENR, &RCC->APB1RSTR, RCC_APB1ENR_TIM3EN);
+	else if (t == TIM4)
+		rcc_release_tim(&RCC->APB1ENR, &RCC->APB1RSTR, RCC_APB1ENR_TIM4EN);
+	else if (t == TIM5)
+		rcc_release_tim(&RCC->APB1ENR, &RCC->APB1RSTR, RCC_APB1ENR_TIM5EN);
 #endif
 }
 
@@ -1149,7 +1163,10 @@ static void init_pulse_counter_axis(int i)
 	pulseCntLast[i] = 0;
 }
 
-/* Encoder mode 1: count TI1 (STEP) edges, up/down from TI2 (DIR) level. Pulse-exact. */
+/* 743 STEP/DIR are 1:1 onto 407 TIM CH1/CH2 (Y PC6/7, Z PB4/5, A PA5/PB3,
+   B PA0/1, C PB6/7). CH1 = falling STEP (extclk-1). CH2 = DIR input (AF,
+   CC2S=TI2, not OC — 743 drives DIR). CR1 DIR follows CH2 level.
+   Encoder modes 1-3 net to 0 on STEP/DIR (both STEP edges, static DIR). */
 static void init_step_dir_encoder_axis(int i)
 {
 	MotorStructure *M = &Motors[i];
@@ -1175,19 +1192,17 @@ static void init_step_dir_encoder_axis(int i)
 	arr = ((t == TIM2) || (t == TIM5)) ? 0xFFFFFFFFu : 0xFFFFu;
 	t->ARR = arr;
 	t->CNT = 0;
-	t->CCMR1 = TIM_CCMR1_CC1S_0 | TIM_CCMR1_CC2S_0;
-	/* Idle-low STEP: count falling. DIR level on TI2 selects up vs down. */
-	t->CCER = TIM_CCER_CC1E | TIM_CCER_CC1P | TIM_CCER_CC2E;
-	t->SMCR = TIM_SMCR_SMS_0; /* encoder mode 1 — not H7 TIM_SMCR_SMS (SMS_3) */
+	t->CCMR1 = TIM_CCMR1_CC1S_0 | TIM_CCMR1_CC2S_0; /* CH1 TI1, CH2 TI2 */
+	t->CCER = TIM_CCER_CC1E | TIM_CCER_CC1P | TIM_CCER_CC2E; /* falling STEP */
+	/* SMS=111 extclk1, TS=101 TI1FP1. No UG after CEN (UG zeros CNT). */
+	t->SMCR = (7u) | (5u << 4);
 	if (tim_needs_moe(t))
 		t->BDTR = TIM_BDTR_MOE | TIM_BDTR_AOE;
-	t->EGR = TIM_EGR_UG;
 	t->CNT = 0;
 	t->SR = 0;
 	monitorHi[i] = 0;
 	pulseCntLast[i] = 0;
-	t->CR1 = TIM_CR1_CEN;
-	monitor_enable_overflow_irq(i, t);
+	t->CR1 = TIM_CR1_CEN; /* DIR=0 count-up only; 1 kHz DIR writes walked CNT back to 0 */
 }
 
 /* Ext-clk-1 only counts. CR1 DIR makes CNT up or down from the DIR pin (no IRQ). */
@@ -1202,7 +1217,7 @@ static void pulse_counter_apply_dir(void)
 	{
 		M = &Motors[i];
 		t = M->Timer.TIMx;
-		if ((M->MODE != PulseCounter) || (t == 0))
+		if ((M->MODE != PulseCounter) || (t == 0) || !timer_has_dir_bit(t))
 			continue;
 		cr1 = t->CR1;
 		if (pinRead(M->Timer.Ch2) != 0u)
@@ -1553,10 +1568,8 @@ void SetTim1SyncRole(int slave)
 	if (MotionIsMonitor())
 		return;
 	/* One net: PE11 -- PE7 -- PB10.
-	   PE7 is TIM1_ETR (input only) on silicon — there is no TIM1 CHx on PE7.
-	   Master: PE11 TIM1_CH2 PWM is the only driver. PE7 is GPIO floating so
-	           AF push-pull ETR cannot fight PE11. LPTIM2 IN1 on PB10 hears PE11.
-	   Slave:  PE7 AF ETR, PE11 Hi-Z. Reset mode + TS=ETRF. No ECE. */
+	   Master: PE11 TIM1_CH2 PWM is the only driver. PE7 GPIO floating.
+	   LPTIM2 IN1 on PB10 hears PE11. Slave: PE7 AF ETR, PE11 Hi-Z. */
 	TIM1->CR1 &= (uint16_t)~TIM_CR1_CEN;
 	TIM1->CCER &= (uint16_t)~(TIM_CCER_CC2E | TIM_CCER_CC2NE);
 	TIM1->CR2 = (2u << 4); /* MMS = update TRGO */

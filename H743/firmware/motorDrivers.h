@@ -16,8 +16,8 @@
 #include "PinOut.h"
 
 /* CPU role. CONTROL = this project's motion generator (default).
-   MONITOR = second H743: TIM1/2/3/4/5/8 count STEP/DIR, no TIM1 master.
-   Rebuild after changing. X monitor uses TIM1 (PE9/PE11); TIM15 cannot up/down. */
+   MONITOR = 743 STEP/DIR 1:1 onto TIM CH1/CH2. Extclk-1 falling CH1.
+   407 X = TIM1 PE9/PE11 (not TIM9). Y..C = TIM8/3/2/5/4. */
 #define MOTION_ROLE_CONTROL  0
 #define MOTION_ROLE_MONITOR  1
 #ifndef MOTION_ROLE

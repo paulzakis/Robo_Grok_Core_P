@@ -66,7 +66,7 @@ void InitSerialBuffers(void)
 	uint32_t i;
 
 	Com[COM_USB].ComType = COMTYPE_MAIN;
-	Com[COM_UART1].ComType = COMTYPE_MAIN; /* USART1 PA9/PA10 CH340 */
+	Com[COM_UART1].ComType = COMTYPE_MAIN; /* USART1 PA9/PA10 CH340 on 743; unused on 407 (PA9 is LCD RST) */
 	Com[COM_UART2].ComType = COMTYPE_MAIN; /* USART2 PD5/PD6 SC01 */
 	Com[COM_UART3].ComType = COMTYPE_EQUIP; /* USART3 PD8/PB11 laser */
 
@@ -561,7 +561,8 @@ void ProcessWaitingCommands(void)
 }
 
 /* The table MUST have SERIAL_UART_NUM (6) entries. Index 0 is USB.
-   Com[1] = USART1 PA9/PA10. Com[2] = USART2. Com[3] = USART3 PD8/PB11 19200.
+   743 Com[1] = USART1 PA9/PA10. 407 USART1 is unused: PA9 is LCD RST, PB6 is C STEP.
+   Com[2] = USART2. Com[3] = USART3 PD8/PB11 19200.
    F4 dma_channel = CHSEL. H7 dma_channel = DMAMUX request ID. */
 #if defined(STM32H743xx)
 #define UART_DMAMUX_USART1_RX  41u
@@ -602,11 +603,7 @@ static const Uart_configuration Uart_Configurations[SERIAL_UART_NUM] = {
 		42000000u, &DMA1->LIFCR, (0xFCu << 6), 0 },
 	{ NULL },
 	{ NULL },
-	{ USART1, 115200, &RCC->APB2ENR, RCC_APB2ENR_USART1EN,
-		PIN_NUM_06, PIN_NUM_10, PIN_PORT_B, PIN_AF_USART1, &RCC->AHB1ENR, RCC_AHB1ENR_GPIOBEN,
-		PIN_PORT_A, &RCC->AHB1ENR, RCC_AHB1ENR_GPIOAEN,
-		&RCC->AHB1ENR, RCC_AHB1ENR_DMA2EN, 4, DMA2_Stream2, &Com[COM_UART1],
-		84000000u, &DMA2->LIFCR, (0x3Fu << 16), 0 },
+	{ NULL }, /* USART1: 407 PA9 is LCD RST; PB6 is Axis 6 C STEP */
 };
 #endif
 

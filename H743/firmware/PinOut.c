@@ -113,7 +113,7 @@ void pinInitAll(void)
 	pinInit(PIN_CAN_ADDR3_PE3);
 	pinInit(PIN_SAFETY_IN_PE15);
 	/* Motion / home / HSS / CAN / SPI2 macros: homes pinInit'd with timers.
-	   Axis 1 X Home1/Home2 = PD15/PD14. LCD RST is PA15 (JTDI as GPIO). */
+	   Axis 1 X Home1/Home2 = PD15/PD14. LCD RST: 743 PA15 (JTDI as GPIO), 407 PA9. */
 }
 
 void pinClear(pinType pin)

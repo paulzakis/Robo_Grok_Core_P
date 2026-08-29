@@ -24,6 +24,8 @@ uint32_t UpdateDiagLcdFlag = 1u; /* Com[2] 0x0B toggles remote LCD TX */
 char ssdDiagLCDLines[LCD_LINE_MAX_NUMBER][LCD_LINE_TEXT_LEN];
 int DiagLcdLineIndex;
 static char sendSSDLCDLineTempBuffer[256];
+static int32_t monLcdSnap[MAX_NUMBER_OF_MOTORS];
+static uint32_t monLcdSnapValid;
 
 static void WriteGuiBuffer(int row)
 {
@@ -341,7 +343,7 @@ static void Format_AxisLive(uint8_t row, void *info, uint16_t *colorTable)
 	if (ax >= (uint32_t)MAX_NUMBER_OF_MOTORS)
 		ax = 0;
 	M = &Motors[ax];
-	loc = MotionIsMonitor() ? MonitorReadCount((int)ax) : M->POSITION;
+	loc = (MotionIsMonitor() && monLcdSnapValid) ? monLcdSnap[ax] : M->POSITION;
 	dlt = M->PULSES_TO_GO;
 	snprintf(sLoc, sizeof(sLoc), "%ld", (long)loc);
 	fmt_units3(sTgt, sizeof(sTgt), loc, M->UnitsPerPulse);
@@ -394,10 +396,7 @@ static void Format_MonCount(uint8_t row, void *info, uint16_t *colorTable)
 		ax = 0;
 	M = &Motors[ax];
 	timn = MonitorTimerNumber((int)ax);
-	if (MotionIsMonitor())
-		cnt = MonitorReadCount((int)ax);
-	else
-		cnt = M->POSITION;
+	cnt = (MotionIsMonitor() && monLcdSnapValid) ? monLcdSnap[ax] : M->POSITION;
 	if (cnt < 0)
 		snprintf(sCnt, sizeof(sCnt), "-%07ld", (long)(-cnt));
 	else
@@ -470,6 +469,8 @@ void UpdateScreen(SPI_LCD_HandleTypeDef *LcdHandler, LcdVariableInfo *table)
 	uint8_t isValid = 1;
 	uint16_t *colorTable;
 	uint16_t i;
+	int ax;
+	uint32_t primask;
 
 	if (LcdHandler == 0 || LcdHandler->InitState == 0)
 		return;
@@ -477,6 +478,18 @@ void UpdateScreen(SPI_LCD_HandleTypeDef *LcdHandler, LcdVariableInfo *table)
 	colorTable = LcdHandler->ColorTable;
 	if (colorTable == 0)
 		return;
+
+	/* One CNT read per axis per frame. SPI paint takes tens of ms. */
+	if (MotionIsMonitor())
+	{
+		primask = __get_PRIMASK();
+		__disable_irq();
+		for (ax = 0; ax < (int)MAX_NUMBER_OF_MOTORS; ax++)
+			monLcdSnap[ax] = MonitorReadCount(ax);
+		__set_PRIMASK(primask);
+		monLcdSnapValid = 1u;
+	}
+
 	for (i = 0; i <= LCD_HEIGHT; i = (uint16_t)(i + LCD_LINESIZE))
 	{
 		ResetGuiBuffer(colorTable[COLOR_BLACK]);
