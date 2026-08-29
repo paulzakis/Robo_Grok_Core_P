@@ -169,15 +169,27 @@ LcdVariableInfo MotionPulseTable[] = {
 	{ 0, "", FUNC_INT, 0, 0, 0 }
 };
 
-/* Page 7: coarse H1 / fine H2. Format_MotorStatus samples pins each LCD pass. */
+/* Page 7: same row on 743 and 407 — X_1 00000000 0000.000 [H1] [H2] */
 LcdVariableInfo HomeSenseTable[] = {
-	{ (uint32_t)1, "HOME", FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
-	{ (uint32_t)1, "AXIS", FUNC_HOME_HDR, COLOR_WHITE, COLOR_YELLOW, 0 },
-	{ (uint32_t)&MotorXStatus, "X", FUNC_MOTOR_STATUS, COLOR_WHITE, COLOR_LIME, 0 },
-	{ (uint32_t)&MotorYStatus, "Y", FUNC_MOTOR_STATUS, COLOR_WHITE, COLOR_LIME, 0 },
-	{ (uint32_t)&MotorZStatus, "Z", FUNC_MOTOR_STATUS, COLOR_WHITE, COLOR_LIME, 0 },
-	{ (uint32_t)&MotorAStatus, "A", FUNC_MOTOR_STATUS, COLOR_WHITE, COLOR_YELLOW, 0 },
-	{ (uint32_t)&MotorBStatus, "B", FUNC_MOTOR_STATUS, COLOR_WHITE, COLOR_YELLOW, 0 },
-	{ (uint32_t)&MotorCStatus, "C", FUNC_MOTOR_STATUS, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)MotionRoleName, "MODE", FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)1, "Ax_T", FUNC_MON_HDR, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Motors[0], "X", FUNC_MON_COUNT, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Motors[1], "Y", FUNC_MON_COUNT, COLOR_WHITE, COLOR_LIME, 1 },
+	{ (uint32_t)&Motors[2], "Z", FUNC_MON_COUNT, COLOR_WHITE, COLOR_LIME, 2 },
+	{ (uint32_t)&Motors[3], "A", FUNC_MON_COUNT, COLOR_WHITE, COLOR_YELLOW, 3 },
+	{ (uint32_t)&Motors[4], "B", FUNC_MON_COUNT, COLOR_WHITE, COLOR_YELLOW, 4 },
+	{ (uint32_t)&Motors[5], "C", FUNC_MON_COUNT, COLOR_WHITE, COLOR_CYAN, 5 },
+	{ 0, "", FUNC_INT, 0, 0, 0 }
+};
+
+LcdVariableInfo MonitorCountTable[] = {
+	{ (uint32_t)MotionRoleName, "MODE", FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)1, "Ax_T", FUNC_MON_HDR, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Motors[0], "X", FUNC_MON_COUNT, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Motors[1], "Y", FUNC_MON_COUNT, COLOR_WHITE, COLOR_LIME, 1 },
+	{ (uint32_t)&Motors[2], "Z", FUNC_MON_COUNT, COLOR_WHITE, COLOR_LIME, 2 },
+	{ (uint32_t)&Motors[3], "A", FUNC_MON_COUNT, COLOR_WHITE, COLOR_YELLOW, 3 },
+	{ (uint32_t)&Motors[4], "B", FUNC_MON_COUNT, COLOR_WHITE, COLOR_YELLOW, 4 },
+	{ (uint32_t)&Motors[5], "C", FUNC_MON_COUNT, COLOR_WHITE, COLOR_CYAN, 5 },
 	{ 0, "", FUNC_INT, 0, 0, 0 }
 };

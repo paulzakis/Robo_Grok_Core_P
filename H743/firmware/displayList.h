@@ -34,7 +34,9 @@ typedef enum {
 	FUNC_SHAD_X,
 	FUNC_AXIS_LIVE,
 	FUNC_COL_HDR,
-	FUNC_HOME_HDR
+	FUNC_HOME_HDR,
+	FUNC_MON_HDR,
+	FUNC_MON_COUNT
 } DISPLAYFUNCTYPE;
 
 typedef struct {
@@ -75,5 +77,6 @@ extern LcdVariableInfo MotionPlanTable[];
 extern LcdVariableInfo MotionAxisTable[];
 extern LcdVariableInfo MotionPulseTable[];
 extern LcdVariableInfo HomeSenseTable[];
+extern LcdVariableInfo MonitorCountTable[];
 
 #endif

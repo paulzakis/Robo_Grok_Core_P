@@ -223,5 +223,5 @@ void Init_Display(SPI_LCD_HandleTypeDef *LcdHandler, uint8_t SpiIndex, color_mod
 	LcdHandler->ColorTable = ColorNormalTable;
 	ST7789_Init(colorMode);
 	LcdHandler->InitState = 1;
-	ST7789_SetDirection(PORTRAIT_ROT180);
+	ST7789_SetDirection(MYLCD_ORIENTATION);
 }

@@ -104,9 +104,15 @@ void Crash_Handler(char *source)
 static uint32_t watchdogLastKick;
 static uint32_t watchdogStallTicks;
 
+#if defined(STM32H743xx)
+#define IWDG_HW  IWDG1
+#else
+#define IWDG_HW  IWDG
+#endif
+
 static void iwdg_kick(void)
 {
-	IWDG1->KR = 0xAAAAu;
+	IWDG_HW->KR = 0xAAAAu;
 }
 
 static void Init_IWDG_1s(void)
@@ -116,20 +122,20 @@ static void Init_IWDG_1s(void)
 #if defined(DBGMCU_APB4FZ1_DBG_IWDG1)
 	DBGMCU->APB4FZ1 |= DBGMCU_APB4FZ1_DBG_IWDG1;
 #endif
-	IWDG1->KR = 0x5555u;
+	IWDG_HW->KR = 0x5555u;
 	for (n = 0; n < 100000u; n++)
 	{
-		if ((IWDG1->SR & (IWDG_SR_PVU | IWDG_SR_RVU)) == 0)
+		if ((IWDG_HW->SR & (IWDG_SR_PVU | IWDG_SR_RVU)) == 0)
 			break;
 	}
-	IWDG1->PR = 4u;    /* LSI/64 */
-	IWDG1->RLR = 624u; /* ~1.25 s at 32 kHz LSI */
+	IWDG_HW->PR = 4u;    /* LSI/64 */
+	IWDG_HW->RLR = 624u; /* ~1.25 s at 32 kHz LSI */
 	for (n = 0; n < 100000u; n++)
 	{
-		if ((IWDG1->SR & (IWDG_SR_PVU | IWDG_SR_RVU)) == 0)
+		if ((IWDG_HW->SR & (IWDG_SR_PVU | IWDG_SR_RVU)) == 0)
 			break;
 	}
-	IWDG1->KR = 0xCCCCu;
+	IWDG_HW->KR = 0xCCCCu;
 	iwdg_kick();
 }
 

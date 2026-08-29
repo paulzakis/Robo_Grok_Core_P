@@ -1,11 +1,13 @@
-# Robo_Grok_Core — STM32H743 only
+# Robo_Grok_Core — Control (H743) + Monitor (F407)
 
-H743-exclusive tree. F407 sources and VisualGDB F407 configs are not here.
+Two boards, two ST-Links, one `build.bat` / `flash.bat`.
 
-The dual F407+H743 freeze is `../407_743 Code branch/`.
+| Board | MCU | Role | ST-Link serial | ELF |
+|---|---|---|---|---|
+| Control | STM32H743VGT6 | MOTION_ROLE_CONTROL | `4` | `_buildcheck/H743.elf` |
+| Monitor | STM32F407VGT6 | MOTION_ROLE_MONITOR | `E1007200D0D2139393740544` | `_buildcheck/F407.elf` |
 
-MCU: **STM32H743VGT6**, 400 MHz, 8 MHz HSE.
-ST-Link serial `4`. Bare-metal, no HAL.
+Bare-metal, no HAL. Monitor counts STEP/DIR on TIM1/2/3/4/5/8 (X uses TIM1 PE9/PE11).
 
 ## Build and flash
 
@@ -16,7 +18,7 @@ build.bat
 flash.bat
 ```
 
-Produces `firmware/_buildcheck/H743.elf`.
+`build.bat` makes both images. `flash.bat` programs H743 then F407.
 
 ## Motion (as frozen into this tree)
 

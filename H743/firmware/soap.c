@@ -16,6 +16,28 @@
 #include "soap.h"
 #include "Main.h"
 
+#if !defined(STM32H743xx)
+int32_t SoapBootBlock = -1;
+uint32_t SoapLineCount = 0;
+uint32_t SoapMemPtr = 0;
+int ExecuteSoapStringInitialization = 0;
+
+int SOAP_VALID(void) { return 0; }
+void eraseTopSector(void) { }
+void SoapInit(void) { }
+void InitFromSoapStrings(void) { }
+void SoapStartBootPlay(void) { }
+void SoapInjectNextInitLine(void) { }
+void SoapService_1kHz(void) { }
+void SoapDump_10Hz(void) { }
+void SoapForeground(void) { }
+void SoapCaptureComment(const COMPORT *com) { (void)com; }
+int SoapAppendQueueIsFull(void) { return 0; }
+const uint8_t *soapstringCollectionStart(void) { return 0; }
+void M_Code_M761(void) { }
+void M_Code_M762(void) { }
+#else
+
 #ifndef FLASH_KEY1
 #define FLASH_KEY1  0x45670123u
 #define FLASH_KEY2  0xCDEF89ABu
@@ -924,3 +946,5 @@ void M_Code_M762(void)
 		return;
 	(void)soap_q_push(payload);
 }
+
+#endif /* STM32H743xx */

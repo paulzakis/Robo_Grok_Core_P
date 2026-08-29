@@ -64,6 +64,31 @@ Silicon notes:
   LCD LP1cnt = LPTIM1->CNT.  LCD LP2cnt = LPTIM2->CNT.
   STEP = timer CH1 PWM. DIR = GPIO. Axis 1 TIM15 count-up only.
 
+  MOTION_ROLE in motorDrivers.h. Default CONTROL. MONITOR = second H743.
+
+  Control  (TIM1 master PWM, TIM15 drives X)
+  Axis  G   Timer   STEP     DIR
+  1     X   TIM15   PE5      PE6
+  2     Y   TIM8    PC6      PC7
+  3     Z   TIM3    PB4      PB5
+  4     A   TIM2    PA5      PB3
+  5     B   TIM5    PA0      PA1
+  6     C   TIM4    PB6      PB7
+
+  Monitor  (no TIM1 master; TIM1/2/3/4/5/8 encoder mode 1 = STEP/DIR up-down)
+  Axis  G   Timer   STEP     DIR
+  1     X   TIM1    PE9      PE11     TIM15 cannot up/down; jumper X STEP/DIR here
+  2     Y   TIM8    PC6      PC7
+  3     Z   TIM3    PB4      PB5
+  4     A   TIM2    PA5      PB3
+  5     B   TIM5    PA0      PA1
+  6     C   TIM4    PB6      PB7
+
+  Monitor: PE11 is X DIR, so LPTIM2 is not used (no TIM1 PWM).
+
+  Dual build: H743 CONTROL (ST-Link SN 4) + F407 MONITOR
+  (ST-Link SN E1007200D0D2139393740544). build.bat / flash.bat do both.
+
 
 --------------------------------------------------------------------------------
 3. HOME SWITCHES  GPIO in, pull-up. Home1 = coarse, Home2 = fine.
@@ -214,7 +239,7 @@ Silicon notes:
   PE9    HSS1 GPIO                             GPIO out           spec
   PE10   Axis 6 C Home1                        GPIO in            LIVE
   PE11   TIM1_CH2  master PWM                  AF1                LIVE  (short to PB10)
-  PE12   unassigned                            --                 --
+  PE12   CO2_Water_OK                          --                 --
   PE13   unassigned                            --                 --
   PE14   Axis 3 Z Home2                        GPIO in            LIVE
   PE15   Safety_IN                             GPIO in PU         LIVE

@@ -15,6 +15,15 @@
 #include <stdint.h>
 #include "PinOut.h"
 
+/* CPU role. CONTROL = this project's motion generator (default).
+   MONITOR = second H743: TIM1/2/3/4/5/8 count STEP/DIR, no TIM1 master.
+   Rebuild after changing. X monitor uses TIM1 (PE9/PE11); TIM15 cannot up/down. */
+#define MOTION_ROLE_CONTROL  0
+#define MOTION_ROLE_MONITOR  1
+#ifndef MOTION_ROLE
+#define MOTION_ROLE          MOTION_ROLE_CONTROL
+#endif
+
 #define SIZE_OF_MOTION_QUEUE     30
 #define NUM_HEAD_OFFSETS         60
 #define NUM_FIXTURE_OFFSETS      16
@@ -457,6 +466,10 @@ void DisableMotionTimers(void);
 #define STOP_ALL_TIMERS() DisableMotionTimers()
 void loadDominantTimer(void);
 void BindMotorTimers(void);
+int MotionIsMonitor(void); /* 1 = MOTION_ROLE_MONITOR */
+extern const char MotionRoleName[];
+int32_t MonitorReadCount(int axis); /* 32-bit STEP/DIR count */
+int MonitorTimerNumber(int axis); /* 1,2,3,4,5,8 */
 void SetAxisTimerRole(MotorStructure *M, axisTimerRole_t role);
 int32_t ReadAxisMonitorCount(MotorStructure *M);
 passFail_t PrepareMoveFromDeltas(const float deltaUnits[MAX_NUMBER_OF_MOTORS]);
