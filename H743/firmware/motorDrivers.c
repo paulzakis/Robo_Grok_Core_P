@@ -262,16 +262,22 @@ int MonitorTimerNumber(int axis)
 int32_t MonitorReadCount(int axis)
 {
 	TIM_TypeDef *t;
+	uint16_t cnt;
+	int32_t hi;
 
 	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
 		return 0;
 	t = Motors[axis].Timer.TIMx;
 	if (t == 0)
 		return Motors[axis].POSITION;
-	/* Read only. Never write CR1/EGR/SR/CNT — that looked like a reset on LCD refresh. */
 	if (timer_is_32bit(t))
 		return (int32_t)t->CNT;
-	return (int32_t)(uint16_t)t->CNT;
+	do
+	{
+		hi = monitorHi[axis];
+		cnt = (uint16_t)t->CNT;
+	} while (hi != monitorHi[axis]);
+	return (hi * 65536) + (int32_t)cnt;
 }
 
 static int axis_from_timer(TIM_TypeDef *t)
@@ -302,6 +308,7 @@ static void monitor_tim_up_isr(TIM_TypeDef *t)
 		monitorHi[axis]++;
 }
 
+#if MOTION_ROLE == MOTION_ROLE_MONITOR
 #if defined(STM32F407xx)
 void TIM1_UP_TIM10_IRQHandler(void)
 {
@@ -328,6 +335,7 @@ void TIM8_UP_TIM13_IRQHandler(void)
 {
 	monitor_tim_up_isr(TIM8);
 }
+#endif
 
 static void monitor_enable_overflow_irq(int i, TIM_TypeDef *t)
 {
@@ -765,83 +773,112 @@ static uint32_t axisTickAcc[MAX_NUMBER_OF_MOTORS];
 static uint32_t axisPulsesIssued[MAX_NUMBER_OF_MOTORS];
 static uint32_t lptim1_last;
 static int32_t lptim1_pos_at_start;
+static uint32_t coordMajorFinished;
+static uint32_t coordSlavesBusy;
 
-/* 1 kHz: non-major slaves divide TIM1 between T and T+1.
- * have must be actual (or modeled) steps, not software POSITION — that is
- * already set to want, which locked every axis on T+1 (X 10200/3 = 3400). */
+#if MOTION_ROLE != MOTION_ROLE_MONITOR
+static void coordinated_try_finish(void);
+static void axis_ch1_mode(TIM_TypeDef *t, uint32_t oc1m, int preload);
+
+static void slave_step_dither_isr(TIM_TypeDef *t)
+{
+	int axis;
+	MotorStructure *M;
+	uint32_t pAbs;
+	uint32_t rem;
+	uint32_t acc;
+	uint32_t ticks;
+	uint32_t arr;
+
+	if ((t == 0) || ((t->SR & TIM_SR_UIF) == 0))
+		return;
+	t->SR = (uint16_t)~TIM_SR_UIF;
+	axis = axis_from_timer(t);
+	if ((axis < 0) || (axis == MovePlan.majorAxis))
+		return;
+	M = &Motors[axis];
+	if (M->MODE != MtrDriver)
+		return;
+	pAbs = (uint32_t)M->PULSES_IN_MOVE;
+	if (pAbs == 0u)
+		return;
+	axisPulsesIssued[axis]++;
+	if (axisPulsesIssued[axis] >= pAbs)
+	{
+		t->CR1 &= (uint16_t)~TIM_CR1_CEN;
+		axis_ch1_mode(t, 4u, 0);
+		if (coordSlavesBusy > 0u)
+			coordSlavesBusy--;
+		coordinated_try_finish();
+		return;
+	}
+	rem = (uint32_t)M->Plus1StepCount;
+	acc = (uint32_t)M->DitherAcc + rem;
+	if (acc >= pAbs)
+	{
+		acc -= pAbs;
+		ticks = M->MasterTicksPerStepPlus1;
+	}
+	else
+		ticks = M->MasterTicksPerStep;
+	M->DitherAcc = (int32_t)acc;
+	if (ticks < 1u)
+		ticks = 1u;
+	arr = ticks - 1u;
+	t->ARR = arr;
+	t->CCR1 = (arr > 1u) ? (arr / 2u) : 1u;
+}
+
+void TIM2_IRQHandler(void)
+{
+	slave_step_dither_isr(TIM2);
+}
+
+void TIM3_IRQHandler(void)
+{
+	slave_step_dither_isr(TIM3);
+}
+
+void TIM4_IRQHandler(void)
+{
+	slave_step_dither_isr(TIM4);
+}
+
+void TIM5_IRQHandler(void)
+{
+	slave_step_dither_isr(TIM5);
+}
+
+void TIM8_UP_TIM13_IRQHandler(void)
+{
+	slave_step_dither_isr(TIM8);
+}
+
+void TIM15_IRQHandler(void)
+{
+	slave_step_dither_isr(TIM15);
+}
+
+static void nvic_enable_slave_dither(void)
+{
+	NVIC_SetPriority(TIM2_IRQn, 3u);
+	NVIC_SetPriority(TIM3_IRQn, 3u);
+	NVIC_SetPriority(TIM4_IRQn, 3u);
+	NVIC_SetPriority(TIM5_IRQn, 3u);
+	NVIC_SetPriority(TIM8_UP_TIM13_IRQn, 3u);
+	NVIC_SetPriority(TIM15_IRQn, 3u);
+	NVIC_EnableIRQ(TIM2_IRQn);
+	NVIC_EnableIRQ(TIM3_IRQn);
+	NVIC_EnableIRQ(TIM4_IRQn);
+	NVIC_EnableIRQ(TIM5_IRQn);
+	NVIC_EnableIRQ(TIM8_UP_TIM13_IRQn);
+	NVIC_EnableIRQ(TIM15_IRQn);
+}
+#endif
+
+/* Period T/T+1 is applied in the slave update ISR (one ARR per STEP). */
 void ApplyMovePeriodDither(void)
 {
-	int i;
-	int major;
-	uint32_t majorDone;
-	uint32_t majorPulses;
-	uint32_t pAbs;
-	uint32_t have;
-	uint32_t want;
-	uint32_t dmaj;
-	uint32_t k;
-	uint32_t tnow;
-	MotorStructure *M;
-
-	major = MovePlan.majorAxis;
-	majorPulses = MovePlan.majorPulses;
-	if ((major < 0) || (majorPulses == 0u))
-		return;
-
-	k = MovePlan.ticksPerMajorPulse;
-	if (k == 0u)
-		k = TIM1_TICKS_PER_MAJOR;
-	majorDone = lptim2_total() / k;
-	if (majorDone > majorPulses)
-		majorDone = majorPulses;
-	dmaj = (majorDone >= ditherLastMajor) ? (majorDone - ditherLastMajor) : 0u;
-	ditherLastMajor = majorDone;
-
-	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
-	{
-		if (i == major)
-			continue;
-		M = &Motors[i];
-		pAbs = (uint32_t)M->PULSES_IN_MOVE;
-		if (pAbs == 0u)
-			continue;
-
-		tnow = M->CurrentMasterTicks;
-		if (tnow == 0u)
-			tnow = M->MasterTicksPerStep;
-		axisTickAcc[i] += dmaj * k;
-		{
-			uint32_t guard = 64u;
-
-			while ((tnow > 0u) && (axisTickAcc[i] >= tnow) && (guard > 0u))
-			{
-				axisTickAcc[i] -= tnow;
-				axisPulsesIssued[i]++;
-				guard--;
-			}
-			if (guard == 0u)
-				axisTickAcc[i] = 0;
-		}
-
-		want = (uint32_t)(((uint64_t)majorDone * (uint64_t)pAbs) / (uint64_t)majorPulses);
-		if (i == (int)M_X)
-		{
-			int32_t dh = Lptim1Cnt - lptim1_pos_at_start;
-			if (dh < 0)
-				dh = -dh;
-			have = (uint32_t)dh;
-		}
-		else
-			have = axisPulsesIssued[i];
-		if (have > pAbs)
-			have = pAbs;
-		if (have < want)
-			M->CurrentMasterTicks = M->MasterTicksPerStep;
-		else
-			M->CurrentMasterTicks = M->MasterTicksPerStepPlus1;
-		if ((M->Timer.TIMx != 0) && (M->CurrentMasterTicks > 0u))
-			apply_slave_t1_period(M, M->CurrentMasterTicks);
-	}
 }
 
 #define VEL_LUT_N     512u
@@ -1202,7 +1239,8 @@ static void init_step_dir_encoder_axis(int i)
 	t->SR = 0;
 	monitorHi[i] = 0;
 	pulseCntLast[i] = 0;
-	t->CR1 = TIM_CR1_CEN; /* DIR=0 count-up only; 1 kHz DIR writes walked CNT back to 0 */
+	t->CR1 = TIM_CR1_CEN;
+	monitor_enable_overflow_irq(i, t);
 }
 
 /* Ext-clk-1 only counts. CR1 DIR makes CNT up or down from the DIR pin (no IRQ). */
@@ -1220,6 +1258,17 @@ static void pulse_counter_apply_dir(void)
 		if ((M->MODE != PulseCounter) || (t == 0) || !timer_has_dir_bit(t))
 			continue;
 		cr1 = t->CR1;
+#if defined(STM32F407xx)
+		/* 407 TIM1 DIR polarity inverted vs Y-C. */
+		if (t == TIM1)
+		{
+			if (pinRead(M->Timer.Ch2) != 0u)
+				cr1 |= TIM_CR1_DIR;
+			else
+				cr1 &= ~TIM_CR1_DIR;
+		}
+		else
+#endif
 		if (pinRead(M->Timer.Ch2) != 0u)
 			cr1 &= ~TIM_CR1_DIR;
 		else
@@ -1620,6 +1669,7 @@ void InitMotionTimers(void)
 	{
 		for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 			init_one_axis_timer(i);
+		pulse_counter_apply_dir();
 		movePhase = MOVE_IDLE;
 		homePhase = HOME_IDLE;
 		homeAxes = 0;
@@ -1633,6 +1683,9 @@ void InitMotionTimers(void)
 
 	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 		init_one_axis_timer(i);
+#if MOTION_ROLE != MOTION_ROLE_MONITOR
+	nvic_enable_slave_dither();
+#endif
 	init_lptim1_axis1_shadow();
 	init_lptim2_counter();
 	/* Drive-axis ITR0 init must not leave PulseCounter SMCR at TS=ITR0. */
@@ -1688,24 +1741,49 @@ static void motion_stop(void)
 	}
 	trgoTickResid = 0;
 	movePhase = MOVE_IDLE;
+	coordMajorFinished = 1u;
+	coordSlavesBusy = 0;
 }
+
+#if MOTION_ROLE != MOTION_ROLE_MONITOR
+static void coordinated_try_finish(void)
+{
+	if (coordMajorFinished == 0u)
+		return;
+	if (coordSlavesBusy != 0u)
+		return;
+	motion_stop();
+}
+#endif
 
 #if defined(STM32H743xx)
 void LPTIM2_IRQHandler(void)
 {
+	int maj;
+
 	if ((LPTIM2->ISR & LPTIM_ISR_ARRM) == 0)
 		return;
 	LPTIM2->ICR = LPTIM_ICR_ARRMCF;
 	if (movePhase == MOVE_IDLE)
 		return;
-	if (lptim2_target <= 65535u)
+	if ((lptim2_target > 65535u) && (lptim2_total() < lptim2_target))
 	{
-		motion_stop();
-		return;
+		lptim2_hi++;
+		if (lptim2_total() < lptim2_target)
+			return;
 	}
-	lptim2_hi++;
-	if (lptim2_total() >= lptim2_target)
-		motion_stop();
+	coordMajorFinished = 1u;
+	maj = MovePlan.majorAxis;
+	if ((maj >= 0) && (Motors[maj].Timer.TIMx != 0))
+	{
+		axis_ch1_mode(Motors[maj].Timer.TIMx, 4u, 0);
+		Motors[maj].Timer.TIMx->CR1 &= (uint16_t)~TIM_CR1_CEN;
+	}
+#if MOTION_ROLE != MOTION_ROLE_MONITOR
+	coordinated_try_finish();
+#else
+	motion_stop();
+#endif
 }
 #endif
 
@@ -1837,7 +1915,11 @@ static void load_slave_for_move(int i)
 		M->Timer.TIMx->BDTR = TIM_BDTR_MOE | TIM_BDTR_AOE;
 	M->Timer.TIMx->EGR = TIM_EGR_UG;
 	M->Timer.TIMx->CNT = 0;
-	/* CEN after TIM5 is armed so the first step is counted. */
+	M->Timer.TIMx->SR = 0;
+	M->Timer.TIMx->DIER &= (uint16_t)~TIM_DIER_UIE;
+	if (i != MovePlan.majorAxis)
+		M->Timer.TIMx->DIER |= TIM_DIER_UIE;
+	/* CEN after all slaves are armed. */
 }
 
 void CalculateMoveTiming(float Vpath)
@@ -1933,10 +2015,15 @@ void StartCoordinatedMove(float Vpath)
 	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 		pulseTickResid[i] = 0;
 	ditherLastMajor = 0;
+	coordMajorFinished = 0;
+	coordSlavesBusy = 0;
 	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 	{
 		axisTickAcc[i] = 0;
 		axisPulsesIssued[i] = 0;
+		if ((i != MovePlan.majorAxis) && (Motors[i].MODE == MtrDriver) &&
+			(Motors[i].PULSES_IN_MOVE > 0))
+			coordSlavesBusy++;
 	}
 
 	TIM1->CR1 &= (uint16_t)~TIM_CR1_CEN;
@@ -1984,7 +2071,13 @@ void StartCoordinatedMove(float Vpath)
 	{
 		if ((Motors[i].MODE == MtrDriver) && (Motors[i].Timer.TIMx != 0) &&
 			(Motors[i].PULSES_IN_MOVE > 0))
-			Motors[i].Timer.TIMx->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
+		{
+			/* Non-major: no ARPE so T/T+1 ARR written in UIF takes effect now. */
+			if (i == MovePlan.majorAxis)
+				Motors[i].Timer.TIMx->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
+			else
+				Motors[i].Timer.TIMx->CR1 = TIM_CR1_CEN;
+		}
 	}
 
 	movePhase = MOVE_ACCEL;
@@ -2399,6 +2492,7 @@ void MotionService_1kHz(void)
 		MotorStructure *PM;
 		TIM_TypeDef *t;
 
+		pulse_counter_apply_dir();
 		for (ai = 0; ai < (int)MAX_NUMBER_OF_MOTORS; ai++)
 		{
 			PM = &Motors[ai];
