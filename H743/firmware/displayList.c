@@ -11,6 +11,7 @@
 #include "Main.h"
 #include "LcdDefinitions.h"
 #include "usb_otg_cdc.h"
+#include "kinematics.h"
 
 MotorStatusStruct MotorXStatus = { (uint32_t)&Motors[M_X].POSITION, PIN_AXIS1_HOME1_PD15, PIN_AXIS1_HOME2_PD14 };
 MotorStatusStruct MotorYStatus = { (uint32_t)&Motors[M_Y].POSITION, PIN_AXIS4_HOME1_PB12, PIN_AXIS4_HOME2_PB13 };
@@ -185,6 +186,10 @@ LcdVariableInfo HomeSenseTable[] = {
 	{ (uint32_t)&ADC_Channel[0].convAvg, "I1 V", FUNC_FLOAT, COLOR_WHITE, COLOR_CYAN, 0 },
 	{ (uint32_t)&ADC_Channel[1].convAvg, "I2 V", FUNC_FLOAT, COLOR_WHITE, COLOR_CYAN, 0 },
 	{ (uint32_t)&ADC_Channel[2].convAvg, "RTD C", FUNC_FLOAT, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&CartMode, "CART", FUNC_INT32, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ (uint32_t)&CartTcpX, "TcpX", FUNC_FLOAT, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&CartTcpY, "TcpY", FUNC_FLOAT, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&CartTcpZ, "TcpZ", FUNC_FLOAT, COLOR_WHITE, COLOR_LIME, 0 },
 	{ 0, "", FUNC_INT, 0, 0, 0 }
 };
 

@@ -13,6 +13,7 @@
 #include "gcode.h"
 #include "motorDrivers.h"
 #include "soap.h"
+#include "kinematics.h"
 
 void M_Code_M0(void) { (void)WorkingCommand; }
 void M_Code_M1(void) { (void)WorkingCommand; }
@@ -244,7 +245,18 @@ void M_Code_M209(void)
 	SetTim1SyncRole(slave);
 }
 void M_Code_M210(void) { apply_axis_mcode(210); }
-void M_Code_M211(void) { (void)WorkingCommand; }
+void M_Code_M211(void)
+{
+	/* M211 S0 = G0/G1 in joint units (default). M211 S1 = Cartesian mm of tip. */
+	int cart;
+
+	if (MotionIsBusy())
+		return;
+	cart = 1;
+	if (WorkingCommand.Present & GCODE_PRESENT_S)
+		cart = (WorkingCommand.S >= 0.5f) ? 1 : 0;
+	CartSetMode(cart);
+}
 void M_Code_M212(void) { (void)WorkingCommand; }
 void M_Code_M213(void) { apply_axis_mcode(213); }
 void M_Code_M214(void) { apply_axis_mcode(214); }

@@ -11,6 +11,7 @@
 
 #include "gcode.h"
 #include "motorDrivers.h"
+#include "kinematics.h"
 
 uint16_t IncrementalMove;
 
@@ -43,6 +44,11 @@ static void execute_linear_move(int useRapid)
 
 	if (MotionIsBusy())
 		return;
+	if (CartMode)
+	{
+		CartBeginLinear(useRapid);
+		return;
+	}
 
 	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 	{

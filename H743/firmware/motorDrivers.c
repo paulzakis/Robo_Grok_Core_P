@@ -14,6 +14,7 @@
 #include "Main.h"
 #include "motorDrivers.h"
 #include "gcode.h"
+#include "kinematics.h"
 
 MotorStructure Motors[MAX_NUMBER_OF_MOTORS];
 motionQStruct motionQ;
@@ -995,7 +996,8 @@ static void motion_stop(void);
 
 boolean MotionIsBusy(void)
 {
-	return (boolean)((movePhase != MOVE_IDLE) || (homePhase != HOME_IDLE));
+	return (boolean)((movePhase != MOVE_IDLE) || (homePhase != HOME_IDLE) ||
+		CartInterpIsBusy());
 }
 
 void MotionAbortRapidDecel(void)
@@ -1019,6 +1021,7 @@ void MotionAbortRapidDecel(void)
 	homeTripped = 0;
 	homeDeceling = 0;
 	homeAxis = -1;
+	CartAbort();
 	if (movePhase == MOVE_IDLE)
 		return;
 	if (wasHome)
@@ -2429,6 +2432,14 @@ static void home_freeze_axis(int axis)
 	homeDeceling &= ~(1u << axis);
 }
 
+/* Already on H1: hold still. First motion for this axis is pop-off. */
+static void home_hold_already_tripped(int axis)
+{
+	home_freeze_axis(axis);
+	homeSeeking &= ~(1u << axis);
+	homeTripped |= (1u << axis);
+}
+
 static float home_seek_delta(int axis)
 {
 	float travel;
@@ -3061,17 +3072,41 @@ void HomingBeginG28(void)
 			break;
 		}
 	}
-	homeSeeking = homeAxes;
+	homeSeeking = 0;
 	homeTripped = 0;
 	homeDeceling = 0;
 	homePopTry = 0;
 	v = 1.0e9f;
 	(void)v;
-	if (!home_group_move(homeAxes, 0, HOMING))
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		if ((homeAxes & (1u << i)) == 0u)
+			continue;
+		if (home_coarse_tripped(i))
+			home_hold_already_tripped(i); /* no seek into a closed switch */
+		else
+			homeSeeking |= (1u << i);
+	}
+	if (homeSeeking == 0u)
+	{
+		homePopTry = 1;
+		if (!home_start_pop_group())
+		{
+			for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+			{
+				if (homeTripped & (1u << i))
+					home_fail_axis(i, "Insufficient Home Pop-Off Distance on %c axis (%4.3f)");
+			}
+			homePhase = HOME_IDLE;
+			homeAxes = 0;
+		}
+		return;
+	}
+	if (!home_group_move(homeSeeking, 0, HOMING))
 	{
 		for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 		{
-			if (homeAxes & (1u << i))
+			if (homeSeeking & (1u << i))
 				home_fail_axis(i, "HOMING TIMED OUT");
 		}
 		homePhase = HOME_IDLE;
@@ -3202,6 +3237,7 @@ void MotionService_1kHz(void)
 				DiagMptg = MovePlan.majorPulses - maj;
 		}
 	}
+	CartService_1kHz((homePhase == HOME_IDLE) && (movePhase == MOVE_IDLE));
 	if (homePhase != HOME_IDLE)
 	{
 		HomeTroll_1kHz();
