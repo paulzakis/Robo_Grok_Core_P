@@ -20,6 +20,10 @@
 #define SERIAL_TX_BUFFER_SIZE            0x400u   /* 1K */
 #define SERIAL_RX_URGENT_BUFFER_SIZE     0x400u   /* 1K */
 #define SERIAL_CMD_BUFFER_SIZE           0x400u   /* 1K CommandBuffer */
+#define RcvBufferMask                    (SERIAL_RX_BUFFER_SIZE - 1u)       /* 0xFFF */
+#define TxBufferMask                     (SERIAL_TX_BUFFER_SIZE - 1u)       /* 0x3FF */
+#define UrgentBufferMask                 (SERIAL_RX_URGENT_BUFFER_SIZE - 1u)
+#define CmdBufferMask                    (SERIAL_CMD_BUFFER_SIZE - 1u)
 #define PROCESS_MAX_CHARS_PER_SLICE      50u
 #define SLICE_LEFTOVER_USEC              80u
 /* Withhold ASCII_ACK (0x06) until this much RX/cmd room remains.
@@ -283,7 +287,9 @@ void AddSerialBufferToBuffer(ComBuffer *targetBuffer, uint8_t *buf, uint16_t siz
 int AddSerialStringToBuffer(ComBuffer *targetBuffer, char *SourceString);
 void Harvest_Parse(COMPORT *com); /* RxBuffer -> parse; EOL sets ReadyForAtof */
 void HarvestDmaRx(COMPORT *com);  /* alias of Harvest_Parse */
+void HandleAbortChar(COMPORT *com); /* 0x08: flush queue, rapid-decel, >AB: */
 void ProcessRawRxChar(COMPORT *com, uint8_t rawChar);
+void FlushCommandQueue(void);
 void sendError(char *s); /* ">ER:  0: N=line: ...\\n" */
 void sendRevisionString(COMPORT *com, char *reason);
 void pingReply(COMPORT *com);

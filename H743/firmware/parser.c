@@ -272,6 +272,11 @@ static int command_queue_try_enqueue(COMPORT *com)
 	return 1;
 }
 
+void FlushCommandQueue(void)
+{
+	CommandQueueHead = CommandQueueTail;
+}
+
 int CommandQueueFreeSlots(void)
 {
 	uint16_t used;

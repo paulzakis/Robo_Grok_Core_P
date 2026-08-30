@@ -902,6 +902,7 @@ static float moveVStart;
 static float moveVCruise;
 static float moveAccel;
 static int motionStopKeepPos;
+static int abortDecelActive;
 #if defined(STM32H743xx)
 static uint32_t lptim2StallLastTotal; /* last seen LPTIM2 unwrapped count */
 static uint32_t lptim2StallLastMs;    /* milliseconds at last CNT change */
@@ -938,6 +939,18 @@ static int axis_can_be_major(int i)
 boolean MotionIsBusy(void)
 {
 	return (boolean)((movePhase != MOVE_IDLE) || (homePhase != HOME_IDLE));
+}
+
+void MotionAbortRapidDecel(void)
+{
+	abortDecelActive = 1;
+	motionStopKeepPos = 1;
+	homePhase = HOME_IDLE;
+	homeAxes = 0;
+	homeAxis = -1;
+	if (movePhase == MOVE_IDLE)
+		return;
+	movePhase = MOVE_DECEL;
 }
 
 static uint32_t axis_timer_clk(const MotorStructure *M)
@@ -1743,6 +1756,7 @@ void InitMotionTimers(void)
 		homeAxis = -1;
 		homePopTry = 0;
 		motionStopKeepPos = 0;
+		abortDecelActive = 0;
 		return;
 	}
 	rcc_enable_tim(TIM1);
@@ -1774,6 +1788,7 @@ void InitMotionTimers(void)
 	homeAxis = -1;
 	homePopTry = 0;
 	motionStopKeepPos = 0;
+	abortDecelActive = 0;
 }
 
 static void motion_stop(void)
@@ -1810,6 +1825,7 @@ static void motion_stop(void)
 	movePhase = MOVE_IDLE;
 	coordMajorFinished = 1u;
 	coordSlavesBusy = 0;
+	abortDecelActive = 0;
 }
 
 #if MOTION_ROLE != MOTION_ROLE_MONITOR
@@ -2742,6 +2758,11 @@ void MotionService_1kHz(void)
 					lutIdx -= step;
 				else
 					lutIdx = 0;
+				if (abortDecelActive && (lutIdx == 0u))
+				{
+					abortDecelActive = 0;
+					motion_stop();
+				}
 			}
 
 			apply_tim1_psc(velLutPsc[lutIdx]);
