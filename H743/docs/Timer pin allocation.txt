@@ -2,7 +2,7 @@ UNIFIED BOARD MAP — XYZABC = physical axes 1..6
 STM32H743VGT6. Canonical pin list: docs/Pin function map.txt
 ================================================================================
 
-G-code X=1 Y=2 Z=3 A=4 B=5 C=6.
+G-code X=1 Y=4 Z=3 A=2 B=5 C=6 (Y/A swapped onto physical axes 4/2).
 
 
 A. Motion timers
@@ -11,9 +11,9 @@ A. Motion timers
   Block                  Timer     STEP / clock     DIR / other      AF F4 / H7     Role
   Master clock           TIM1      PE7 ETR          PE11 CH2         AF1 / AF1      Sync master
   Axis 1 X               TIM15     PE5              PE6              AF3 / AF4      COUNT-UP ONLY
-  Axis 2 Y               TIM8      PC6              PC7              AF3 / AF3      16-bit up/down
+  Axis 2 A               TIM8      PC6              PC7              AF3 / AF3      16-bit up/down
   Axis 3 Z               TIM3      PB4              PB5              AF2 / AF2      16-bit up/down   PB4 NJTRST
-  Axis 4 A               TIM2      PA5              PB3              AF1 / AF1      32-bit up/down   PB3 JTDO
+  Axis 4 Y               TIM2      PA5              PB3              AF1 / AF1      32-bit up/down   PB3 JTDO
   Axis 5 B               TIM5      PA0              PA1              AF2 / AF2      32-bit up/down
   Axis 6 C               TIM4      PB6              PB7              AF2 / AF2      16-bit up/down
   HARD_ShadowCounter     LPTIM1    PD12 IN1         PE1 IN2          AF1 / AF1      16-bit HW count
@@ -37,9 +37,9 @@ A. Motion timers
   Control                    Monitor (743 STEP/DIR 1:1 = 407 CH1/CH2)
   Axis G Timer STEP DIR      Timer STEP DIR
   1 X  TIM15 PE5  PE6        TIM1  PE9  PE11   407 monitor (not TIM9)
-  2 Y  TIM8  PC6  PC7        TIM8  PC6  PC7    1:1
+  2 A  TIM8  PC6  PC7        TIM8  PC6  PC7    1:1
   3 Z  TIM3  PB4  PB5        TIM3  PB4  PB5    1:1
-  4 A  TIM2  PA5  PB3        TIM2  PA5  PB3    1:1
+  4 Y  TIM2  PA5  PB3        TIM2  PA5  PB3    1:1
   5 B  TIM5  PA0  PA1        TIM5  PA0  PA1    1:1
   6 C  TIM4  PB6  PB7        TIM4  PB6  PB7    1:1
 
@@ -48,15 +48,15 @@ B. Homes
 --------
   Axis   G    Home1      Home2
   1      X    PD15       PD14
-  2      Y    PD9        PD10
+  2      A    PD9        PD10
   3      Z    PB15       PE14
-  4      A    PB12       PB13
+  4      Y    PB12       PB13
   5      B    PC5        PB2
   6      C    PE10       PE8
 
   Leave TIM1 CH2N / CH1N off (PE10 / PE8 are C homes, GPIO in).
-  Leave LPTIM2_OUT off (PB13 is A Home2).
-  C is not PD9/PD10 — those are Y.
+  Leave LPTIM2_OUT off (PB13 is Y Home2).
+  C is not PD9/PD10 — those are A.
 
 
 C. COMM / buses / HSS — unchanged

@@ -2,7 +2,7 @@ ROBO_GROK_CORE — PIN FUNCTION MAP
 STM32H743VGT6  LQFP100
 ================================================================================
 Source of truth: firmware/PinOut.h and firmware/motorDrivers.c MotorTimerMap[].
-G-code XYZABC = physical axes 1..6. CAN / SPI2 / laser / spindle / tach defined, not pinInited.
+G-code X=1 Y=4 Z=3 A=2 B=5 C=6 (Y/A swapped onto physical axes 4/2). CAN / SPI2 / laser / spindle / tach defined, not pinInited.
 
 Each Motors[] axis has Timer { Role, TIMx, Ch1, Ch2, Home1, Home2 }.
   AXIS_TIMER_DRIVE    CH1 STEP (timer PWM); CH2 DIR is GPIO on the CH2 pin.
@@ -44,13 +44,13 @@ Silicon notes:
 --------------------------------------------------------------------------------
 2. SIX AXES + hardware shadow counters
 --------------------------------------------------------------------------------
-  G-code XYZABC = physical axes 1..6.
+  G-code X=1 Y=4 Z=3 A=2 B=5 C=6.
 
   Block                  Timer     STEP / clock     DIR / other      AF     Role
   Axis 1 X               TIM15     PE5              PE6              AF4    COUNT-UP ONLY
-  Axis 2 Y               TIM8      PC6              PC7              AF3    16-bit up/down
+  Axis 2 A               TIM8      PC6              PC7              AF3    16-bit up/down
   Axis 3 Z               TIM3      PB4              PB5              AF2    16-bit up/down   PB4 NJTRST
-  Axis 4 A               TIM2      PA5              PB3              AF1    32-bit up/down   PB3 JTDO
+  Axis 4 Y               TIM2      PA5              PB3              AF1    32-bit up/down   PB3 JTDO
   Axis 5 B               TIM5      PA0              PA1              AF2    32-bit up/down
   Axis 6 C               TIM4      PB6              PB7              AF2    16-bit up/down
   HARD_ShadowCounter     LPTIM1    PD12 IN1         PE1 IN2          AF1    16-bit HW count
@@ -71,9 +71,9 @@ Silicon notes:
   Control  (TIM1 master PWM, TIM15 drives X)
   Axis  G   Timer   STEP     DIR
   1     X   TIM15   PE5      PE6
-  2     Y   TIM8    PC6      PC7
+  2     A   TIM8    PC6      PC7
   3     Z   TIM3    PB4      PB5
-  4     A   TIM2    PA5      PB3
+  4     Y   TIM2    PA5      PB3
   5     B   TIM5    PA0      PA1
   6     C   TIM4    PB6      PB7
 
@@ -82,9 +82,9 @@ Silicon notes:
             Encoder modes net to 0 on STEP/DIR — do not use them.)
   Axis  G   Timer   STEP     DIR      1:1 743 <-> 407
   1     X   TIM1    PE9      PE11     407 and H743 monitor (not TIM9)
-  2     Y   TIM8    PC6      PC7      yes
+  2     A   TIM8    PC6      PC7      yes
   3     Z   TIM3    PB4      PB5      yes
-  4     A   TIM2    PA5      PB3      yes
+  4     Y   TIM2    PA5      PB3      yes
   5     B   TIM5    PA0      PA1      yes
   6     C   TIM4    PB6      PB7      yes
 
@@ -104,12 +104,12 @@ Silicon notes:
 
   Axis  G   Timer   Home1      Home2      Notes
   1     X   TIM15   PD15       PD14
-  2     Y   TIM8    PD9        PD10
+  2     A   TIM8    PD9        PD10
   3     Z   TIM3    PB15       PE14       PE14 TIM1_CH4 unused
-  4     A   TIM2    PB12       PB13       PB13 = LPTIM2_OUT — leave OUT off
+  4     Y   TIM2    PB12       PB13       PB13 = LPTIM2_OUT — leave OUT off
   5     B   TIM5    PC5        PB2
   6     C   TIM4    PE10       PE8        leave TIM1 CH2N / CH1N off
-                                          (not PD9/PD10 — those are Y)
+                                          (not PD9/PD10 — those are A)
 
   PE12/PE13 are unassigned (were old Axis 1 homes).
 
@@ -181,7 +181,7 @@ Silicon notes:
   PA2    ADC HSS1 current                      analog             LIVE
   PA3    ADC HSS2 current                      analog             LIVE
   PA4    ADC 1k RTD                            analog             LIVE
-  PA5    Axis 4 A STEP  TIM2_CH1               AF1                LIVE
+  PA5    Axis 4 Y STEP  TIM2_CH1               AF1                LIVE
   PA6    Laser gate   TIM13_CH1                AF9                spec
   PA7    HSS2 PWM     TIM14_CH1                AF9                spec
   PA8    CanAddress1                           GPIO in PU         LIVE
@@ -194,7 +194,7 @@ Silicon notes:
   PA15   743 LCD RST (JTDI GPIO) / 407 unused  GPIO out           LIVE  (743)
 
   PB2    Axis 5 B Home2                        GPIO in            LIVE
-  PB3    Axis 4 A DIR   GPIO                   GPIO out           LIVE  (JTDO)
+  PB3    Axis 4 Y DIR   GPIO                   GPIO out           LIVE  (JTDO)
   PB4    Axis 3 Z STEP  TIM3_CH1               AF2                LIVE  (NJTRST)
   PB5    Axis 3 Z DIR   GPIO                   GPIO out           LIVE
   PB6    Axis 6 C STEP  TIM4_CH1               AF2                LIVE
@@ -203,8 +203,8 @@ Silicon notes:
   PB9    Spindle PWM    TIM17                  AF1                spec
   PB10   LPTIM2_IN1  Major_Shadow_Counter      AF3                LIVE  (short to PE11)
   PB11   USART3 RX                             AF7                LIVE
-  PB12   Axis 4 A Home1                        GPIO in            LIVE
-  PB13   Axis 4 A Home2                        GPIO in            LIVE
+  PB12   Axis 4 Y Home1                        GPIO in            LIVE
+  PB13   Axis 4 Y Home2                        GPIO in            LIVE
   PB14   Tach TIM12_CH1                        AF9                spec
   PB15   Axis 3 Z Home1                        GPIO in            LIVE
 
@@ -212,8 +212,8 @@ Silicon notes:
   PC2    SPI2 RST                              GPIO out           spec
   PC3    SPI2 MOSI                             AF5                spec
   PC5    Axis 5 B Home1                        GPIO in            LIVE
-  PC6    Axis 2 Y STEP  TIM8_CH1               AF3                LIVE
-  PC7    Axis 2 Y DIR   GPIO                   GPIO out           LIVE
+  PC6    Axis 2 A STEP  TIM8_CH1               AF3                LIVE
+  PC7    Axis 2 A DIR   GPIO                   GPIO out           LIVE
   PC10   SPI3 LCD SCK                          AF6                LIVE
   PC11   SPI3 LCD RS                           GPIO out           LIVE
   PC12   SPI3 LCD MOSI                         AF6                LIVE
@@ -228,8 +228,8 @@ Silicon notes:
   PD6    USART2 RX                             AF7                LIVE
   PD7    SPI2 CS                               GPIO out           spec
   PD8    USART3 TX                             AF7                LIVE
-  PD9    Axis 2 Y Home1                        GPIO in            LIVE
-  PD10   Axis 2 Y Home2                        GPIO in            LIVE
+  PD9    Axis 2 A Home1                        GPIO in            LIVE
+  PD10   Axis 2 A Home2                        GPIO in            LIVE
   PD11   LPTIM2_IN2                            AF3                spare (clock is PB10)
   PD12   LPTIM1_IN1  HARD_ShadowCounter        AF1                LIVE  (axis jumper TBD)
   PD13   unassigned                            --                 --
@@ -265,7 +265,7 @@ Silicon notes:
   USART3 TX on PB8          PB8 is TIM16 laser PWM. TX is PD8.
   PE1 LPTIM1_IN2 AF10       H743 AF is AF1.
   PA0/PA1 as TIM5 shadow    TIM5 is Axis 5 B. Shadow is LPTIM2.
-  PC6/PC7 as Axis 5         TIM8 is Axis 2 Y.
+  PC6/PC7 as Axis 5         TIM8 is Axis 2 A.
   PE5/PE6 as Axis 6         TIM15 is Axis 1 X.
   PD12/PD13 as TIM4         TIM4 is PB6/PB7 Axis 6 C. PD12 is LPTIM1_IN1.
   PA13 labelled JTDO        JTDO is PB3. PA13 is SWDIO.
@@ -290,9 +290,9 @@ Silicon notes:
   Do not drive PE7. Only one TIM1 master on the PE11-PE7-PB10 net.
   SPI3 AFCNTR = 0 so PA15 stays LCD RST, not SPI NSS.
   Release JTAG; keep SWD on PA13/PA14.
-  Axis 1 TIM15 count-up only. G-code XYZABC = axes 1..6.
+  Axis 1 TIM15 count-up only. G-code X=1 Y=4 Z=3 A=2 B=5 C=6.
   LPTIM1 is HARD_ShadowCounter (PD12/PE1, axis jumper TBD).
   LPTIM2 is Major_Shadow_Counter (PB10 shorted to PE11). TIM5 is Axis 5 B.
-  Do not enable LPTIM2_OUT (PB13 = Axis 4 A Home2).
+  Do not enable LPTIM2_OUT (PB13 = Axis 4 Y Home2).
   TIM6 leftover and SysTick 8000 Hz stay as-is.
   No UART4/5/6.

@@ -485,7 +485,7 @@ extern uint32_t Lptim2Maj; /* unwrapped TIM1_CH2 edges / K (major steps) */
 extern uint32_t Axis1DirPin; /* X DIR PE6, refreshed 1 kHz */
 extern uint32_t Tim2Raw;   /* TIM2->CNT hardware pulse count */
 extern uint32_t Tim2Smcr;
-extern uint32_t Pa5Pin;    /* GPIOA IDR PA5 Axis 4 A STEP */
+extern uint32_t Pa5Pin;    /* GPIOA IDR PA5 Axis 4 Y STEP */
 extern uint32_t Tim4Cnt;   /* TIM4->CNT, intra-step PWM count not pulse count */
 extern uint32_t DiagMptg;
 extern int32_t MoveTargetPos[MAX_NUMBER_OF_MOTORS];
@@ -497,6 +497,7 @@ void MonitorApplyDir(void); /* 407: CH2 DIR high=up, low=down into CR1 DIR */
 boolean MotionIsBusy(void);
 void MotionAbortRapidDecel(void); /* 0x08: keep pos, DECEL to vmin, then stop */
 void HomingBeginG28(void); /* G28: coarse-home canned sequence */
+void HomeTroll_1kHz(void); /* watch home sensors while a seek/pop move runs */
 void loadMotorTimer(MotorStructure *M);
 void StartMove(void);
 void setupLatheModeToRun(MotorStructure *, float, direction_t);

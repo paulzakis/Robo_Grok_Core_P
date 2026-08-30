@@ -67,10 +67,10 @@ Example: G0 X10 F100. MotionService_1kHz walks TIM1 PSC.
 
 Pin map (see docs/Pin function map.txt)
 ---------------------------------------
-  XYZABC = axes 1..6: TIM15 / TIM8 / TIM3 / TIM2 / TIM5 / TIM4.
+  X=1 Y=4 Z=3 A=2 B=5 C=6: TIM15 / TIM2 / TIM3 / TIM8 / TIM5 / TIM4.
   TIM1 PE7/PE11 master. 743 Com[1] USART1 PA9/PA10.
 
-  JTAG leftover: Axis 4 A PB3 (JTDO), Axis 3 Z PB4 (NJTRST).
+  JTAG leftover: Axis 4 Y PB3 (JTDO), Axis 3 Z PB4 (NJTRST).
 
   Constraints that stay:
     SysTick 8000 Hz 8/8/8/8 cascade
