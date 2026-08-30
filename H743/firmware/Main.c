@@ -29,6 +29,8 @@ SPI_LCD_HandleTypeDef LCDSpi1;
 
 void processEverySlice(void)
 {
+	if (MotionIsMonitor())
+		MonitorApplyDir();
 }
 
 static void Init_TIM6(void)

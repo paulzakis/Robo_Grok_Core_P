@@ -493,6 +493,7 @@ void SetTim1SyncRole(int slave);
 void AxisZeroPosition(int axis);
 void StartCoordinatedMove(float Vpath);
 void MotionService_1kHz(void);
+void MonitorApplyDir(void); /* 407: CH2 DIR high=up, low=down into CR1 DIR */
 boolean MotionIsBusy(void);
 void HomingBeginG28(void); /* G28: coarse-home canned sequence */
 void loadMotorTimer(MotorStructure *M);

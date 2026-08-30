@@ -1,0 +1,107 @@
+Harvest_Parse — inbound byte classifier
+=======================================
+
+File: firmware/Serial.c
+Called from: ProcessSliceLeftover() once per SysTick leftover, for each Com[n].
+Cap: PROCESS_MAX_CHARS_PER_SLICE (50) bytes per call.
+
+This routine is the only place RX bytes become either a side-effect
+(control character) or a G-code argument. USB and UART only write the
+unprocessed receive ring. Harvest reads that ring.
+
+
+Source ring
+-----------
+  RxSourceBuffer = com->RxBuffer. Hardware/USB writes Head. Harvest
+  parses while draining Tail. Wrap Tail &= RcvBufferMask (4K).
+  G-code is not copied into CommandBuffer. If ReadyForAtof is set,
+  G-code bytes stay in the source until AsciiToFloat finishes.
+  Control bytes (abort, ping, jog) are still taken immediately.
+
+
+256-byte class LUT
+------------------
+HarvestLut[256] maps every RX byte to a harvest_act_t. One load, then a
+small switch (14 classes). Control bytes 0x00-0x1F default to H_IGNORE
+except the named ones. Printable 0x20-0xFF default to H_OTHER, then
+space / digits / letters / * / comments overlay.
+
+  act = HarvestLut[ch];
+
+Control classes (H_PING, H_ABORT, H_URGENT, H_JOG_*, H_TOGGLE_DIAG,
+H_IGNORE) always drain the source and run, even when ReadyForAtof is 1.
+G-code classes stay in RxSourceBuffer until AsciiToFloat clears ReadyForAtof.
+
+
+Byte source order
+-----------------
+Each iteration peeks Tail of RxSourceBuffer. Empty ring → done this slice.
+Control byte → Tail++, parse LUT action.
+G-code byte while ReadyForAtof → stop this slice (byte stays in source).
+Otherwise Tail++ and parse into AsciiArgs.
+
+
+Control characters (0x00 .. 0x1F)
+---------------------------------
+Classified by HarvestLut. Side-effect only; never written into AsciiArgs.
+These run even when ReadyForAtof is 1 (so 0x08 abort and 0x0F display-jog
+still work while a line waits for float conversion). CR and LF are both H_EOL.
+
+Every other control character is ignored. These run even when
+ReadyForAtof is 1 (so 0x08 abort and 0x0F display-jog still work while
+a line is waiting for float conversion).
+
+  Value   Name                         Action
+  0x00    NULL_CHAR                    ignore
+  0x01    BOOT_NOTIFIY_CHAR            ignore
+  0x02    PAUSE_AT_END_OF_MOVE_CHAR    ignore
+  0x03    PAUSE_AT_END_OF_LAYER_CHAR   ignore
+  0x04    AVAILABLE_4                  ignore
+  0x05    SEND_STATUS_CHAR             ignore
+  0x06    ASCII_ACK                    ignore (host ACK is TX, not RX)
+  0x07    PING_CHAR                    pingReply; MasterCommPort = this com
+  0x08    ABORT_CHAR                   HandleAbortChar: flush G-code queue,
+                                       rapid-decel all motion, TX ">AB:"
+  0x09    URGENT_911_CMD_CHAR          UrgentFlag = 1 (later park goes urgent)
+  0x0A    CMD_END_CHAR / LF            end of G-code line (see below)
+  0x0B    TOGGLE_DIAG_DISPLAY          Com[2]: toggle remote LCD TX
+                                       else: DisplayIndexIncrement
+  0x0C    DIAG_DISPLAY_CLEAR           ignore
+  0x0D    CR_CHAR                      becomes 0x0A, then CMD_END
+  0x0E    REPETREL_COMM_WATCHDOG_CHAR  ignore
+  0x0F    JOG_DISPLAYplus              DisplayIndexIncrement
+  0x10    JOG_DISPLAYminus             DisplayIndexDecrement
+  0x11    VARIABLE_RESET               ignore
+  0x12-0x1F  unused                    ignore
+
+
+When ReadyForAtof is 1
+----------------------
+A complete line is sitting in AsciiArgs waiting for AsciiToFloat()
+(1 kHz ProcessWaitingCommands). Printable bytes and LF are parked on
+commandDst (normal Rx command buffer, or urgent if UrgentFlag). They
+are harvested again after ReadyForAtof clears.
+
+
+G-code parse (ReadyForAtof == 0)
+--------------------------------
+LastRxLine is updated with the raw character (before case folding).
+Lowercase a-z is folded to A-Z. Then:
+
+  space          skip
+  0-9 . + -      append to the current argument slot
+  A-Z            start that letter's argument slot (GCodeArgA..Z)
+  *              start GCodeArgSplat
+  ; or /         start comment (GCodeArgComment); rest of line is comment
+  LF             NUL-terminate current slot, ReadyForAtof = 1,
+                 AcksWaiting++, CommandWaiting++
+
+The 1 kHz slice converts floats and enqueues the GCodeCommand.
+Ack 0x06 is sent later only if SerialCanAck() says the host may send
+another line.
+
+
+Urgent vs normal
+----------------
+0x09 sets UrgentFlag. The next parked command bytes go to
+RxUrgentCommandBuffer until LF clears UrgentFlag on line complete.

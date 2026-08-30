@@ -179,6 +179,9 @@ LcdVariableInfo HomeSenseTable[] = {
 	{ (uint32_t)&Motors[3], "A", FUNC_MON_COUNT, COLOR_WHITE, COLOR_YELLOW, 3 },
 	{ (uint32_t)&Motors[4], "B", FUNC_MON_COUNT, COLOR_WHITE, COLOR_YELLOW, 4 },
 	{ (uint32_t)&Motors[5], "C", FUNC_MON_COUNT, COLOR_WHITE, COLOR_CYAN, 5 },
+	{ (uint32_t)&Lptim2Cnt, "LP2_CNT", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Lptim2Maj, "LP2_Maj", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&DiagMptg, "MajLeft", FUNC_MAJOR_DIAG, COLOR_WHITE, COLOR_MAGENTA, 0 },
 	{ 0, "", FUNC_INT, 0, 0, 0 }
 };
 

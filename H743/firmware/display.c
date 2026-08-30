@@ -485,7 +485,7 @@ void UpdateScreen(SPI_LCD_HandleTypeDef *LcdHandler, LcdVariableInfo *table)
 		primask = __get_PRIMASK();
 		__disable_irq();
 		for (ax = 0; ax < (int)MAX_NUMBER_OF_MOTORS; ax++)
-			monLcdSnap[ax] = MonitorReadCount(ax);
+			monLcdSnap[ax] = Motors[ax].POSITION;
 		__set_PRIMASK(primask);
 		monLcdSnapValid = 1u;
 	}

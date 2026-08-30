@@ -1,0 +1,59 @@
+Robo_Grok_Core — COM inbound flow
+=================================
+
+UART / USB
+    |
+    |  UART: DMA into the 4K ring
+    |  USB:  ComHw_PushRx (same ring, no DMA)
+    v
+RawRcvBuffer          com->RxBuffer
+                      Head = hardware/USB write
+                      Tail = harvest drain
+                      wrap &= RcvBufferMask (0xFFF)
+    |
+    v
+Harvest_Parse         leftover SysTick, per COM  (Serial.c)
+                      peek/take Tail, act = HarvestLut[ch]
+                      control (0x08 abort, ping, jog): act now, not G-code
+                      G-code chars: parse in place while draining source
+    |
+    v
+CommandBuffer         the line being built: AsciiArgs
+                      GCodeArgG/M/X/Y/... slots (not a Head/Tail ring)
+                      LF -> ReadyForAtof = 1, AcksWaiting++
+    |
+    v
+convertToFloatArgs    AsciiToFloat() at 1 kHz  (ProcessWaitingCommands)
+                      GCodeArg* strings -> ParseVal* / GCodeCommand
+                      enqueue CommandQueue[]
+                      ReadyForAtof = 0
+    |
+    v
+processGCodeArgs      ProcessCommandQueue() at 1 kHz
+                      ProcessGcode / ProcessMcode
+
+
+What does not sit on that path
+------------------------------
+Abort / ping / display-jog leave at Harvest_Parse. They never become args.
+
+While ReadyForAtof is 1, harvest does not take more G-code from
+RawRcvBuffer; those bytes stay in the source until the float convert
+finishes. Control bytes still come out immediately.
+
+
+Timing
+------
+DMA/USB write the raw ring any time.
+Harvest_Parse runs in leftover time after each SysTick slice
+(ProcessSliceLeftover, up to PROCESS_MAX_CHARS_PER_SLICE bytes).
+Float convert and G/M execute are the 1 kHz slots
+ProcessWaitingCommands and ProcessCommandQueue.
+
+
+See also
+--------
+  H743/docs/Harvest_Parse spec.txt
+  H743/docs/Comm port Definition.txt
+  firmware/Serial.c  Harvest_Parse, ComHw_PushRx
+  firmware/parser.c  AsciiToFloat, ProcessCommandQueue

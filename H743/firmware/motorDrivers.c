@@ -23,6 +23,7 @@ uint32_t Lptim2Cnt = 0; /* LPTIM2->CNT, 16-bit hardware */
 uint32_t Lptim2Maj = 0; /* unwrapped TIM1 edges / K = major steps */
 static int32_t monitorHi[MAX_NUMBER_OF_MOTORS]; /* 16-bit timer overflow extension */
 static uint32_t pulseCntLast[MAX_NUMBER_OF_MOTORS];
+static int8_t monDirDownLast[MAX_NUMBER_OF_MOTORS]; /* -1 = not latched */
 uint32_t Axis1DirPin = 0;
 uint32_t Tim2Raw = 0;
 uint32_t Tim2Smcr = 0;
@@ -901,6 +902,11 @@ static float moveVStart;
 static float moveVCruise;
 static float moveAccel;
 static int motionStopKeepPos;
+#if defined(STM32H743xx)
+static uint32_t lptim2StallLastTotal; /* last seen LPTIM2 unwrapped count */
+static uint32_t lptim2StallLastMs;    /* milliseconds at last CNT change */
+#define LPTIM2_STALL_MS  2000u        /* abort if no LPTIM2 pulses this long */
+#endif
 
 typedef enum {
 	HOME_IDLE = 0,
@@ -1200,10 +1206,9 @@ static void init_pulse_counter_axis(int i)
 	pulseCntLast[i] = 0;
 }
 
-/* 743 STEP/DIR are 1:1 onto 407 TIM CH1/CH2 (Y PC6/7, Z PB4/5, A PA5/PB3,
-   B PA0/1, C PB6/7). CH1 = falling STEP (extclk-1). CH2 = DIR input (AF,
-   CC2S=TI2, not OC — 743 drives DIR). CR1 DIR follows CH2 level.
-   Encoder modes 1-3 net to 0 on STEP/DIR (both STEP edges, static DIR). */
+/* STEP/DIR: extclk-1 on CH1 (one falling edge per pulse). CH2 is GPIO DIR.
+   Timer CNT counts up only. 1 kHz applies +/− from the DIR pin.
+   Encoder mode 1 nets 0 or extra-counts on this STEP waveform. */
 static void init_step_dir_encoder_axis(int i)
 {
 	MotorStructure *M = &Motors[i];
@@ -1214,7 +1219,7 @@ static void init_step_dir_encoder_axis(int i)
 		return;
 	rcc_enable_tim(t);
 	gpio_cfg_tim_clk_in(M->Timer.Ch1);
-	gpio_cfg_tim_clk_in(M->Timer.Ch2);
+	gpio_cfg_dir_in(M->Timer.Ch2);
 
 	t->CR1 = 0;
 	t->CR2 = 0;
@@ -1229,27 +1234,46 @@ static void init_step_dir_encoder_axis(int i)
 	arr = ((t == TIM2) || (t == TIM5)) ? 0xFFFFFFFFu : 0xFFFFu;
 	t->ARR = arr;
 	t->CNT = 0;
-	t->CCMR1 = TIM_CCMR1_CC1S_0 | TIM_CCMR1_CC2S_0; /* CH1 TI1, CH2 TI2 */
-	t->CCER = TIM_CCER_CC1E | TIM_CCER_CC1P | TIM_CCER_CC2E; /* falling STEP */
-	/* SMS=111 extclk1, TS=101 TI1FP1. No UG after CEN (UG zeros CNT). */
-	t->SMCR = (7u) | (5u << 4);
+	t->CCMR1 = TIM_CCMR1_CC1S_0 | (3u << 4); /* TI1, IC1F N=8 */
+	t->CCER = TIM_CCER_CC1E | TIM_CCER_CC1P; /* falling STEP, CH2 not captured */
+	t->SMCR = (7u) | (5u << 4); /* SMS=111 extclk1, TS=TI1FP1 */
 	if (tim_needs_moe(t))
 		t->BDTR = TIM_BDTR_MOE | TIM_BDTR_AOE;
 	t->CNT = 0;
 	t->SR = 0;
 	monitorHi[i] = 0;
 	pulseCntLast[i] = 0;
+	monDirDownLast[i] = -1;
 	t->CR1 = TIM_CR1_CEN;
 	monitor_enable_overflow_irq(i, t);
 }
 
-/* Ext-clk-1 only counts. CR1 DIR makes CNT up or down from the DIR pin (no IRQ). */
+/* DIR pin true (high) = count up, false (low) = count down.
+   407 TIM1 (X), TIM2 (A), TIM3 (Z) pin sense inverted vs Y/B/C. */
+static int monitor_dir_down(const MotorStructure *M)
+{
+	uint32_t high;
+
+	if ((M == 0) || (M->Timer.Ch2 == PIN_UNDEFINED))
+		return 0;
+	high = pinRead(M->Timer.Ch2);
+#if defined(STM32F407xx)
+	if ((M->Timer.TIMx == TIM1) || (M->Timer.TIMx == TIM2) ||
+		(M->Timer.TIMx == TIM3))
+		return (high != 0u) ? 1 : 0;
+#endif
+	return (high == 0u) ? 1 : 0;
+}
+
+/* Extclk-1 counts one STEP edge. CR1 DIR follows the DIR GPIO (not TI2).
+   Only write CR1 when DIR actually changes — a DIR write can extra-count. */
 static void pulse_counter_apply_dir(void)
 {
 	int i;
 	MotorStructure *M;
 	TIM_TypeDef *t;
 	uint32_t cr1;
+	int wantDown;
 
 	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 	{
@@ -1257,23 +1281,65 @@ static void pulse_counter_apply_dir(void)
 		t = M->Timer.TIMx;
 		if ((M->MODE != PulseCounter) || (t == 0) || !timer_has_dir_bit(t))
 			continue;
+		wantDown = monitor_dir_down(M);
 		cr1 = t->CR1;
-#if defined(STM32F407xx)
-		/* 407 TIM1 DIR polarity inverted vs Y-C. */
-		if (t == TIM1)
+		if (wantDown)
 		{
-			if (pinRead(M->Timer.Ch2) != 0u)
-				cr1 |= TIM_CR1_DIR;
-			else
-				cr1 &= ~TIM_CR1_DIR;
+			if ((cr1 & TIM_CR1_DIR) == 0u)
+				t->CR1 = cr1 | TIM_CR1_DIR;
 		}
 		else
-#endif
-		if (pinRead(M->Timer.Ch2) != 0u)
-			cr1 &= ~TIM_CR1_DIR;
-		else
-			cr1 |= TIM_CR1_DIR;
-		t->CR1 = cr1;
+		{
+			if ((cr1 & TIM_CR1_DIR) != 0u)
+				t->CR1 = cr1 & ~(uint32_t)TIM_CR1_DIR;
+		}
+	}
+}
+
+/* All six 407 axes: hardware CNT up/down via CR1 DIR from DIR GPIO. */
+static int monitor_uses_hw_dir(TIM_TypeDef *t)
+{
+	return timer_has_dir_bit(t);
+}
+
+static void apply_hw_dir_one(MotorStructure *M)
+{
+	TIM_TypeDef *t;
+	uint32_t cr1;
+	int wantDown;
+
+	t = M->Timer.TIMx;
+	if ((t == 0) || !timer_has_dir_bit(t))
+		return;
+	wantDown = monitor_dir_down(M);
+	cr1 = t->CR1;
+	if (wantDown)
+	{
+		if ((cr1 & TIM_CR1_DIR) == 0u)
+			t->CR1 = cr1 | TIM_CR1_DIR;
+	}
+	else
+	{
+		if ((cr1 & TIM_CR1_DIR) != 0u)
+			t->CR1 = cr1 & ~(uint32_t)TIM_CR1_DIR;
+	}
+}
+
+void MonitorApplyDir(void)
+{
+	int i;
+	MotorStructure *M;
+	TIM_TypeDef *t;
+
+	if (!MotionIsMonitor())
+		return;
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		M = &Motors[i];
+		t = M->Timer.TIMx;
+		if ((M->MODE != PulseCounter) || (t == 0) || !monitor_uses_hw_dir(t))
+			continue;
+		apply_hw_dir_one(M);
 	}
 }
 
@@ -1293,6 +1359,7 @@ static void pulse_counter_hw_zero(int i)
 		t->CNT = 0;
 		monitorHi[i] = 0;
 		pulseCntLast[i] = 0;
+		monDirDownLast[i] = -1;
 		Motors[i].POSITION = 0;
 		return;
 	}
@@ -1669,7 +1736,7 @@ void InitMotionTimers(void)
 	{
 		for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 			init_one_axis_timer(i);
-		pulse_counter_apply_dir();
+		MonitorApplyDir();
 		movePhase = MOVE_IDLE;
 		homePhase = HOME_IDLE;
 		homeAxes = 0;
@@ -2080,6 +2147,10 @@ void StartCoordinatedMove(float Vpath)
 		}
 	}
 
+#if defined(STM32H743xx)
+	lptim2StallLastTotal = lptim2_total();
+	lptim2StallLastMs = milliseconds;
+#endif
 	movePhase = MOVE_ACCEL;
 }
 
@@ -2492,14 +2563,42 @@ void MotionService_1kHz(void)
 		MotorStructure *PM;
 		TIM_TypeDef *t;
 
-		pulse_counter_apply_dir();
+		MonitorApplyDir();
 		for (ai = 0; ai < (int)MAX_NUMBER_OF_MOTORS; ai++)
 		{
+			uint32_t now;
+			uint32_t delta;
+			int down;
+
 			PM = &Motors[ai];
 			t = PM->Timer.TIMx;
 			if ((t == 0) || (PM->MODE != PulseCounter))
 				continue;
-			PM->POSITION = MonitorReadCount(ai);
+			if (monitor_uses_hw_dir(t))
+			{
+				PM->POSITION = MonitorReadCount(ai);
+				continue;
+			}
+			now = timer_is_32bit(t) ? t->CNT : (t->CNT & 0xFFFFu);
+			if (timer_is_32bit(t))
+				delta = now - pulseCntLast[ai];
+			else
+				delta = (now - pulseCntLast[ai]) & 0xFFFFu;
+			pulseCntLast[ai] = now;
+			down = monitor_dir_down(PM);
+			/* B TIM5 PA0/PA1 and C TIM4 PB6/PB7: DIR edge couples into STEP. */
+			if (((t == TIM4) || (t == TIM5)) &&
+				(monDirDownLast[ai] >= 0) &&
+				(down != (int)monDirDownLast[ai]) &&
+				(delta <= 1u))
+				delta = 0;
+			monDirDownLast[ai] = (int8_t)down;
+			if (delta == 0u)
+				continue;
+			if (down)
+				PM->POSITION -= (int32_t)delta;
+			else
+				PM->POSITION += (int32_t)delta;
 		}
 		Tim2Raw = TIM2->CNT;
 		Axis1DirPin = pinRead(Motors[M_X].Timer.Ch2);
@@ -2542,13 +2641,12 @@ void MotionService_1kHz(void)
 		Pa5Pin = pinRead(PIN_AXIS4_STEP_PA5);
 	}
 #if defined(STM32H743xx)
-	if ((LPTIM2->CR & LPTIM_CR_ENABLE) != 0)
 	{
 		uint32_t k = MovePlan.ticksPerMajorPulse;
 		if (k == 0u)
 			k = TIM1_TICKS_PER_MAJOR;
-		Lptim2Cnt = lptim2_cnt();
-		Lptim2Maj = lptim2_total() / k;
+		Lptim2Cnt = lptim2_cnt(); /* raw LPTIM2->CNT even if ENABLE is 0 */
+		Lptim2Maj = lptim2_total() / k; /* major-axis STEP count */
 	}
 #endif
 	if (Motors[M_X].Timer.TIMx != 0)
@@ -2568,6 +2666,30 @@ void MotionService_1kHz(void)
 			else
 				DiagMptg = MovePlan.majorPulses - maj;
 		}
+	}
+	if (movePhase != MOVE_IDLE)
+	{
+#if defined(STM32H743xx)
+		{
+			uint32_t tot = lptim2_total();
+			if (tot != lptim2StallLastTotal)
+			{
+				lptim2StallLastTotal = tot;
+				lptim2StallLastMs = milliseconds;
+			}
+			else if ((milliseconds - lptim2StallLastMs) >= LPTIM2_STALL_MS)
+			{
+				if (homePhase != HOME_IDLE)
+					home_fail("LPTIM2 stall: no major pulses for 2s");
+				else
+				{
+					sendError("LPTIM2 stall: no major pulses for 2s, move aborted");
+					motionStopKeepPos = 1;
+					motion_stop();
+				}
+			}
+		}
+#endif
 	}
 	if (movePhase != MOVE_IDLE)
 	{
