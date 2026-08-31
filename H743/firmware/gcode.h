@@ -22,6 +22,9 @@ void G_Code_G1(void);
 void G_Code_G2(void);
 void G_Code_G3(void);
 void G_Code_G4(void);
+int DwellIsBusy(void);
+void DwellAbort(void);
+void DwellPoll(void); /* 1 kHz: expire G4 */
 void G_Code_G12(void);
 void G_Code_G13(void);
 void G_Code_G16(void);

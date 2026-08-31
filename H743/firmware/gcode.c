@@ -15,6 +15,9 @@
 
 uint16_t IncrementalMove;
 
+static volatile int dwellActive;
+static volatile uint32_t dwellUntilMs;
+
 static const uint32_t axisPresentBit[MAX_NUMBER_OF_MOTORS] = {
 	GCODE_PRESENT_X, GCODE_PRESENT_Y, GCODE_PRESENT_Z,
 	GCODE_PRESENT_A, GCODE_PRESENT_B, GCODE_PRESENT_C
@@ -44,12 +47,19 @@ static void execute_linear_move(int useRapid)
 
 	if (MotionIsBusy())
 		return;
-	/* M211 S1: world XYZ mm -> IK axes 1,4,3. M211 S0: letter * PPU
-	   (rotary = degrees, linear = mm). */
-	if (CartMode)
+	/* S1 this line (or M211 S1 with no S): world XYZ mm, IK to X Y Z joints.
+	   S0 this line (or M211 S0): letters are joint angles (rotary deg). */
 	{
-		CartBeginLinear(useRapid);
-		return;
+		int useCart;
+
+		useCart = CartMode;
+		if (WorkingCommand.Present & GCODE_PRESENT_S)
+			useCart = (WorkingCommand.S >= 0.5f) ? 1 : 0;
+		if (useCart)
+		{
+			CartBeginLinear(useRapid);
+			return;
+		}
 	}
 
 	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
@@ -65,8 +75,8 @@ static void execute_linear_move(int useRapid)
 		target = axis_word(i);
 		if (_IncrementalMove)
 			target = cur + target;
-		/* G0/G1 must not go past logical 0 (G928 is the exception). */
-		if (target < 0.0f)
+		/* Linear mill travel stays >= 0. Rotary joints may be negative (M216). */
+		if ((Motors[i].AxisType != ROTARY) && (target < 0.0f))
 			target = 0.0f;
 		delta[i] = target - cur;
 	}
@@ -114,7 +124,48 @@ void G_Code_G0(void) { execute_linear_move(1); }
 void G_Code_G1(void) { execute_linear_move(0); }
 void G_Code_G2(void) { (void)WorkingCommand; }
 void G_Code_G3(void) { (void)WorkingCommand; }
-void G_Code_G4(void) { (void)WorkingCommand; }
+int DwellIsBusy(void)
+{
+	return dwellActive;
+}
+
+void DwellAbort(void)
+{
+	dwellActive = 0;
+}
+
+void DwellPoll(void)
+{
+	if (!dwellActive)
+		return;
+	if ((int32_t)(milliseconds - dwellUntilMs) >= 0)
+		dwellActive = 0;
+}
+
+void G_Code_G4(void)
+{
+	float dwellMs;
+	float pMs;
+	float sMs;
+
+	if (dwellActive)
+		return;
+	pMs = 0.0f;
+	sMs = 0.0f;
+	if (WorkingCommand.Present & GCODE_PRESENT_P)
+		pMs = WorkingCommand.P; /* milliseconds */
+	if (WorkingCommand.Present & GCODE_PRESENT_S)
+		sMs = WorkingCommand.S * 1000.0f; /* seconds */
+	dwellMs = pMs + sMs;
+	if (dwellMs < 0.0f)
+		dwellMs = 0.0f;
+	if (dwellMs > 3600000.0f)
+		dwellMs = 3600000.0f;
+	if (dwellMs < 0.5f)
+		return;
+	dwellUntilMs = milliseconds + (uint32_t)(dwellMs + 0.5f);
+	dwellActive = 1;
+}
 void G_Code_G12(void) { (void)WorkingCommand; }
 void G_Code_G13(void) { (void)WorkingCommand; }
 void G_Code_G16(void) { (void)WorkingCommand; }

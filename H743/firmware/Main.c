@@ -274,6 +274,9 @@ int main(void)
 		case 7:
 			UpdateScreen(&LCDSpi1, HomeSenseTable);
 			break;
+		case 8:
+			UpdateScreen(&LCDSpi1, JointDegTable);
+			break;
 		default:
 			UpdateScreen(&LCDSpi1, LcdVarsTable);
 			break;

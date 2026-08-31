@@ -1031,6 +1031,7 @@ void MotionAbortRapidDecel(void)
 	int i;
 
 	wasHome = home_any_busy();
+	DwellAbort(); /* 0x08 also ends G4 P/S wait */
 	motionStopKeepPos = 1;
 	if (wasHome)
 	{
@@ -2565,7 +2566,14 @@ static int home_start_axis_move(int axis, int isPopOff, rate_t rate)
 		M->PULSES_TO_GO = (int32_t)pulsesAbs;
 		M->SearchingForHomeSensor = isPopOff ? FALSE : TRUE;
 		M->HomingFailed = FALSE;
-		trgoHz = (float)tim1ClkHz / ((float)(TIM1->PSC + 1u) * (float)(TIM1_ARR_VAL + 1u));
+		/* Size STEP period from cruise TIM1, not the current accel PSC.
+		   Joining during X accel at vmin made Y run HOMING*(cruise/vmin). */
+		{
+			uint32_t pscCruise;
+			pscCruise = velLutPsc[VEL_LUT_N - 1u];
+			trgoHz = (float)tim1ClkHz /
+				((float)(pscCruise + 1u) * (float)(TIM1_ARR_VAL + 1u));
+		}
 		pulsesPerSecond = (uint32_t)(M->RatesInUPS[rate] * M->PulsesPerUnit);
 		if (pulsesPerSecond < 1u)
 			pulsesPerSecond = 1u;
@@ -2941,6 +2949,39 @@ static int home_any_other_pulses(int exceptAxis)
 	return 0;
 }
 
+/* H1 on this seeker: if anyone else still needs TIM1, kill this slave now.
+   ARR-ramp cannot stop Y while X holds TIM1 at HOMING cruise. */
+static void home_on_seek_h1(int axis)
+{
+	homeSawTrip |= (1u << axis);
+	if (home_any_other_pulses(axis))
+	{
+		home_freeze_axis(axis);
+		return;
+	}
+	home_begin_axis_decel(axis);
+	home_try_last_axis_tim1_decel();
+}
+
+static void home_poll_seek_sensors(void)
+{
+	int axis;
+
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+	{
+		if ((homeAxes & (1u << axis)) == 0u)
+			continue;
+		if (homeState[axis] != HOME_ST_SEEK_WAIT)
+			continue;
+		if (!homeMoveArmed[axis])
+			continue;
+		if (Motors[axis].PULSES_TO_GO <= 0)
+			continue;
+		if (home_live_tripped(axis))
+			home_on_seek_h1(axis);
+	}
+}
+
 /* After pop pulses hit 0: idle TIM1, then 20 ms so H1 is not sampled on the last STEP. */
 static int home_pop_ready_to_sample(int axis)
 {
@@ -2979,23 +3020,11 @@ static void home_run_one_axis(int axis)
 
 	case HOME_ST_SEEK_WAIT:
 		if (!homeMoveArmed[axis])
-		{
-			if (!home_start_axis_move(axis, 0, HOMING))
-			{
-				home_fail_unable(axis);
-				return;
-			}
-			homeMoveArmed[axis] = 1;
-			return;
-		}
+			return; /* HomeTroll starts all pending seeks as one TIM1 group */
 		if (Motors[axis].PULSES_TO_GO > 0)
 		{
 			if (home_live_tripped(axis))
-			{
-				homeSawTrip |= (1u << axis);
-				home_begin_axis_decel(axis);
-				home_try_last_axis_tim1_decel();
-			}
+				home_on_seek_h1(axis);
 			return;
 		}
 		homeDeceling &= ~(1u << axis);
@@ -3212,6 +3241,55 @@ static void home_service_move_1ms(void)
 	apply_tim1_psc(velLutPsc[lutIdx]);
 }
 
+/* All SEEK_WAIT axes share one TIM1 plan so H1 is watched independently
+   at the programmed HOMING rate, not as a late slave on X's accel PSC. */
+static void home_start_pending_seeks(void)
+{
+	uint32_t seekMask;
+	int axis;
+
+	seekMask = 0;
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+	{
+		if ((homeAxes & (1u << axis)) == 0u)
+			continue;
+		if (homeState[axis] != HOME_ST_SEEK_WAIT)
+			continue;
+		if (homeMoveArmed[axis])
+			continue;
+		seekMask |= (1u << axis);
+	}
+	if (seekMask == 0u)
+		return;
+	if (movePhase == MOVE_IDLE)
+	{
+		if (!home_group_move(seekMask, 0, HOMING))
+		{
+			for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+			{
+				if (seekMask & (1u << axis))
+					home_fail_unable(axis);
+			}
+			return;
+		}
+		for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+		{
+			if (seekMask & (1u << axis))
+				homeMoveArmed[axis] = 1;
+		}
+		return;
+	}
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+	{
+		if ((seekMask & (1u << axis)) == 0u)
+			continue;
+		if (!home_start_axis_move(axis, 0, HOMING))
+			home_fail_unable(axis);
+		else
+			homeMoveArmed[axis] = 1;
+	}
+}
+
 void HomeTroll_1kHz(void)
 {
 	int axis;
@@ -3220,7 +3298,9 @@ void HomeTroll_1kHz(void)
 		return;
 	if (!home_any_busy())
 		return;
+	home_poll_seek_sensors(); /* freeze a tripped slave before TIM1 service */
 	home_service_move_1ms();
+	home_start_pending_seeks();
 	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
 	{
 		if ((homeAxes & (1u << axis)) == 0u)
@@ -3229,6 +3309,7 @@ void HomeTroll_1kHz(void)
 			continue;
 		home_run_one_axis(axis);
 	}
+	home_start_pending_seeks(); /* CHECK→SEEK this slice: start X+Y together */
 }
 
 void HomingBeginG28(void)

@@ -287,7 +287,7 @@ void AddSerialBufferToBuffer(ComBuffer *targetBuffer, uint8_t *buf, uint16_t siz
 int AddSerialStringToBuffer(ComBuffer *targetBuffer, char *SourceString);
 void Harvest_Parse(COMPORT *com); /* RxBuffer -> parse; EOL sets ReadyForAtof */
 void HarvestDmaRx(COMPORT *com);  /* alias of Harvest_Parse */
-void HandleAbortChar(COMPORT *com); /* 0x08: flush queue, rapid-decel, >AB: */
+void HandleAbortChar(COMPORT *com); /* 0x08: flush queue, cancel G4, rapid-decel, >AB: */
 void ProcessRawRxChar(COMPORT *com, uint8_t rawChar);
 void FlushCommandQueue(void);
 void sendError(char *s); /* ">ER:  0: N=line: ...\\n" */

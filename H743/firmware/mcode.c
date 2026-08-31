@@ -247,7 +247,8 @@ void M_Code_M209(void)
 void M_Code_M210(void) { apply_axis_mcode(210); }
 void M_Code_M211(void)
 {
-	/* M211 S0 = G0/G1 in joint units (default). M211 S1 = Cartesian mm of tip. */
+	/* M211 S0 = default G0/G1 joint angles. M211 S1 = default Cartesian mm.
+	   A G0/G1 line with S0/S1 overrides this for that move only. */
 	int cart;
 
 	if (MotionIsBusy())

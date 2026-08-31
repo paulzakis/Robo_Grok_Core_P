@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include "Main.h"
 #include "usb_otg_cdc.h"
+#include "gcode.h"
 
 uint8_t DMA_BUF Rx_Buffer[NUM_COM_PORTS][SERIAL_RX_BUFFER_SIZE];
 uint8_t DMA_BUF Tx_Buffer[NUM_COM_PORTS][SERIAL_TX_BUFFER_SIZE];
@@ -391,6 +392,7 @@ void HandleAbortChar(COMPORT *com)
 	COMPORT *host;
 
 	FlushCommandQueue();
+	DwellAbort();
 	for (i = 0; i < (int)NUM_COM_PORTS; i++)
 	{
 		ResetGcodeParseBuffer(&Com[i]);

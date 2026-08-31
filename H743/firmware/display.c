@@ -144,6 +144,7 @@ static void Format_Float3_3(uint8_t row, void *info, uint16_t *colorTable)
 #define COL_ID          4u
 #define COL_PULSE       48u
 #define COL_UNITS       120u
+#define COL_UNITCH      176u
 
 static void fmt_units3(char *buf, size_t n, int32_t pulses, float upu)
 {
@@ -425,6 +426,72 @@ static void Format_MonCount(uint8_t row, void *info, uint16_t *colorTable)
 	StoreDiagLine(row, id, ssd);
 }
 
+static void Format_JointHdr(uint8_t row, void *info, uint16_t *colorTable)
+{
+	(void)info;
+	DrawString(COL_ID, PADDING, "Ax_T", colorTable[COLOR_YELLOW]);
+	DrawString(COL_PULSE, PADDING, "PULSE", colorTable[COLOR_YELLOW]);
+	DrawString(COL_UNITS, PADDING, "DEG/mm", colorTable[COLOR_YELLOW]);
+	DrawString(HOME_BOX_H1_X, PADDING, "H1", colorTable[COLOR_YELLOW]);
+	DrawString(HOME_BOX_H2_X, PADDING, "H2", colorTable[COLOR_YELLOW]);
+	StoreDiagLine(row, "Ax_T", "PULSE DEG/mm H1 H2");
+}
+
+/* Rotary M214: POSITION * UnitsPerPulse is degrees (G28 S1 copies M216).
+   Linear: same math is millimetres. */
+static void Format_JointLive(uint8_t row, void *info, uint16_t *colorTable)
+{
+	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
+	MotorStructure *M;
+	char id[8];
+	char sCnt[16];
+	char sVal[16];
+	char ssd[48];
+	uint32_t ax;
+	int timn;
+	int32_t cnt;
+	sensorState_t h1st;
+	sensorState_t h2st;
+	char h1;
+	char h2;
+	char unitCh;
+
+	ax = varInfo->Offset;
+	if (ax >= (uint32_t)MAX_NUMBER_OF_MOTORS)
+		ax = 0;
+	M = &Motors[ax];
+	timn = MonitorTimerNumber((int)ax);
+	cnt = (MotionIsMonitor() && monLcdSnapValid) ? monLcdSnap[ax] : M->POSITION;
+	if (cnt < 0)
+		snprintf(sCnt, sizeof(sCnt), "-%07ld", (long)(-cnt));
+	else
+		snprintf(sCnt, sizeof(sCnt), "%08ld", (long)cnt);
+	fmt_units3(sVal, sizeof(sVal), cnt, M->UnitsPerPulse);
+	if (M->AxisType == ROTARY) unitCh = 'd'; /* degrees */
+	else unitCh = 'm'; /* millimetres */
+	snprintf(id, sizeof(id), "%c_%d", M->AxisLabel, timn);
+	DrawString(COL_ID, PADDING, id, colorTable[varInfo->Color_1]);
+	DrawString(COL_PULSE, PADDING, sCnt, colorTable[varInfo->Color_2]);
+	DrawString(COL_UNITS, PADDING, sVal, colorTable[varInfo->Color_2]);
+	{
+		char unitStr[2];
+
+		unitStr[0] = unitCh;
+		unitStr[1] = 0;
+		DrawString(COL_UNITCH, PADDING, unitStr, colorTable[COLOR_YELLOW]);
+	}
+	h1st = home_pin_state(M->Timer.Home1, &M->HomeSense);
+	h2st = home_pin_state(M->Timer.Home2, &M->FineHomeSense);
+	draw_home_sensor_box(HOME_BOX_H1_X, colorTable, M->HomeSense.Enabled, h1st);
+	draw_home_sensor_box(HOME_BOX_H2_X, colorTable, M->FineHomeSense.Enabled, h2st);
+	h1 = (M->HomeSense.Enabled == FALSE) ? '.' :
+		((h1st == SENSOR_TRIPPED) ? '#' : '-');
+	h2 = (M->FineHomeSense.Enabled == FALSE) ? '.' :
+		((h2st == SENSOR_TRIPPED) ? '#' : '-');
+	snprintf(ssd, sizeof(ssd), "%s %s %s%c %c %c", id, sCnt, sVal, unitCh, h1, h2);
+	StoreDiagLine(row, id, ssd);
+}
+
 static void Format_Title(uint8_t row, void *info, uint16_t *colorTable)
 {
 	LcdVariableInfo *varInfo = (LcdVariableInfo *)info;
@@ -543,6 +610,12 @@ void UpdateScreen(SPI_LCD_HandleTypeDef *LcdHandler, LcdVariableInfo *table)
 				break;
 			case FUNC_MON_COUNT:
 				Format_MonCount((uint8_t)row, &table[row], colorTable);
+				break;
+			case FUNC_JOINT_HDR:
+				Format_JointHdr((uint8_t)row, &table[row], colorTable);
+				break;
+			case FUNC_JOINT_LIVE:
+				Format_JointLive((uint8_t)row, &table[row], colorTable);
 				break;
 			default:
 				break;

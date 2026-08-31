@@ -15,7 +15,7 @@
 #include <stdint.h>
 #include "PinOut.h"
 
-#define NUMBER_OF_DISPLAY_LISTS 8
+#define NUMBER_OF_DISPLAY_LISTS 9
 
 typedef enum {
 	FUNC_INT,
@@ -36,7 +36,9 @@ typedef enum {
 	FUNC_COL_HDR,
 	FUNC_HOME_HDR,
 	FUNC_MON_HDR,
-	FUNC_MON_COUNT
+	FUNC_MON_COUNT,
+	FUNC_JOINT_HDR,
+	FUNC_JOINT_LIVE
 } DISPLAYFUNCTYPE;
 
 typedef struct {
@@ -78,5 +80,6 @@ extern LcdVariableInfo MotionAxisTable[];
 extern LcdVariableInfo MotionPulseTable[];
 extern LcdVariableInfo HomeSenseTable[];
 extern LcdVariableInfo MonitorCountTable[];
+extern LcdVariableInfo JointDegTable[];
 
 #endif

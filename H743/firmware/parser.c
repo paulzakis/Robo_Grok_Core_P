@@ -329,7 +329,7 @@ static int queued_cmd_needs_motion_idle(const GCodeCommand *cmd)
 	if (cmd->Present & GCODE_PRESENT_G)
 	{
 		g = (int)cmd->G;
-		if ((g == 0) || (g == 1) || (g == 28) || (g == 928))
+		if ((g == 0) || (g == 1) || (g == 4) || (g == 28) || (g == 928))
 			return 1;
 		return 0;
 	}
@@ -359,6 +359,9 @@ void ProcessCommandQueue(void)
 {
 	GCodeCommand cmd;
 
+	DwellPoll();
+	if (DwellIsBusy())
+		return; /* G4: do not dequeue until the dwell expires */
 	if (CommandQueueHead == CommandQueueTail)
 		return;
 	cmd = CommandQueue[CommandQueueTail];

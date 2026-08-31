@@ -193,6 +193,24 @@ LcdVariableInfo HomeSenseTable[] = {
 	{ 0, "", FUNC_INT, 0, 0, 0 }
 };
 
+/* Page 8: same axis rows as the motor page; rotary (M214) value is degrees
+   (POSITION * M92 inverse). After G28 S1 that is the M216 home angle. */
+LcdVariableInfo JointDegTable[] = {
+	{ (uint32_t)1, "JOINT", FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)1, "Ax_T", FUNC_JOINT_HDR, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Motors[0], "X", FUNC_JOINT_LIVE, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Motors[1], "Y", FUNC_JOINT_LIVE, COLOR_WHITE, COLOR_LIME, 1 },
+	{ (uint32_t)&Motors[2], "Z", FUNC_JOINT_LIVE, COLOR_WHITE, COLOR_LIME, 2 },
+	{ (uint32_t)&Motors[3], "A", FUNC_JOINT_LIVE, COLOR_WHITE, COLOR_YELLOW, 3 },
+	{ (uint32_t)&Motors[4], "B", FUNC_JOINT_LIVE, COLOR_WHITE, COLOR_YELLOW, 4 },
+	{ (uint32_t)&Motors[5], "C", FUNC_JOINT_LIVE, COLOR_WHITE, COLOR_CYAN, 5 },
+	{ (uint32_t)&CartMode, "CART", FUNC_INT32, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ (uint32_t)&CartTcpX, "TcpX", FUNC_FLOAT, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&CartTcpY, "TcpY", FUNC_FLOAT, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&CartTcpZ, "TcpZ", FUNC_FLOAT, COLOR_WHITE, COLOR_LIME, 0 },
+	{ 0, "", FUNC_INT, 0, 0, 0 }
+};
+
 LcdVariableInfo MonitorCountTable[] = {
 	{ (uint32_t)MotionRoleName, "MODE", FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
 	{ (uint32_t)1, "Ax_T", FUNC_MON_HDR, COLOR_WHITE, COLOR_YELLOW, 0 },
