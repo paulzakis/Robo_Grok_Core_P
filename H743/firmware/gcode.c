@@ -44,6 +44,8 @@ static void execute_linear_move(int useRapid)
 
 	if (MotionIsBusy())
 		return;
+	/* M211 S1: world XYZ mm -> IK axes 1,4,3. M211 S0: letter * PPU
+	   (rotary = degrees, linear = mm). */
 	if (CartMode)
 	{
 		CartBeginLinear(useRapid);
@@ -124,7 +126,8 @@ void G_Code_G21(void) { (void)WorkingCommand; }
 void G_Code_G28(void)
 {
 	/* Coarse-home canned cycle (HomeSense only). Axis letters select
-	   which axes; G28 X0 homes X. Blocks the queue via MotionIsBusy. */
+	   which axes; G28 X0 homes X. G28 S1: after ALL selected axes succeed,
+	   POSITION = M216 home angle instead of 0. Blocks via MotionIsBusy. */
 	HomingBeginG28();
 }
 void G_Code_G29(void) { (void)WorkingCommand; }

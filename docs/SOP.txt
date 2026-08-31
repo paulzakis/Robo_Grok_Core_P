@@ -1,0 +1,77 @@
+SOP — programming sessions
+==========================
+Canonical (all projects): ~/.grok/rules/sop.md
+This file is the git copy plus Robo_Grok_Core addenda.
+
+A session is one sitting with one specific goal. Not the whole product.
+
+
+Start of session
+----------------
+1. Goal — one sentence.
+2. Done when — what we will see on the machine, LCD, or log. Not “the code looks right.”
+3. Don’t break — constraints that stay unless the goal changes them.
+
+If Done when cannot be filled in one sentence, we are not ready to code.
+
+
+FSD (only when meaning changes)
+-------------------------------
+When a command, coordinate system, or user-visible behavior changes, write a
+half-page spec: name, inputs, outputs, pass, fail, out of scope.
+A bug fix in existing behavior does not need an FSD.
+
+
+While working
+-------------
+- Keep the change scoped to the goal.
+- Do not claim done, fixed, or tested without evidence.
+- Verify on the real target when the work is hardware, motion, or UI.
+- Prefer one behavior per session. Finish early = new session, new goal.
+
+
+Naming
+------
+- No single-letter locals unless the declaration line has a comment.
+- Prefer a self-documenting name: float PulsesForPopoff;  not  float p;
+- Loop indexes: axis, sample, row — not i unless commented.
+
+Single-line if
+--------------
+One statement: keep it on one line, with a comment on that line when the
+reason is not obvious.
+
+  if (cond) action; /* comment */
+
+Example:
+  if (popOffDistance <= 0.0f) popOffDistance = 1.0f; /* M233 not set */
+
+Use braces only when the body is more than one statement.
+Do not write a braced one-liner, and do not put a single action on the
+next line without braces.
+
+
+End of session
+--------------
+- Build (and flash, if this repo flashes) before calling the sitting done.
+- Push when the sitting is over, even if the next sitting is “improve it.”
+- Leave the next goal in one sentence if it is already known.
+
+
+Robo_Grok_Core addenda
+----------------------
+743 = Control (motion). 407 = Monitor (verification only, no motion feedback).
+Build and flash both: H743/firmware/build.bat then flash.bat
+  Control ST-Link SN 4. Monitor SN E1007200D0D2139393740544.
+
+Don’t break unless the goal says so:
+  TIM1 master PWM on PE11. Harvest LUT. 407 does not close the motion loop.
+
+M211 S0 = joint units (rotary = degrees, linear = mm) * M92 PPU.
+M211 S1 = world XYZ mm of the forearm end; IK drives axes 1,4,3 (X Y Z motors).
+World origin: X=Y=0 at base rotation, Z=0 at shoulder pivot. Floor is Z=-190 mm.
+
+Arm joints: base=X/axis1, shoulder=Y/axis4, elbow=Z/axis3.
+
+G28 S1: after ALL selected axes home successfully, POSITION = M216 angle.
+M214 0=linear, 1=rotary. Cartesian G0/G1 requires rotary on X Y Z.

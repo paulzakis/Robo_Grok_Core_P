@@ -6,6 +6,9 @@
 //
 // Purpose: ROBO25 motor table, motionQ, and API. InitializeMotorParameters
 //          sets X/Y/Z/A/B/C. Step generation is stubbed until timers/CAN.
+// Naming: no single-letter locals without a comment on the declaration.
+//          Prefer PulsesForPopoff over float p;
+// If:     if (cond) action; /* comment */  — braces only for multi-statement.
 //
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -461,19 +464,19 @@ int32_t ReadAxisMonitorCount(MotorStructure *M)
 
 static int32_t pulses_from_delta(float deltaUnits, float pulsesPerUnit)
 {
-	float p;
+	float pulsesSigned;
 
-	p = deltaUnits * pulsesPerUnit;
-	if (p >= 0.0f)
-		return (int32_t)(p + 0.5f);
-	return (int32_t)(p - 0.5f);
+	pulsesSigned = deltaUnits * pulsesPerUnit;
+	if (pulsesSigned >= 0.0f)
+		return (int32_t)(pulsesSigned + 0.5f);
+	return (int32_t)(pulsesSigned - 0.5f);
 }
 
-static uint32_t pulses_abs_u32(int32_t p)
+static uint32_t pulses_abs_u32(int32_t pulsesSigned)
 {
-	if (p < 0)
-		return (uint32_t)(-p);
-	return (uint32_t)p;
+	if (pulsesSigned < 0)
+		return (uint32_t)(-pulsesSigned);
+	return (uint32_t)pulsesSigned;
 }
 
 static float fsqrt(float x)
@@ -961,22 +964,36 @@ static uint32_t lptim2StallLastMs;    /* milliseconds at last CNT change */
 #define LPTIM2_STALL_MS  2000u        /* abort if no LPTIM2 pulses this long */
 #endif
 
-typedef enum {
-	HOME_IDLE = 0,
-	HOME_SEEK1,
-	HOME_POP,
-	HOME_SEEK2
-} homePhase_t;
+/* Per-axis G28 machine (spec 0..10). HOME speed hunts; RAPID pops;
+   REHOME + M206 hysteresis is the repeatable pass. */
+#define HOME_ST_IDLE         0
+#define HOME_ST_APPLY        1
+#define HOME_ST_REHOME_WAIT  2
+#define HOME_ST_REHOME_START 3
+#define HOME_ST_POP2_WAIT    4
+#define HOME_ST_POP2_START   5
+#define HOME_ST_POP1_WAIT    6
+#define HOME_ST_POP1_START   7
+#define HOME_ST_SEEK_WAIT    9
+#define HOME_ST_CHECK        10
 
-static homePhase_t homePhase;
-static uint32_t homeAxes;     /* G28 selected */
-static uint32_t homeSeeking;  /* not yet tripped in this seek */
-static uint32_t homeTripped;  /* sensor seen */
-static uint32_t homeDeceling; /* H1 seen, ARR ramping down (others still seek) */
+static int homeState[MAX_NUMBER_OF_MOTORS];
+static uint32_t homeAxes;     /* G28 selected, bit cleared when that axis finishes */
+static uint32_t homeDeceling;
 static uint32_t homeDecelFrom[MAX_NUMBER_OF_MOTORS];
 static uint32_t homeDecelIdx[MAX_NUMBER_OF_MOTORS];
-static int homePopTry;
-static int homeAxis; /* first selected; abort uses homeAxes */
+static uint32_t homeHysteresisOn; /* re-home H1 seen, finishing M206 pulses */
+static uint32_t homeSawTrip;      /* seek H1 seen — pop even if overrun opened it */
+static uint32_t homeRehomeSawOpen; /* re-home must see H1 open before the trip counts */
+static uint32_t homeSettleOn;      /* waiting after pop before sampling H1 */
+static uint32_t homeSettleUntil[MAX_NUMBER_OF_MOTORS];
+#define HOME_POP_SETTLE_MS  20u
+static int homeMoveArmed[MAX_NUMBER_OF_MOTORS];
+static int homeAxis;
+static uint32_t homeReq;
+static int homeApplyOffset;   /* G28 S1: POSITION = M216 */
+static uint32_t lptim2AccountOrigin;
+static uint32_t homeAxisTickOrigin[MAX_NUMBER_OF_MOTORS];
 
 /* H743: TIM2/3/4/5/8/15 ITR0 = TIM1_TRGO. */
 static const uint8_t axisUsesItr0[MAX_NUMBER_OF_MOTORS] = { 1, 1, 1, 1, 1, 1 };
@@ -993,10 +1010,18 @@ static int axis_can_be_major(int i)
 }
 
 static void motion_stop(void);
+static float home_seek_delta(int axis);
+static float home_pop_delta(int axis);
+static int home_group_move(uint32_t mask, int isPopOff, rate_t rate);
+
+static int home_any_busy(void)
+{
+	return (homeAxes != 0u);
+}
 
 boolean MotionIsBusy(void)
 {
-	return (boolean)((movePhase != MOVE_IDLE) || (homePhase != HOME_IDLE) ||
+	return (boolean)((movePhase != MOVE_IDLE) || home_any_busy() ||
 		CartInterpIsBusy());
 }
 
@@ -1005,7 +1030,7 @@ void MotionAbortRapidDecel(void)
 	int wasHome;
 	int i;
 
-	wasHome = (homePhase != HOME_IDLE);
+	wasHome = home_any_busy();
 	motionStopKeepPos = 1;
 	if (wasHome)
 	{
@@ -1013,14 +1038,19 @@ void MotionAbortRapidDecel(void)
 		{
 			if (homeAxes & (1u << i))
 				Motors[i].SearchingForHomeSensor = FALSE;
+			homeState[i] = HOME_ST_IDLE;
+			homeMoveArmed[i] = 0;
 		}
 	}
-	homePhase = HOME_IDLE;
 	homeAxes = 0;
-	homeSeeking = 0;
-	homeTripped = 0;
 	homeDeceling = 0;
+	homeHysteresisOn = 0;
+	homeSawTrip = 0;
+	homeRehomeSawOpen = 0;
+	homeSettleOn = 0;
 	homeAxis = -1;
+	homeReq = 0;
+	homeApplyOffset = 0;
 	CartAbort();
 	if (movePhase == MOVE_IDLE)
 		return;
@@ -1552,11 +1582,22 @@ static uint32_t lptim2_total(void)
 
 static void lptim2_wait_arrok(void)
 {
-	uint32_t n;
+	uint32_t spin;
 
-	for (n = 0; n < 10000u; n++)
+	for (spin = 0; spin < 10000u; spin++)
 	{
 		if (LPTIM2->ISR & LPTIM_ISR_ARROK)
+			return;
+	}
+}
+
+static void lptim2_wait_countrst(void)
+{
+	uint32_t spin;
+
+	for (spin = 0; spin < 10000u; spin++)
+	{
+		if ((LPTIM2->CR & LPTIM_CR_COUNTRST) == 0)
 			return;
 	}
 }
@@ -1624,20 +1665,20 @@ static void init_lptim1_axis1_shadow(void)
 
 #endif /* STM32H743xx LPTIM1 helpers */
 
-void AxisZeroPosition(int axis)
+static void axis_load_logical_position(int axis, int32_t pulses, float units)
 {
 	MotorStructure *M;
 
 	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
 		return;
 	M = &Motors[axis];
-	M->POSITION = 0;
+	M->POSITION = pulses;
 	M->PULSES_TO_GO = 0;
 	M->PULSES_IN_MOVE = 0;
-	M->LastReportedPosition = 0;
-	M->Q_POSITION = 0;
-	M->Q_LastRequestedPositionInUnits = 0.0f;
-	MoveTargetPos[axis] = 0;
+	M->LastReportedPosition = pulses;
+	M->Q_POSITION = pulses;
+	M->Q_LastRequestedPositionInUnits = units;
+	MoveTargetPos[axis] = pulses;
 	M->HasBeenHomed = TRUE;
 #if defined(STM32H743xx)
 	if (!MotionIsMonitor() && (axis == (int)M_X))
@@ -1645,6 +1686,23 @@ void AxisZeroPosition(int axis)
 #endif
 	if (M->MODE == PulseCounter)
 		pulse_counter_hw_zero(axis);
+}
+
+void AxisZeroPosition(int axis)
+{
+	axis_load_logical_position(axis, 0, 0.0f);
+}
+
+/* After G28 S1 success: POSITION is M216 angle (units * PPU), not zero. */
+static void axis_apply_home_destination(int axis)
+{
+	MotorStructure *M;
+
+	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
+		return;
+	M = &Motors[axis];
+	axis_load_logical_position(axis, M->HomeDestinationInPulses,
+		M->HomeDestinationInUnits);
 }
 
 #if defined(STM32H743xx)
@@ -1708,6 +1766,7 @@ static int arm_lptim2_major_counter(void)
 		LPTIM2->ARR = 0xFFFFu;
 	lptim2_wait_arrok();
 	LPTIM2->CR |= LPTIM_CR_COUNTRST;
+	lptim2_wait_countrst();
 	MovePlan.pulsesLeft = 0;
 	LPTIM2->ICR = LPTIM_ICR_ARRMCF | LPTIM_ICR_CMPMCF;
 	LPTIM2->IER = LPTIM_IER_ARRMIE;
@@ -1715,6 +1774,7 @@ static int arm_lptim2_major_counter(void)
 		LPTIM2->CR = LPTIM_CR_ENABLE | (1u << 1); /* SNGSTRT */
 	else
 		LPTIM2->CR = LPTIM_CR_ENABLE | LPTIM_CR_CNTSTRT;
+	lptim2AccountOrigin = lptim2_total();
 	return 1;
 }
 
@@ -1831,13 +1891,20 @@ void InitMotionTimers(void)
 			init_one_axis_timer(i);
 		MonitorApplyDir();
 		movePhase = MOVE_IDLE;
-		homePhase = HOME_IDLE;
 		homeAxes = 0;
-		homeSeeking = 0;
-		homeTripped = 0;
 		homeDeceling = 0;
+		homeHysteresisOn = 0;
+		homeSawTrip = 0;
+		homeRehomeSawOpen = 0;
+		homeSettleOn = 0;
 		homeAxis = -1;
-		homePopTry = 0;
+		homeReq = 0;
+		homeApplyOffset = 0;
+		for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+		{
+			homeState[i] = HOME_ST_IDLE;
+			homeMoveArmed[i] = 0;
+		}
 		motionStopKeepPos = 0;
 		abortDecelActive = 0;
 		return;
@@ -1866,13 +1933,20 @@ void InitMotionTimers(void)
 
 	DisableMotionTimers();
 	movePhase = MOVE_IDLE;
-	homePhase = HOME_IDLE;
 	homeAxes = 0;
-	homeSeeking = 0;
-	homeTripped = 0;
 	homeDeceling = 0;
+	homeHysteresisOn = 0;
+	homeSawTrip = 0;
+	homeRehomeSawOpen = 0;
+	homeSettleOn = 0;
 	homeAxis = -1;
-	homePopTry = 0;
+	homeReq = 0;
+	homeApplyOffset = 0;
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		homeState[i] = HOME_ST_IDLE;
+		homeMoveArmed[i] = 0;
+	}
 	motionStopKeepPos = 0;
 	abortDecelActive = 0;
 }
@@ -1925,6 +1999,7 @@ static void motion_stop(void)
 	coordMajorFinished = 1u;
 	coordSlavesBusy = 0;
 	abortDecelActive = 0;
+	homeDeceling = 0;
 }
 
 #if MOTION_ROLE != MOTION_ROLE_MONITOR
@@ -2349,14 +2424,22 @@ static void home_account_pulses_1ms(void)
 	ticks = lptim2_total();
 	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 	{
+		uint32_t axisTicks;
+		uint32_t origin;
+
 		M = &Motors[i];
 		pAbs = (uint32_t)M->PULSES_IN_MOVE;
 		if (pAbs == 0u)
 			continue;
+		origin = homeAxisTickOrigin[i];
+		if (ticks >= origin)
+			axisTicks = ticks - origin;
+		else
+			axisTicks = 0;
 		tps = M->MasterTicksPerStep;
 		if (tps == 0u)
 			tps = 1u;
-		want = ticks / tps;
+		want = axisTicks / tps;
 		if (want > pAbs)
 			want = pAbs;
 		have = (uint32_t)(M->PULSES_IN_MOVE - M->PULSES_TO_GO);
@@ -2368,29 +2451,24 @@ static void home_account_pulses_1ms(void)
 	}
 }
 
-/* M93/M98 polarity: ACTIVE_LOW = pin low is tripped. Disabled still sampled. */
-static sensorState_t sample_home_sensor(const sensorStruct *s)
-{
-	uint32_t high;
-
-	if ((s == 0) || (s->gpioPort == 0))
-		return SENSOR_OPEN;
-	high = (s->gpioPort->IDR & s->gpioMask) != 0u;
-	if (s->Polarity == ACTIVE_LOW)
-		return high ? SENSOR_OPEN : SENSOR_TRIPPED;
-	return high ? SENSOR_TRIPPED : SENSOR_OPEN;
-}
-
-static int home_coarse_tripped(int axis)
+/* Live Home1 GPIO, same pin and polarity as the LCD. Homing never uses a
+   cached State — other slices only read; they do not own this pin. */
+static int home_live_tripped(int axis)
 {
 	MotorStructure *M;
+	uint32_t high;
 
 	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
 		return 0;
 	M = &Motors[axis];
 	if (M->HomeSense.Enabled == FALSE)
 		return 0;
-	return (sample_home_sensor(&M->HomeSense) == SENSOR_TRIPPED) ? 1 : 0;
+	if (M->Timer.Home1 == PIN_UNDEFINED)
+		return 0;
+	high = pinRead(M->Timer.Home1);
+	if (M->HomeSense.Polarity == ACTIVE_LOW)
+		return (high == 0u) ? 1 : 0;
+	return (high != 0u) ? 1 : 0;
 }
 
 static void home_fail_axis(int axis, const char *msg)
@@ -2408,10 +2486,14 @@ static void home_fail_axis(int axis, const char *msg)
 		snprintf(line, sizeof(line), msg, M->AxisLabel, M->HomePopOffDistanceInUnits);
 		sendError(line);
 	}
-	homeSeeking &= ~(1u << axis);
-	homeTripped &= ~(1u << axis);
 	homeDeceling &= ~(1u << axis);
+	homeHysteresisOn &= ~(1u << axis);
+	homeSawTrip &= ~(1u << axis);
+	homeRehomeSawOpen &= ~(1u << axis);
+	homeSettleOn &= ~(1u << axis);
 	homeAxes &= ~(1u << axis);
+	homeState[axis] = HOME_ST_IDLE;
+	homeMoveArmed[axis] = 0;
 }
 
 static void home_freeze_axis(int axis)
@@ -2432,12 +2514,95 @@ static void home_freeze_axis(int axis)
 	homeDeceling &= ~(1u << axis);
 }
 
-/* Already on H1: hold still. First motion for this axis is pop-off. */
-static void home_hold_already_tripped(int axis)
+static void home_fail_unable(int axis)
 {
+	char line[96];
+	int32_t steps;
+
+	steps = Motors[axis].MaximumTravelInPulses;
+	if (steps < 1)
+		steps = Motors[axis].PULSES_IN_MOVE;
+	snprintf(line, sizeof(line), "Axis unable to home in %ld steps", (long)steps);
+	sendError(line);
+	home_fail_axis(axis, 0);
+}
+
+static int home_start_axis_move(int axis, int isPopOff, rate_t rate)
+{
+	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
+		return 0;
+	if (movePhase == MOVE_IDLE)
+		return home_group_move((1u << axis), isPopOff, rate);
+	/* TIM1 already running: add this slave with its own origin. */
+	{
+		MotorStructure *M;
+		float delta;
+		int32_t pulsesSigned;
+		uint32_t pulsesAbs;
+		uint32_t pulsesPerSecond;
+		uint32_t ticks;
+		float trgoHz;
+
+		M = &Motors[axis];
+		delta = isPopOff ? home_pop_delta(axis) : home_seek_delta(axis);
+		pulsesSigned = pulses_from_delta(delta, M->PulsesPerUnit);
+		if (pulsesSigned > 0)
+			M->DIRECTION = 1;
+		else if (pulsesSigned < 0)
+			M->DIRECTION = -1;
+		else
+			M->DIRECTION = 0;
+		pulsesAbs = pulses_abs_u32(pulsesSigned);
+		if ((pulsesAbs == 0u) && isPopOff)
+		{
+			pulsesAbs = 1u;
+			if (M->DIRECTION == 0)
+				M->DIRECTION = (M->HomingDirection == HOME_AWAY_FROM_ZERO) ? -1 : 1;
+		}
+		if (pulsesAbs == 0u)
+			return 0;
+		M->PULSES_IN_MOVE = (int32_t)pulsesAbs;
+		M->PULSES_TO_GO = (int32_t)pulsesAbs;
+		M->SearchingForHomeSensor = isPopOff ? FALSE : TRUE;
+		M->HomingFailed = FALSE;
+		trgoHz = (float)tim1ClkHz / ((float)(TIM1->PSC + 1u) * (float)(TIM1_ARR_VAL + 1u));
+		pulsesPerSecond = (uint32_t)(M->RatesInUPS[rate] * M->PulsesPerUnit);
+		if (pulsesPerSecond < 1u)
+			pulsesPerSecond = 1u;
+		ticks = (uint32_t)(trgoHz / (float)pulsesPerSecond + 0.5f);
+		if (ticks < 1u)
+			ticks = 1u;
+		M->MasterTicksPerStep = ticks;
+		M->MasterTicksPerStepPlus1 = ticks;
+		M->CurrentMasterTicks = ticks;
+		homeAxisTickOrigin[axis] = lptim2_total();
+		load_slave_for_move(axis);
+		if (M->Timer.TIMx != 0)
+		{
+			M->Timer.TIMx->DIER &= (uint16_t)~TIM_DIER_UIE;
+			M->Timer.TIMx->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
+		}
+	}
+	return 1;
+}
+
+static void home_finish_ok(int axis)
+{
+	if (homeApplyOffset)
+		axis_apply_home_destination(axis);
+	else
+		AxisZeroPosition(axis);
+	Motors[axis].HasBeenHomed = TRUE;
+	Motors[axis].HomingFailed = FALSE;
+	Motors[axis].SearchingForHomeSensor = FALSE;
 	home_freeze_axis(axis);
-	homeSeeking &= ~(1u << axis);
-	homeTripped |= (1u << axis);
+	homeAxes &= ~(1u << axis);
+	homeState[axis] = HOME_ST_IDLE;
+	homeMoveArmed[axis] = 0;
+	homeHysteresisOn &= ~(1u << axis);
+	homeSawTrip &= ~(1u << axis);
+	homeRehomeSawOpen &= ~(1u << axis);
+	homeSettleOn &= ~(1u << axis);
 }
 
 static float home_seek_delta(int axis)
@@ -2454,74 +2619,85 @@ static float home_seek_delta(int axis)
 
 static float home_pop_delta(int axis)
 {
-	float pop;
+	float popOffDistance;
 
-	pop = Motors[axis].HomePopOffDistanceInUnits;
-	if (pop <= 0.0f)
-		pop = 1.0f;
+	popOffDistance = Motors[axis].HomePopOffDistanceInUnits;
+	if (popOffDistance <= 0.0f)
+		popOffDistance = 1.0f;
 	if (Motors[axis].HomingDirection == HOME_AWAY_FROM_ZERO)
-		return -pop;
-	return pop;
+		return -popOffDistance;
+	return popOffDistance;
 }
 
-static int home_group_move(uint32_t mask, int pop, rate_t rate)
+static int home_group_move(uint32_t mask, int isPopOff, rate_t rate)
 {
 	MotorStructure *M;
-	int i;
-	int n;
+	int axis;
+	int movingAxisCount;
 	int major;
 	float delta;
-	float pps;
-	float max_pps;
+	float pulsesPerSecond;
+	float maxPulsesPerSecond;
 	float trgo;
-	uint32_t pAbs;
+	uint32_t pulsesAbs;
 	uint32_t ticks;
 	uint32_t maxTicks;
 	uint32_t psc;
-	int32_t pulses;
+	int32_t pulsesSigned;
 	uint64_t axisTicks;
 
-	n = 0;
-	max_pps = 1.0f;
+	movingAxisCount = 0;
+	maxPulsesPerSecond = 1.0f;
 	major = -1;
 	maxTicks = 0;
-	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
 	{
-		M = &Motors[i];
-		if ((mask & (1u << i)) == 0u)
+		M = &Motors[axis];
+		if ((mask & (1u << axis)) == 0u)
 		{
 			M->PULSES_IN_MOVE = 0;
 			M->PULSES_TO_GO = 0;
-			MoveTickScale[i] = 0.0f;
-			MoveStartPos[i] = M->POSITION;
+			MoveTickScale[axis] = 0.0f;
+			MoveStartPos[axis] = M->POSITION;
 			continue;
 		}
-		delta = pop ? home_pop_delta(i) : home_seek_delta(i);
-		pulses = pulses_from_delta(delta, M->PulsesPerUnit);
-		if (pulses > 0)
+		delta = isPopOff ? home_pop_delta(axis) : home_seek_delta(axis);
+		pulsesSigned = pulses_from_delta(delta, M->PulsesPerUnit);
+		if (pulsesSigned > 0)
 			M->DIRECTION = 1;
-		else if (pulses < 0)
+		else if (pulsesSigned < 0)
 			M->DIRECTION = -1;
 		else
 			M->DIRECTION = 0;
-		pAbs = pulses_abs_u32(pulses);
-		M->PULSES_IN_MOVE = (int32_t)pAbs;
-		M->PULSES_TO_GO = (int32_t)pAbs;
-		if (pAbs == 0u)
+		pulsesAbs = pulses_abs_u32(pulsesSigned);
+		if ((pulsesAbs == 0u) && isPopOff)
+		{
+			pulsesAbs = 1u; /* at least one STEP off the flag */
+			if (M->DIRECTION == 0)
+			{
+				if (M->HomingDirection == HOME_AWAY_FROM_ZERO)
+					M->DIRECTION = -1;
+				else
+					M->DIRECTION = 1;
+			}
+		}
+		M->PULSES_IN_MOVE = (int32_t)pulsesAbs;
+		M->PULSES_TO_GO = (int32_t)pulsesAbs;
+		if (pulsesAbs == 0u)
 			continue;
-		pps = M->RatesInUPS[rate] * M->PulsesPerUnit;
-		if (pps < 1.0f)
-			pps = 1.0f;
-		if (pps > max_pps)
-			max_pps = pps;
-		M->SearchingForHomeSensor = pop ? FALSE : TRUE;
+		pulsesPerSecond = M->RatesInUPS[rate] * M->PulsesPerUnit;
+		if (pulsesPerSecond < 1.0f)
+			pulsesPerSecond = 1.0f;
+		if (pulsesPerSecond > maxPulsesPerSecond)
+			maxPulsesPerSecond = pulsesPerSecond;
+		M->SearchingForHomeSensor = isPopOff ? FALSE : TRUE;
 		M->HomingFailed = FALSE;
-		n++;
+		movingAxisCount++;
 	}
-	if (n == 0)
+	if (movingAxisCount == 0)
 		return 0;
 
-	trgo = max_pps * (float)TIM1_OVERSAMPLE_MIN;
+	trgo = maxPulsesPerSecond * (float)TIM1_OVERSAMPLE_MIN;
 	if (trgo > (float)TIM1_TRGO_CRUISE_HZ)
 		trgo = (float)TIM1_TRGO_CRUISE_HZ;
 	psc = (uint32_t)((float)tim1ClkHz / (trgo * (float)(TIM1_ARR_VAL + 1u)) + 0.5f);
@@ -2533,16 +2709,16 @@ static int home_group_move(uint32_t mask, int pop, rate_t rate)
 		psc = 65535u;
 	trgo = (float)tim1ClkHz / ((float)(psc + 1u) * (float)(TIM1_ARR_VAL + 1u));
 
-	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
 	{
-		M = &Motors[i];
-		pAbs = (uint32_t)M->PULSES_IN_MOVE;
-		if ((mask & (1u << i)) == 0u || (pAbs == 0u))
+		M = &Motors[axis];
+		pulsesAbs = (uint32_t)M->PULSES_IN_MOVE;
+		if ((mask & (1u << axis)) == 0u || (pulsesAbs == 0u))
 			continue;
-		pps = M->RatesInUPS[rate] * M->PulsesPerUnit;
-		if (pps < 1.0f)
-			pps = 1.0f;
-		ticks = (uint32_t)(trgo / pps + 0.5f);
+		pulsesPerSecond = M->RatesInUPS[rate] * M->PulsesPerUnit;
+		if (pulsesPerSecond < 1.0f)
+			pulsesPerSecond = 1.0f;
+		ticks = (uint32_t)(trgo / pulsesPerSecond + 0.5f);
 		if (ticks < 1u)
 			ticks = 1u;
 		M->MasterTicksPerStep = ticks;
@@ -2550,14 +2726,14 @@ static int home_group_move(uint32_t mask, int pop, rate_t rate)
 		M->CurrentMasterTicks = ticks;
 		M->Plus1StepCount = 0;
 		M->DitherAcc = 0;
-		MoveTickScale[i] = 1.0f / (float)ticks;
-		MoveStartPos[i] = M->POSITION;
-		MoveTargetPos[i] = M->POSITION + M->DIRECTION * (int32_t)pAbs;
-		axisTicks = (uint64_t)pAbs * (uint64_t)ticks;
+		MoveTickScale[axis] = 1.0f / (float)ticks;
+		MoveStartPos[axis] = M->POSITION;
+		MoveTargetPos[axis] = M->POSITION + M->DIRECTION * (int32_t)pulsesAbs;
+		axisTicks = (uint64_t)pulsesAbs * (uint64_t)ticks;
 		if (axisTicks > (uint64_t)maxTicks)
 		{
 			maxTicks = (uint32_t)((axisTicks > 0xFFFFFFFFu) ? 0xFFFFFFFFu : axisTicks);
-			major = i;
+			major = axis;
 		}
 	}
 
@@ -2567,16 +2743,17 @@ static int home_group_move(uint32_t mask, int pop, rate_t rate)
 	MovePlan.decelStartCount = 0x7fffffffu;
 	DominantAxisPtr = ((major >= 0) ? &Motors[major] : 0);
 	{
-		float vmin_pps;
+		float vminPulsesPerSecond;
 		uint32_t pscStart;
-		int a;
+		int rateAxis;
 
-		a = (major >= 0) ? major : 0;
-		vmin_pps = Motors[a].RatesInUPS[AXIS_MIN] * Motors[a].PulsesPerUnit;
-		if (vmin_pps < 1.0f)
-			vmin_pps = 1.0f;
+		rateAxis = (major >= 0) ? major : 0;
+		vminPulsesPerSecond = Motors[rateAxis].RatesInUPS[AXIS_MIN] *
+			Motors[rateAxis].PulsesPerUnit;
+		if (vminPulsesPerSecond < 1.0f)
+			vminPulsesPerSecond = 1.0f;
 		pscStart = (uint32_t)((float)tim1ClkHz /
-			((vmin_pps * (float)TIM1_OVERSAMPLE_MIN) *
+			((vminPulsesPerSecond * (float)TIM1_OVERSAMPLE_MIN) *
 			(float)(TIM1_ARR_VAL + 1u)) + 0.5f);
 		if (pscStart <= 1u)
 			pscStart = 0u;
@@ -2587,14 +2764,14 @@ static int home_group_move(uint32_t mask, int pop, rate_t rate)
 		if (pscStart > 65535u)
 			pscStart = 65535u;
 		build_vel_lut(pscStart, psc);
-		moveAccel = Motors[a].AccelerationConstant;
+		moveAccel = Motors[rateAxis].AccelerationConstant;
 		if (moveAccel <= 0.0f)
 			moveAccel = 500.0f;
-		moveVStart = Motors[a].RatesInUPS[AXIS_MIN];
+		moveVStart = Motors[rateAxis].RatesInUPS[AXIS_MIN];
 		if (moveVStart <= 0.0f)
 			moveVStart = 0.1f;
-		moveVCruise = max_pps / ((Motors[a].PulsesPerUnit > 0.0f) ?
-			Motors[a].PulsesPerUnit : 100.0f);
+		moveVCruise = maxPulsesPerSecond / ((Motors[rateAxis].PulsesPerUnit > 0.0f) ?
+			Motors[rateAxis].PulsesPerUnit : 100.0f);
 	}
 	lutIdx = 0;
 	coordMajorFinished = 0;
@@ -2602,15 +2779,20 @@ static int home_group_move(uint32_t mask, int pop, rate_t rate)
 	motionStopKeepPos = 1;
 
 	TIM1->CR1 &= (uint16_t)~TIM_CR1_CEN;
-	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
-		load_slave_for_move(i);
-	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+		load_slave_for_move(axis);
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
 	{
-		if ((mask & (1u << i)) && (Motors[i].Timer.TIMx != 0))
-			Motors[i].Timer.TIMx->DIER &= (uint16_t)~TIM_DIER_UIE;
+		if ((mask & (1u << axis)) && (Motors[axis].Timer.TIMx != 0))
+			Motors[axis].Timer.TIMx->DIER &= (uint16_t)~TIM_DIER_UIE;
 	}
 	if (!arm_lptim2_major_counter())
 		return 0;
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+	{
+		if (mask & (1u << axis))
+			homeAxisTickOrigin[axis] = lptim2AccountOrigin;
+	}
 	if (!Tim1IsSlave)
 	{
 		pinInit(PIN_TIM1_CH2_PE11);
@@ -2624,11 +2806,11 @@ static int home_group_move(uint32_t mask, int pop, rate_t rate)
 		TIM1->CNT = 0;
 	}
 	TIM1->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
-	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
 	{
-		if ((Motors[i].MODE == MtrDriver) && (Motors[i].Timer.TIMx != 0) &&
-			(Motors[i].PULSES_IN_MOVE > 0))
-			Motors[i].Timer.TIMx->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
+		if ((Motors[axis].MODE == MtrDriver) && (Motors[axis].Timer.TIMx != 0) &&
+			(Motors[axis].PULSES_IN_MOVE > 0))
+			Motors[axis].Timer.TIMx->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
 	}
 #if defined(STM32H743xx)
 	lptim2StallLastTotal = lptim2_total();
@@ -2638,17 +2820,6 @@ static int home_group_move(uint32_t mask, int pop, rate_t rate)
 	return 1;
 }
 
-static void home_zero_mask(uint32_t mask)
-{
-	int i;
-
-	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
-	{
-		if (mask & (1u << i))
-			AxisZeroPosition(i);
-	}
-}
-
 static void home_begin_axis_decel(int axis)
 {
 	MotorStructure *M;
@@ -2656,6 +2827,8 @@ static void home_begin_axis_decel(int axis)
 
 	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
 		return;
+	if (homeDeceling & (1u << axis))
+		return; /* already ramping — a closed H1 must not restart the LUT */
 	M = &Motors[axis];
 	t = M->MasterTicksPerStep;
 	if (t < 1u)
@@ -2674,8 +2847,6 @@ static void home_try_last_axis_tim1_decel(void)
 	int last;
 	uint32_t running;
 
-	if (homeSeeking != 0u)
-		return;
 	if (movePhase == MOVE_IDLE)
 		return;
 	if (abortDecelActive)
@@ -2694,6 +2865,13 @@ static void home_try_last_axis_tim1_decel(void)
 	}
 	if (n != 1)
 		return;
+	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	{
+		if (i == last)
+			continue;
+		if (Motors[i].PULSES_TO_GO > 0)
+			return; /* another axis still running — do not slow TIM1 */
+	}
 	homeDeceling &= ~(1u << last);
 	abortDecelActive = 1;
 	motionStopKeepPos = 1;
@@ -2744,64 +2922,215 @@ static void home_ramp_decel_axes(uint32_t step)
 	}
 }
 
-static void home_troll_seek(void)
+static int home_move_finished(int axis)
 {
-	int i;
-	uint32_t still;
+	return (Motors[axis].PULSES_TO_GO <= 0) ? 1 : 0;
+}
 
-	still = homeSeeking;
-	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+static int home_any_other_pulses(int exceptAxis)
+{
+	int axis;
+
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
 	{
-		if ((still & (1u << i)) == 0u)
+		if (axis == exceptAxis)
 			continue;
-		if (!home_coarse_tripped(i))
-			continue;
-		homeSeeking &= ~(1u << i);
-		homeTripped |= (1u << i);
-		home_begin_axis_decel(i); /* this axis decels; others keep seeking */
+		if (Motors[axis].PULSES_TO_GO > 0)
+			return 1;
 	}
-	home_try_last_axis_tim1_decel();
-	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	return 0;
+}
+
+/* After pop pulses hit 0: idle TIM1, then 20 ms so H1 is not sampled on the last STEP. */
+static int home_pop_ready_to_sample(int axis)
+{
+	if (!home_any_other_pulses(axis) && (movePhase != MOVE_IDLE))
+		motion_stop();
+	if (movePhase != MOVE_IDLE)
+		return 0;
+	if ((homeSettleOn & (1u << axis)) == 0u)
 	{
-		if ((homeSeeking & (1u << i)) && (Motors[i].PULSES_TO_GO > 0))
+		homeSettleOn |= (1u << axis);
+		homeSettleUntil[axis] = milliseconds + HOME_POP_SETTLE_MS;
+		return 0;
+	}
+	if ((int32_t)(milliseconds - homeSettleUntil[axis]) < 0)
+		return 0;
+	homeSettleOn &= ~(1u << axis);
+	return 1;
+}
+
+static void home_run_one_axis(int axis)
+{
+	MotorStructure *M;
+	int32_t hysteresisPulses;
+
+	M = &Motors[axis];
+	switch (homeState[axis])
+	{
+	case HOME_ST_CHECK:
+		if (home_live_tripped(axis))
+			homeState[axis] = HOME_ST_POP1_START; /* already on flag — pop first */
+		else
+			homeState[axis] = HOME_ST_SEEK_WAIT; /* far — HOME speed hunt */
+		homeMoveArmed[axis] = 0;
+		homeSawTrip &= ~(1u << axis);
+		return;
+
+	case HOME_ST_SEEK_WAIT:
+		if (!homeMoveArmed[axis])
 		{
-			DominantAxisPtr = &Motors[i];
-			break;
+			if (!home_start_axis_move(axis, 0, HOMING))
+			{
+				home_fail_unable(axis);
+				return;
+			}
+			homeMoveArmed[axis] = 1;
+			return;
 		}
-	}
-}
+		if (Motors[axis].PULSES_TO_GO > 0)
+		{
+			if (home_live_tripped(axis))
+			{
+				homeSawTrip |= (1u << axis);
+				home_begin_axis_decel(axis);
+				home_try_last_axis_tim1_decel();
+			}
+			return;
+		}
+		homeDeceling &= ~(1u << axis);
+		homeMoveArmed[axis] = 0;
+		if (!home_any_other_pulses(axis) && (movePhase != MOVE_IDLE))
+			motion_stop(); /* last axis: drop TIM1 so pop is a fresh RAPID */
+		if (movePhase != MOVE_IDLE)
+			return;
+		if (((homeSawTrip & (1u << axis)) == 0u) && !home_live_tripped(axis))
+		{
+			home_fail_unable(axis);
+			return;
+		}
+		homeState[axis] = HOME_ST_POP1_START;
+		return;
 
-static int home_start_pop_group(void)
-{
-	if (homeTripped == 0u)
-	{
-		homePhase = HOME_IDLE;
-		homeAxes = 0;
-		return 0;
-	}
-	home_zero_mask(homeTripped);
-	homeDeceling = 0;
-	if (!home_group_move(homeTripped, 1, RAPID))
-		return 0;
-	homePhase = HOME_POP;
-	return 1;
-}
+	case HOME_ST_POP1_START:
+		if (movePhase != MOVE_IDLE)
+		{
+			if (!home_any_other_pulses(axis))
+				motion_stop();
+			if (movePhase != MOVE_IDLE)
+				return;
+		}
+		if (!home_start_axis_move(axis, 1, RAPID))
+		{
+			home_fail_axis(axis, "Insufficient Home Pop-Off Distance on %c axis (%4.3f)");
+			return;
+		}
+		homeMoveArmed[axis] = 1;
+		homeState[axis] = HOME_ST_POP1_WAIT;
+		return;
 
-static int home_start_reseek_group(void)
-{
-	if (homeTripped == 0u)
-	{
-		homePhase = HOME_IDLE;
-		homeAxes = 0;
-		return 0;
+	case HOME_ST_POP1_WAIT:
+		if (!home_move_finished(axis))
+			return;
+		if (!home_pop_ready_to_sample(axis))
+			return;
+		homeMoveArmed[axis] = 0;
+		if (home_live_tripped(axis))
+			homeState[axis] = HOME_ST_POP2_START;
+		else
+			homeState[axis] = HOME_ST_REHOME_START;
+		return;
+
+	case HOME_ST_POP2_START:
+		if (movePhase != MOVE_IDLE)
+		{
+			if (!home_any_other_pulses(axis))
+				motion_stop();
+			if (movePhase != MOVE_IDLE)
+				return;
+		}
+		if (!home_start_axis_move(axis, 1, RAPID))
+		{
+			home_fail_axis(axis, "Insufficient Home Pop-Off Distance on %c axis (%4.3f)");
+			return;
+		}
+		homeMoveArmed[axis] = 1;
+		homeState[axis] = HOME_ST_POP2_WAIT;
+		return;
+
+	case HOME_ST_POP2_WAIT:
+		if (!home_move_finished(axis))
+			return;
+		if (!home_pop_ready_to_sample(axis))
+			return;
+		homeMoveArmed[axis] = 0;
+		if (home_live_tripped(axis))
+		{
+			home_fail_axis(axis, "Insufficient Home Pop-Off Distance on %c axis (%4.3f)");
+			return;
+		}
+		homeState[axis] = HOME_ST_REHOME_START;
+		return;
+
+	case HOME_ST_REHOME_START:
+		if (movePhase != MOVE_IDLE)
+		{
+			if (!home_any_other_pulses(axis))
+				motion_stop();
+			if (movePhase != MOVE_IDLE)
+				return;
+		}
+		if (home_live_tripped(axis))
+		{
+			homeState[axis] = HOME_ST_POP2_START; /* still on flag — pop again, do not re-home */
+			return;
+		}
+		if (!home_start_axis_move(axis, 0, REHOMING))
+		{
+			home_fail_unable(axis);
+			return;
+		}
+		homeMoveArmed[axis] = 1;
+		homeHysteresisOn &= ~(1u << axis);
+		homeRehomeSawOpen &= ~(1u << axis);
+		homeState[axis] = HOME_ST_REHOME_WAIT;
+		return;
+
+	case HOME_ST_REHOME_WAIT:
+		if (!home_live_tripped(axis))
+			homeRehomeSawOpen |= (1u << axis); /* off the flag — now the trip is the real edge */
+		if (home_live_tripped(axis) && ((homeRehomeSawOpen & (1u << axis)) != 0u) &&
+			((homeHysteresisOn & (1u << axis)) == 0u))
+		{
+			hysteresisPulses = M->HomeHysteresisInPulses;
+			if (hysteresisPulses < 1)
+				hysteresisPulses = 1;
+			M->PULSES_IN_MOVE = hysteresisPulses;
+			M->PULSES_TO_GO = hysteresisPulses;
+			homeAxisTickOrigin[axis] = lptim2_total();
+			homeHysteresisOn |= (1u << axis);
+			homeDeceling &= ~(1u << axis);
+			M->SearchingForHomeSensor = FALSE;
+			return;
+		}
+		if (!home_move_finished(axis))
+			return;
+		if ((homeHysteresisOn & (1u << axis)) != 0u)
+		{
+			homeState[axis] = HOME_ST_APPLY;
+			return;
+		}
+		home_fail_unable(axis);
+		return;
+
+	case HOME_ST_APPLY:
+		home_finish_ok(axis);
+		return;
+
+	default:
+		homeState[axis] = HOME_ST_IDLE;
+		return;
 	}
-	if (!home_group_move(homeTripped, 0, REHOMING))
-		return 0;
-	homeSeeking = homeTripped;
-	homeTripped = 0;
-	homeDeceling = 0;
-	homePhase = HOME_SEEK2;
-	return 1;
 }
 
 static void home_service_move_1ms(void)
@@ -2885,121 +3214,20 @@ static void home_service_move_1ms(void)
 
 void HomeTroll_1kHz(void)
 {
-	int i;
-	uint32_t still;
+	int axis;
 
 	if (MotionIsMonitor())
 		return;
-	if (homePhase == HOME_IDLE)
+	if (!home_any_busy())
 		return;
 	home_service_move_1ms();
-	if (abortDecelActive)
-		return;
-
-	switch (homePhase)
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
 	{
-	case HOME_SEEK1:
-		home_troll_seek();
-		if (movePhase != MOVE_IDLE)
-			return;
-		for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
-		{
-			if (homeSeeking & (1u << i))
-				home_fail_axis(i, "HOMING TIMED OUT");
-		}
-		homeSeeking = 0;
-		if (homeTripped == 0u)
-		{
-			homePhase = HOME_IDLE;
-			homeAxes = 0;
-			return;
-		}
-		homePopTry = 1;
-		if (!home_start_pop_group())
-		{
-			for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
-			{
-				if (homeTripped & (1u << i))
-					home_fail_axis(i, "Insufficient Home Pop-Off Distance on %c axis (%4.3f)");
-			}
-			homePhase = HOME_IDLE;
-		}
-		return;
-
-	case HOME_POP:
-		if (movePhase != MOVE_IDLE)
-			return;
-		still = 0;
-		for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
-		{
-			if ((homeTripped & (1u << i)) == 0u)
-				continue;
-			if (home_coarse_tripped(i))
-				still |= (1u << i);
-		}
-		if (still != 0u)
-		{
-			if (homePopTry < 2)
-			{
-				homePopTry = 2;
-				if (!home_group_move(still, 1, RAPID))
-				{
-					for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
-					{
-						if (still & (1u << i))
-							home_fail_axis(i, "Insufficient Home Pop-Off Distance on %c axis (%4.3f)");
-					}
-					homeTripped &= ~still;
-					if (homeTripped == 0u)
-					{
-						homePhase = HOME_IDLE;
-						homeAxes = 0;
-					}
-				}
-				return;
-			}
-			for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
-			{
-				if (still & (1u << i))
-					home_fail_axis(i, "Insufficient Home Pop-Off Distance on %c axis (%4.3f)");
-			}
-			homeTripped &= ~still;
-		}
-		if (!home_start_reseek_group())
-		{
-			homePhase = HOME_IDLE;
-			homeAxes = 0;
-		}
-		return;
-
-	case HOME_SEEK2:
-		home_troll_seek();
-		if (movePhase != MOVE_IDLE)
-			return;
-		for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
-		{
-			if (homeSeeking & (1u << i))
-				home_fail_axis(i, "HOMING TIMED OUT");
-		}
-		homeSeeking = 0;
-		for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
-		{
-			if ((homeTripped & (1u << i)) == 0u)
-				continue;
-			AxisZeroPosition(i);
-			Motors[i].HasBeenHomed = TRUE;
-			Motors[i].HomingFailed = FALSE;
-			Motors[i].SearchingForHomeSensor = FALSE;
-		}
-		homePhase = HOME_IDLE;
-		homeAxes = 0;
-		homeTripped = 0;
-		homeAxis = -1;
-		return;
-
-	default:
-		homePhase = HOME_IDLE;
-		return;
+		if ((homeAxes & (1u << axis)) == 0u)
+			continue;
+		if (homeState[axis] == HOME_ST_IDLE)
+			continue;
+		home_run_one_axis(axis);
 	}
 }
 
@@ -3008,7 +3236,6 @@ void HomingBeginG28(void)
 	int i;
 	int any;
 	char line[80];
-	float v;
 
 	if (MotionIsMonitor())
 	{
@@ -3063,58 +3290,28 @@ void HomingBeginG28(void)
 	}
 	if (homeAxes == 0u)
 		return;
+	homeReq = homeAxes;
+	homeApplyOffset = 0;
+	if ((WorkingCommand.Present & GCODE_PRESENT_S) && (WorkingCommand.S >= 0.5f))
+		homeApplyOffset = 1; /* G28 S1: M216 on each axis that finishes */
 	homeAxis = -1;
+	homeDeceling = 0;
+	homeHysteresisOn = 0;
+	homeSawTrip = 0;
+	homeRehomeSawOpen = 0;
+	homeSettleOn = 0;
 	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 	{
+		homeMoveArmed[i] = 0;
 		if (homeAxes & (1u << i))
 		{
-			homeAxis = i;
-			break;
+			if (homeAxis < 0)
+				homeAxis = i;
+			homeState[i] = HOME_ST_CHECK; /* state 10 next slice */
 		}
-	}
-	homeSeeking = 0;
-	homeTripped = 0;
-	homeDeceling = 0;
-	homePopTry = 0;
-	v = 1.0e9f;
-	(void)v;
-	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
-	{
-		if ((homeAxes & (1u << i)) == 0u)
-			continue;
-		if (home_coarse_tripped(i))
-			home_hold_already_tripped(i); /* no seek into a closed switch */
 		else
-			homeSeeking |= (1u << i);
+			homeState[i] = HOME_ST_IDLE;
 	}
-	if (homeSeeking == 0u)
-	{
-		homePopTry = 1;
-		if (!home_start_pop_group())
-		{
-			for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
-			{
-				if (homeTripped & (1u << i))
-					home_fail_axis(i, "Insufficient Home Pop-Off Distance on %c axis (%4.3f)");
-			}
-			homePhase = HOME_IDLE;
-			homeAxes = 0;
-		}
-		return;
-	}
-	if (!home_group_move(homeSeeking, 0, HOMING))
-	{
-		for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
-		{
-			if (homeSeeking & (1u << i))
-				home_fail_axis(i, "HOMING TIMED OUT");
-		}
-		homePhase = HOME_IDLE;
-		homeAxes = 0;
-		homeSeeking = 0;
-		return;
-	}
-	homePhase = HOME_SEEK1;
 }
 
 void MotionService_1kHz(void)
@@ -3237,8 +3434,8 @@ void MotionService_1kHz(void)
 				DiagMptg = MovePlan.majorPulses - maj;
 		}
 	}
-	CartService_1kHz((homePhase == HOME_IDLE) && (movePhase == MOVE_IDLE));
-	if (homePhase != HOME_IDLE)
+	CartService_1kHz((!home_any_busy()) && (movePhase == MOVE_IDLE));
+	if (home_any_busy())
 	{
 		HomeTroll_1kHz();
 		return;

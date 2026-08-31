@@ -8,17 +8,19 @@
 ////////////////////////////////////////////////////////////////////////////////
 //
 // Purpose: 3-joint arm FK/IK and Cartesian G0/G1 interpolation.
-//          M211 S0 = joint units (default). M211 S1 = Cartesian mm of tip.
+//          M211 S0 = joint units (rotary=deg, linear=mm) * PPU.
+//          M211 S1 = world XYZ mm of the forearm end, IK to axes 1,4,3.
+//          World: X=Y=0 at base axis, Z=0 at shoulder pivot. Envelope later.
 //
 ////////////////////////////////////////////////////////////////////////////////
 
 #include "Main.h"
 #include "motorDrivers.h"
 
-/* Physical joints: axis 1 base, 2 shoulder, 3 elbow. */
-#define KIN_J1  M_X /* TIM15 axis 1 */
-#define KIN_J2  M_A /* TIM8  axis 2 */
-#define KIN_J3  M_Z /* TIM3  axis 3 */
+/* Physical joints: axis 1 base, axis 4 shoulder (G-code Y), axis 3 elbow. */
+#define KIN_J1  M_X /* TIM15 axis 1 base */
+#define KIN_J2  M_Y /* TIM2  axis 4 shoulder */
+#define KIN_J3  M_Z /* TIM3  axis 3 elbow */
 
 extern int CartMode;     /* 0 = joint units, 1 = Cartesian mm */
 extern float CartTcpX;   /* FK tool-tip, mm */

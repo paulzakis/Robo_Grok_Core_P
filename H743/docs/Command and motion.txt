@@ -1,6 +1,8 @@
 Robo_Grok_Core — command processor and motors
 =============================================
 
+SOP (sessions, naming): docs/SOP.txt  and  ~/.grok/rules/sop.md
+
 G-code path (working, not yet flashed with motorDrivers)
 --------------------------------------------------------
   Harvest_Parse  ->  ReadyForAtof on LF

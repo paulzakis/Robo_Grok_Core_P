@@ -4,10 +4,12 @@
 //
 ////////////////////////////////////////////////////////////////////////////////
 //
-// Purpose: Dobot-like 3R arm. Tool at the end of the forearm (no wrist yet).
-//          d1=190 mm, a2=320 mm, a3=230 mm.
+// Purpose: 3R arm. Tool at the end of the forearm (no wrist yet).
+//          World XYZ: origin at base axis (X,Y) and shoulder pivot (Z).
+//          Floor is Z = -KIN_D1 (190 mm below the shoulder). Envelope later.
+//          a2=320 mm upper arm, a3=230 mm forearm.
 //          J1=0: arm in +X. J2=0: upper arm straight up. J3=0: stretched.
-//          Elbow-up IK. Joint units are degrees (M92 = pulses/degree).
+//          Elbow-up IK. Rotary M92 = pulses/degree.
 //
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -57,12 +59,12 @@ static void fk_deg(float j1d, float j2d, float j3d, float *x, float *y, float *z
 	float j1 = j1d * DEG2RAD;
 	float j2 = j2d * DEG2RAD;
 	float j3 = j3d * DEG2RAD;
-	float r;
+	float radialMm;
 
-	r = KIN_A2 * sinf(j2) + KIN_A3 * sinf(j2 + j3);
-	*z = KIN_D1 + KIN_A2 * cosf(j2) + KIN_A3 * cosf(j2 + j3);
-	*x = r * cosf(j1);
-	*y = r * sinf(j1);
+	radialMm = KIN_A2 * sinf(j2) + KIN_A3 * sinf(j2 + j3);
+	*z = KIN_A2 * cosf(j2) + KIN_A3 * cosf(j2 + j3); /* Z=0 at shoulder */
+	*x = radialMm * cosf(j1);
+	*y = radialMm * sinf(j1);
 }
 
 static void fk_now(float *x, float *y, float *z)
@@ -73,34 +75,35 @@ static void fk_now(float *x, float *y, float *z)
 /* Elbow-up. Returns 0 if unreachable. Joints in degrees. */
 static int ik_deg(float x, float y, float z, float *j1d, float *j2d, float *j3d)
 {
-	float r;
-	float h;
-	float d2;
-	float d;
-	float c3;
+	float radialMm;
+	float heightFromShoulderMm;
+	float reachMmSq;
+	float reachMm;
+	float cosElbow;
 	float j3;
 	float alpha;
 	float beta;
-	float fold;
+	float minFoldMm;
 
-	r = sqrtf(x * x + y * y);
-	h = z - KIN_D1;
-	d2 = r * r + h * h;
-	d = sqrtf(d2);
-	if (d > (KIN_A2 + KIN_A3 - 0.5f))
+	radialMm = sqrtf(x * x + y * y);
+	heightFromShoulderMm = z; /* world Z is already at the shoulder pivot */
+	reachMmSq = radialMm * radialMm + heightFromShoulderMm * heightFromShoulderMm;
+	reachMm = sqrtf(reachMmSq);
+	if (reachMm > (KIN_A2 + KIN_A3 - 0.5f))
 		return 0;
-	fold = (KIN_A2 > KIN_A3) ? (KIN_A2 - KIN_A3) : (KIN_A3 - KIN_A2);
-	if (d < (fold + 0.5f))
+	minFoldMm = (KIN_A2 > KIN_A3) ? (KIN_A2 - KIN_A3) : (KIN_A3 - KIN_A2);
+	if (reachMm < (minFoldMm + 0.5f))
 		return 0;
-	c3 = (d2 - KIN_A2 * KIN_A2 - KIN_A3 * KIN_A3) / (2.0f * KIN_A2 * KIN_A3);
-	if (c3 > 1.0f)
-		c3 = 1.0f;
-	if (c3 < -1.0f)
-		c3 = -1.0f;
-	j3 = -acosf(c3); /* elbow-up */
-	alpha = atan2f(r, h);
+	cosElbow = (reachMmSq - KIN_A2 * KIN_A2 - KIN_A3 * KIN_A3) /
+		(2.0f * KIN_A2 * KIN_A3);
+	if (cosElbow > 1.0f)
+		cosElbow = 1.0f;
+	if (cosElbow < -1.0f)
+		cosElbow = -1.0f;
+	j3 = -acosf(cosElbow); /* elbow-up */
+	alpha = atan2f(radialMm, heightFromShoulderMm);
 	beta = atan2f(KIN_A3 * sinf(j3), KIN_A2 + KIN_A3 * cosf(j3));
-	if (r < 0.5f)
+	if (radialMm < 0.5f)
 		*j1d = joint_deg(KIN_J1);
 	else
 		*j1d = atan2f(y, x) * RAD2DEG;
@@ -218,6 +221,13 @@ void CartBeginLinear(int useRapid)
 		return;
 	if (cartRun)
 		return;
+	if ((Motors[KIN_J1].AxisType != ROTARY) ||
+		(Motors[KIN_J2].AxisType != ROTARY) ||
+		(Motors[KIN_J3].AxisType != ROTARY))
+	{
+		sendError("CART needs M214 Rotary on base/shoulder/elbow (X Y Z)");
+		return;
+	}
 	fk_now(&x, &y, &z);
 	tx = x;
 	ty = y;
