@@ -206,6 +206,21 @@ void sendError(char *s)
 	(void)AddSerialStringToBuffer(&host->TxBuffer, line);
 }
 
+void sendHostMsg(const char *tag, const char *msg)
+{
+	COMPORT *host;
+	char line[160];
+
+	if ((tag == 0) || (msg == 0))
+		return;
+	host = (MasterCommPort != 0) ? MasterCommPort : &Com[COM_USB];
+	if ((host == 0) || (host->TxBuffer.buffer == 0))
+		return;
+	snprintf(line, sizeof(line), ">%s: N=%lu: %s\n",
+		tag, (unsigned long)CommandsProcessed, msg);
+	(void)AddSerialStringToBuffer(&host->TxBuffer, line);
+}
+
 void sendRevisionString(COMPORT *com, char *reason)
 {
 	char line[96];

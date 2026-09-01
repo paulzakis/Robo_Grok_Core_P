@@ -830,6 +830,7 @@ static uint32_t axisPulsesIssued[MAX_NUMBER_OF_MOTORS];
 static uint32_t lptim1_last;
 static int32_t lptim1_pos_at_start;
 static uint32_t coordMajorFinished;
+static volatile uint32_t coordSpliceDue; /* LPTIM2 chord done; keep TIM1 paused for splice */
 static uint32_t coordSlavesBusy;
 
 #if MOTION_ROLE != MOTION_ROLE_MONITOR
@@ -1999,6 +2000,7 @@ static void motion_stop(void)
 	movePhase = MOVE_IDLE;
 	coordMajorFinished = 1u;
 	coordSlavesBusy = 0;
+	coordSpliceDue = 0;
 	abortDecelActive = 0;
 	homeDeceling = 0;
 }
@@ -2031,6 +2033,12 @@ void LPTIM2_IRQHandler(void)
 			return;
 	}
 	coordMajorFinished = 1u;
+	if (CartWantsHoldCruise())
+	{
+		TIM1->CR1 &= (uint16_t)~TIM_CR1_CEN;
+		coordSpliceDue = 1u;
+		return;
+	}
 	maj = MovePlan.majorAxis;
 	if ((maj >= 0) && (Motors[maj].Timer.TIMx != 0))
 	{
@@ -2180,9 +2188,16 @@ static void load_slave_for_move(int i)
 	/* CEN after all slaves are armed. */
 }
 
+static void calculate_move_timing(float Vpath, int keepLut);
+
 void CalculateMoveTiming(float Vpath)
 {
-	int i;
+	calculate_move_timing(Vpath, 0);
+}
+
+static void calculate_move_timing(float Vpath, int keepLut)
+{
+	int axis;
 	int major;
 	float D;
 	float d;
@@ -2194,20 +2209,20 @@ void CalculateMoveTiming(float Vpath)
 		return;
 
 	D = 0.0f;
-	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
 	{
-		d = MovePlan.deltaUnits[i];
+		d = MovePlan.deltaUnits[axis];
 		D += d * d;
 	}
 	if (D <= 0.0f)
 		return;
 	D = fsqrt(D);
-	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
 	{
 		if (D > 0.0f)
-			Motors[i].unitVector = MovePlan.deltaUnits[i] / D;
+			Motors[axis].unitVector = MovePlan.deltaUnits[axis] / D;
 		else
-			Motors[i].unitVector = 0.0f;
+			Motors[axis].unitVector = 0.0f;
 	}
 
 	if (Vpath <= 0.0f)
@@ -2243,11 +2258,15 @@ void CalculateMoveTiming(float Vpath)
 	if (k == 0u)
 		k = TIM1_OVERSAMPLE_MIN;
 	MovePlan.pscCruise = psc_from_v(Vpath, D, MovePlan.majorPulses, k);
-	MovePlan.pscStart = psc_from_v(vmin, D, MovePlan.majorPulses, k);
-	if (MovePlan.pscStart < MovePlan.pscCruise)
-		MovePlan.pscStart = MovePlan.pscCruise;
-	build_vel_lut(MovePlan.pscStart, MovePlan.pscCruise);
-	moveVStart = vmin;
+	if (!keepLut)
+	{
+		MovePlan.pscStart = psc_from_v(vmin, D, MovePlan.majorPulses, k);
+		if (MovePlan.pscStart < MovePlan.pscCruise)
+			MovePlan.pscStart = MovePlan.pscCruise;
+		build_vel_lut(MovePlan.pscStart, MovePlan.pscCruise);
+		moveVStart = vmin;
+		lutIdx = 0;
+	}
 	moveVCruise = Vpath;
 	moveAccel = Motors[major].AccelerationConstant;
 	if (moveAccel <= 0.0f)
@@ -2274,6 +2293,7 @@ void StartCoordinatedMove(float Vpath)
 		pulseTickResid[i] = 0;
 	ditherLastMajor = 0;
 	coordMajorFinished = 0;
+	coordSpliceDue = 0;
 	coordSlavesBusy = 0;
 	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 	{
@@ -2345,6 +2365,71 @@ void StartCoordinatedMove(float Vpath)
 	lptim2StallLastMs = milliseconds;
 #endif
 	movePhase = MOVE_ACCEL;
+}
+
+void ContinueCoordinatedMove(float Vpath)
+{
+	int axis;
+
+	if (MotionIsMonitor())
+		return;
+	if (movePhase == MOVE_IDLE)
+	{
+		StartCoordinatedMove(Vpath);
+		return;
+	}
+	calculate_move_timing(Vpath, 1);
+	if ((MovePlan.majorAxis < 0) || (MovePlan.majorPulses == 0u))
+		return;
+
+	TIM1->CR1 &= (uint16_t)~TIM_CR1_CEN;
+	coordMajorFinished = 0;
+	coordSpliceDue = 0;
+	coordSlavesBusy = 0;
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+	{
+		axisTickAcc[axis] = 0;
+		axisPulsesIssued[axis] = 0;
+		if ((axis != MovePlan.majorAxis) && (Motors[axis].MODE == MtrDriver) &&
+			(Motors[axis].PULSES_IN_MOVE > 0))
+			coordSlavesBusy++;
+		MoveStartPos[axis] = Motors[axis].POSITION;
+		if (Motors[axis].PULSES_IN_MOVE > 0)
+			MoveTargetPos[axis] = Motors[axis].POSITION +
+				Motors[axis].DIRECTION * Motors[axis].PULSES_IN_MOVE;
+		else
+			MoveTargetPos[axis] = Motors[axis].POSITION;
+	}
+	load_move_tick_scales();
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+		load_slave_for_move(axis);
+	pulse_counter_apply_dir();
+	if (!arm_lptim2_major_counter())
+	{
+		motion_stop();
+		return;
+	}
+	if (lutIdx >= (VEL_LUT_N - 1u))
+		lutIdx = VEL_LUT_N - 1u;
+	apply_tim1_psc(velLutPsc[lutIdx]);
+	TIM1->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+	{
+		if ((Motors[axis].MODE == MtrDriver) && (Motors[axis].Timer.TIMx != 0) &&
+			(Motors[axis].PULSES_IN_MOVE > 0))
+		{
+			if (axis == MovePlan.majorAxis)
+				Motors[axis].Timer.TIMx->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
+			else
+				Motors[axis].Timer.TIMx->CR1 = TIM_CR1_CEN;
+		}
+	}
+#if defined(STM32H743xx)
+	lptim2StallLastTotal = lptim2_total();
+	lptim2StallLastMs = milliseconds;
+#endif
+	if (lutIdx >= (VEL_LUT_N - 1u))
+		movePhase = MOVE_CRUISE;
 }
 
 static void account_pulses_1ms(void)
@@ -3524,6 +3609,7 @@ void MotionService_1kHz(void)
 	if (movePhase != MOVE_IDLE)
 	{
 #if defined(STM32H743xx)
+		if ((coordSpliceDue == 0u) && ((TIM1->CR1 & TIM_CR1_CEN) != 0u))
 		{
 			uint32_t tot = lptim2_total();
 			if (tot != lptim2StallLastTotal)
@@ -3540,7 +3626,20 @@ void MotionService_1kHz(void)
 		}
 #endif
 	}
-	if (movePhase != MOVE_IDLE)
+	if (coordSpliceDue)
+	{
+		coordSpliceDue = 0;
+		for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
+		{
+			if (Motors[i].PULSES_IN_MOVE <= 0)
+				continue;
+			Motors[i].POSITION = MoveTargetPos[i];
+			Motors[i].PULSES_TO_GO = 0;
+		}
+		if (!CartTrySplice())
+			motion_stop();
+	}
+	else if (movePhase != MOVE_IDLE)
 	{
 		account_pulses_1ms();
 
@@ -3551,7 +3650,10 @@ void MotionService_1kHz(void)
 				any = 1;
 		}
 		if (!any)
-			motion_stop();
+		{
+			if (!CartTrySplice())
+				motion_stop();
+		}
 		else if (DominantAxisPtr != 0)
 		{
 			done = (uint32_t)(DominantAxisPtr->PULSES_IN_MOVE - DominantAxisPtr->PULSES_TO_GO);
@@ -3565,7 +3667,22 @@ void MotionService_1kHz(void)
 			if (step == 0u)
 				step = 1u;
 
-			if (movePhase == MOVE_ACCEL)
+			if (CartWantsHoldCruise())
+			{
+				if (movePhase == MOVE_DECEL)
+					movePhase = MOVE_CRUISE;
+				if (movePhase == MOVE_ACCEL)
+				{
+					lutIdx += step;
+					if (lutIdx >= (VEL_LUT_N - 1u))
+					{
+						lutIdx = VEL_LUT_N - 1u;
+						MovePlan.decelStartCount = done;
+						movePhase = MOVE_CRUISE;
+					}
+				}
+			}
+			else if (movePhase == MOVE_ACCEL)
 			{
 				if (remain <= done)
 					movePhase = MOVE_DECEL;
@@ -3580,7 +3697,7 @@ void MotionService_1kHz(void)
 					}
 				}
 			}
-			if (movePhase == MOVE_CRUISE)
+			if (!CartWantsHoldCruise() && (movePhase == MOVE_CRUISE))
 			{
 				if (remain <= MovePlan.decelStartCount)
 					movePhase = MOVE_DECEL;

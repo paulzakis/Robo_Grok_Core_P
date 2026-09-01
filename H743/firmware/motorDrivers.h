@@ -492,6 +492,7 @@ extern int32_t MoveTargetPos[MAX_NUMBER_OF_MOTORS];
 void SetTim1SyncRole(int slave);
 void AxisZeroPosition(int axis);
 void StartCoordinatedMove(float Vpath);
+void ContinueCoordinatedMove(float Vpath); /* reload deltas; keep TIM1 speed */
 void MotionService_1kHz(void);
 void MonitorApplyDir(void); /* 407: CH2 DIR high=up, low=down into CR1 DIR */
 boolean MotionIsBusy(void);

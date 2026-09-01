@@ -16,6 +16,7 @@
 #include "gcode.h"
 #include "mcode.h"
 #include "soap.h"
+#include "kinematics.h"
 
 _Static_assert(offsetof(AsciiArgs, GCodeArgZ) == (25u * MAX_CHARS_FOR_PARAMETER),
 	"GCodeArgA..Z must be packed for letter index");
@@ -285,6 +286,85 @@ int CommandQueueFreeSlots(void)
 	return (int)(COMMAND_QUEUE_SIZE - 1u - used);
 }
 
+static void append_cmd_word(char *out, uint32_t outLen, uint32_t *used,
+	char letter, float value)
+{
+	char word[28];
+	uint32_t wlen;
+	uint32_t idx;
+
+	if ((out == 0) || (used == 0) || (*used + 2u >= outLen))
+		return;
+	{
+		int neg;
+		int ip;
+		int frac;
+		float av;
+
+		neg = 0;
+		av = value;
+		if (av < 0.0f)
+		{
+			neg = 1;
+			av = -av;
+		}
+		ip = (int)av;
+		frac = (int)((av - (float)ip) * 1000.0f + 0.5f);
+		if (frac >= 1000)
+		{
+			ip++;
+			frac = 0;
+		}
+		if (neg)
+			snprintf(word, sizeof(word), " %c-%d.%03d", letter, ip, frac);
+		else
+			snprintf(word, sizeof(word), " %c%d.%03d", letter, ip, frac);
+	}
+	wlen = (uint32_t)strlen(word);
+	idx = 0;
+	while ((idx < wlen) && (*used + 1u < outLen))
+		out[(*used)++] = word[idx++];
+	out[*used] = 0;
+}
+
+static void report_executing_command(const GCodeCommand *cmd)
+{
+	char line[140];
+	uint32_t used;
+
+	if (cmd == 0)
+		return;
+	if (ExecuteSoapStringInitialization)
+		return;
+	line[0] = 0;
+	used = 0;
+	if (cmd->Present & GCODE_PRESENT_G)
+		append_cmd_word(line, sizeof(line), &used, 'G', cmd->G);
+	if (cmd->Present & GCODE_PRESENT_M)
+		append_cmd_word(line, sizeof(line), &used, 'M', cmd->M);
+	if (cmd->Present & GCODE_PRESENT_X)
+		append_cmd_word(line, sizeof(line), &used, 'X', cmd->X);
+	if (cmd->Present & GCODE_PRESENT_Y)
+		append_cmd_word(line, sizeof(line), &used, 'Y', cmd->Y);
+	if (cmd->Present & GCODE_PRESENT_Z)
+		append_cmd_word(line, sizeof(line), &used, 'Z', cmd->Z);
+	if (cmd->Present & GCODE_PRESENT_A)
+		append_cmd_word(line, sizeof(line), &used, 'A', cmd->A);
+	if (cmd->Present & GCODE_PRESENT_B)
+		append_cmd_word(line, sizeof(line), &used, 'B', cmd->B);
+	if (cmd->Present & GCODE_PRESENT_C)
+		append_cmd_word(line, sizeof(line), &used, 'C', cmd->C);
+	if (cmd->Present & GCODE_PRESENT_F)
+		append_cmd_word(line, sizeof(line), &used, 'F', cmd->F);
+	if (cmd->Present & GCODE_PRESENT_S)
+		append_cmd_word(line, sizeof(line), &used, 'S', cmd->S);
+	if (cmd->Present & GCODE_PRESENT_P)
+		append_cmd_word(line, sizeof(line), &used, 'P', cmd->P);
+	if (used == 0u)
+		return;
+	sendHostMsg("EX", line + 1); /* skip leading space */
+}
+
 static void processcommand(const GCodeCommand *cmd)
 {
 	int g;
@@ -292,6 +372,7 @@ static void processcommand(const GCodeCommand *cmd)
 	if (cmd == 0)
 		return;
 	WorkingCommand = *cmd;
+	report_executing_command(cmd);
 	/* Concatenated soap RX (missing LF) can set both G and M. During init
 	   that looks like a fake G0/G1. Prefer the M-code. */
 	if (ExecuteSoapStringInitialization &&
@@ -366,7 +447,10 @@ void ProcessCommandQueue(void)
 		return;
 	cmd = CommandQueue[CommandQueueTail];
 	if (MotionIsBusy() && queued_cmd_needs_motion_idle(&cmd))
-		return;
+	{
+		if (!CartCommandCanPipeline(&cmd))
+			return;
+	}
 	/* M762 S1 copies the comment into the soap RAM ring. Do not dequeue
 	   if that ring is full — otherwise the line is lost. */
 	if (queued_cmd_is_soap_append(&cmd) && SoapAppendQueueIsFull())

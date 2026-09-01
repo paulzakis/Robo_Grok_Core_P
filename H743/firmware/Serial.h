@@ -291,6 +291,7 @@ void HandleAbortChar(COMPORT *com); /* 0x08: flush queue, cancel G4, rapid-decel
 void ProcessRawRxChar(COMPORT *com, uint8_t rawChar);
 void FlushCommandQueue(void);
 void sendError(char *s); /* ">ER:  0: N=line: ...\\n" */
+void sendHostMsg(const char *tag, const char *msg); /* ">TAG: N=n: msg\\n" */
 void sendRevisionString(COMPORT *com, char *reason);
 void pingReply(COMPORT *com);
 void ProcessSliceLeftover(void);

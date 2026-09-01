@@ -46,7 +46,11 @@ static void execute_linear_move(int useRapid)
 	int i;
 
 	if (MotionIsBusy())
-		return;
+	{
+		/* Next Cartesian G0/G1 is queued onto the running line; do not drop it. */
+		if (!CartCommandCanPipeline(&WorkingCommand))
+			return;
+	}
 	/* S1 this line (or M211 S1 with no S): world XYZ mm, IK to X Y Z joints.
 	   S0 this line (or M211 S0): letters are joint angles (rotary deg). */
 	{

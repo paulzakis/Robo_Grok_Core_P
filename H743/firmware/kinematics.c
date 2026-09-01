@@ -8,8 +8,9 @@
 //          World XYZ: origin at base axis (X,Y) and shoulder pivot (Z).
 //          Floor is Z = -KIN_D1 (190 mm below the shoulder). Envelope later.
 //          a2=320 mm upper arm, a3=230 mm forearm.
-//          J1=0: arm in +X. J2=0: upper arm straight up. J3=0: stretched.
-//          Elbow-up IK. Rotary M92 = pulses/degree.
+//          J1=0: arm in +Y (Cartesian X=0 is the centerline).
+//          J2=0: upper arm straight up. J3=0: stretched.
+//          IK: elbow high, forearm downhill (tip below elbow).
 //
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -18,6 +19,7 @@
 #include "Serial.h"
 #include "kinematics.h"
 #include <math.h>
+#include <stdio.h>
 
 #define KIN_D1      190.0f
 #define KIN_A2      320.0f
@@ -31,12 +33,15 @@ float CartTcpX;
 float CartTcpY;
 float CartTcpZ;
 
-static int cartRun;
+static volatile int cartRun;
 static float cartX0, cartY0, cartZ0;
 static float cartX1, cartY1, cartZ1;
 static float cartLen;
 static float cartS;
 static float cartFeed;
+static volatile int cartNextValid;
+static float cartNx1, cartNy1, cartNz1;
+static float cartNfeed;
 
 static float wrap_deg(float a)
 {
@@ -63,8 +68,8 @@ static void fk_deg(float j1d, float j2d, float j3d, float *x, float *y, float *z
 
 	radialMm = KIN_A2 * sinf(j2) + KIN_A3 * sinf(j2 + j3);
 	*z = KIN_A2 * cosf(j2) + KIN_A3 * cosf(j2 + j3); /* Z=0 at shoulder */
-	*x = radialMm * cosf(j1);
-	*y = radialMm * sinf(j1);
+	*x = radialMm * sinf(j1); /* +J1 toward +X; J1=0 is +Y */
+	*y = radialMm * cosf(j1);
 }
 
 static void fk_now(float *x, float *y, float *z)
@@ -72,7 +77,7 @@ static void fk_now(float *x, float *y, float *z)
 	fk_deg(joint_deg(KIN_J1), joint_deg(KIN_J2), joint_deg(KIN_J3), x, y, z);
 }
 
-/* Elbow-up. Returns 0 if unreachable. Joints in degrees. */
+/* Elbow high, forearm downhill. Returns 0 if unreachable. Joints in degrees. */
 static int ik_deg(float x, float y, float z, float *j1d, float *j2d, float *j3d)
 {
 	float radialMm;
@@ -100,13 +105,13 @@ static int ik_deg(float x, float y, float z, float *j1d, float *j2d, float *j3d)
 		cosElbow = 1.0f;
 	if (cosElbow < -1.0f)
 		cosElbow = -1.0f;
-	j3 = -acosf(cosElbow); /* elbow-up */
+	j3 = acosf(cosElbow); /* +J3: elbow high, forearm points downhill */
 	alpha = atan2f(radialMm, heightFromShoulderMm);
 	beta = atan2f(KIN_A3 * sinf(j3), KIN_A2 + KIN_A3 * cosf(j3));
 	if (radialMm < 0.5f)
 		*j1d = joint_deg(KIN_J1);
 	else
-		*j1d = atan2f(y, x) * RAD2DEG;
+		*j1d = atan2f(x, y) * RAD2DEG; /* J1=0 when X=0 and Y>0 */
 	*j2d = (alpha - beta) * RAD2DEG;
 	*j3d = j3 * RAD2DEG;
 	return 1;
@@ -115,6 +120,33 @@ static int ik_deg(float x, float y, float z, float *j1d, float *j2d, float *j3d)
 static float hypot3(float dx, float dy, float dz)
 {
 	return sqrtf(dx * dx + dy * dy + dz * dz);
+}
+
+static void fmt_mm(char *buf, uint32_t n, float v)
+{
+	int neg;
+	int ip;
+	int frac;
+	float av;
+
+	neg = 0;
+	av = v;
+	if (av < 0.0f)
+	{
+		neg = 1;
+		av = -av;
+	}
+	ip = (int)av;
+	frac = (int)((av - (float)ip) * 10.0f + 0.5f);
+	if (frac >= 10)
+	{
+		ip++;
+		frac = 0;
+	}
+	if (neg)
+		snprintf(buf, n, "-%d.%d", ip, frac);
+	else
+		snprintf(buf, n, "%d.%d", ip, frac);
 }
 
 static int start_joint_segment(float x, float y, float z, float ds)
@@ -145,7 +177,7 @@ static int start_joint_segment(float x, float y, float z, float ds)
 	V = D * cartFeed / ds; /* deg/s so the chord takes ds/F seconds */
 	if (V < 0.1f)
 		V = 0.1f;
-	StartCoordinatedMove(V);
+	ContinueCoordinatedMove(V); /* Start if TIM1 idle; else splice at current speed */
 	return 1;
 }
 
@@ -166,11 +198,40 @@ static void cart_kick_next(void)
 		return;
 	}
 	n = 0;
-	while (n < 8)
+	while (n < 32)
 	{
 		n++;
 		if (cartS >= (cartLen - 0.001f))
 		{
+			if (cartNextValid)
+			{
+				char note[80];
+
+				cartX0 = cartX1;
+				cartY0 = cartY1;
+				cartZ0 = cartZ1;
+				cartX1 = cartNx1;
+				cartY1 = cartNy1;
+				cartZ1 = cartNz1;
+				cartFeed = cartNfeed;
+				cartLen = hypot3(cartX1 - cartX0, cartY1 - cartY0, cartZ1 - cartZ0);
+				cartS = 0.0f;
+				cartNextValid = 0;
+				{
+					char sl[12], sx[12], sy[12], sz[12], sf[12];
+
+					fmt_mm(sl, sizeof(sl), cartLen);
+					fmt_mm(sx, sizeof(sx), cartX1);
+					fmt_mm(sy, sizeof(sy), cartY1);
+					fmt_mm(sz, sizeof(sz), cartZ1);
+					fmt_mm(sf, sizeof(sf), cartFeed);
+					snprintf(note, sizeof(note), "NEXT len=%s to X%s Y%s Z%s F%s",
+						sl, sx, sy, sz, sf);
+				}
+				sendHostMsg("CART", note);
+				continue;
+			}
+			sendHostMsg("CART", "DONE");
 			cartRun = 0;
 			return;
 		}
@@ -204,12 +265,58 @@ void CartSetMode(int cartesian)
 
 int CartInterpIsBusy(void)
 {
-	return cartRun;
+	return (cartRun || cartNextValid);
 }
 
 void CartAbort(void)
 {
 	cartRun = 0;
+	cartNextValid = 0;
+}
+
+int CartWantsHoldCruise(void)
+{
+	if (!cartRun)
+		return 0;
+	if (cartNextValid)
+		return 1;
+	if (cartS < (cartLen - 0.001f))
+		return 1;
+	return 0;
+}
+
+int CartCommandCanPipeline(const GCodeCommand *cmd)
+{
+	int g;
+	int useCart;
+
+	if ((cmd == 0) || !cartRun || cartNextValid)
+		return 0;
+	if ((cmd->Present & GCODE_PRESENT_G) == 0u)
+		return 0;
+	g = (int)cmd->G;
+	if ((g != 0) && (g != 1))
+		return 0;
+	useCart = CartMode;
+	if (cmd->Present & GCODE_PRESENT_S)
+		useCart = (cmd->S >= 0.5f) ? 1 : 0;
+	return useCart;
+}
+
+int CartTrySplice(void)
+{
+	if (!cartRun)
+		return 0;
+	cart_kick_next();
+	if (!cartRun)
+		return 0;
+	if (Motors[KIN_J1].PULSES_TO_GO > 0)
+		return 1;
+	if (Motors[KIN_J2].PULSES_TO_GO > 0)
+		return 1;
+	if (Motors[KIN_J3].PULSES_TO_GO > 0)
+		return 1;
+	return 0;
 }
 
 void CartBeginLinear(int useRapid)
@@ -219,8 +326,6 @@ void CartBeginLinear(int useRapid)
 
 	if (MotionIsMonitor())
 		return;
-	if (cartRun)
-		return;
 	if ((Motors[KIN_J1].AxisType != ROTARY) ||
 		(Motors[KIN_J2].AxisType != ROTARY) ||
 		(Motors[KIN_J3].AxisType != ROTARY))
@@ -228,7 +333,14 @@ void CartBeginLinear(int useRapid)
 		sendError("CART needs M214 Rotary on base/shoulder/elbow (X Y Z)");
 		return;
 	}
-	fk_now(&x, &y, &z);
+	if (cartRun)
+	{
+		x = cartX1;
+		y = cartY1;
+		z = cartZ1;
+	}
+	else
+		fk_now(&x, &y, &z);
 	tx = x;
 	ty = y;
 	tz = z;
@@ -252,12 +364,39 @@ void CartBeginLinear(int useRapid)
 		if (WorkingCommand.F > 0.0f)
 			_TargetFeedRateInUPS = WorkingCommand.F;
 	}
-	if (useRapid && ((WorkingCommand.Present & GCODE_PRESENT_F) == 0u))
-		cartFeed = 100.0f;
-	else
-		cartFeed = _TargetFeedRateInUPS;
-	if (cartFeed <= 0.0f)
-		cartFeed = 50.0f;
+	{
+		float lineFeed;
+
+		if (useRapid && ((WorkingCommand.Present & GCODE_PRESENT_F) == 0u))
+			lineFeed = 100.0f;
+		else
+			lineFeed = _TargetFeedRateInUPS;
+		if (lineFeed <= 0.0f)
+			lineFeed = 50.0f;
+		if (cartRun)
+		{
+			char note[80];
+
+			cartNx1 = tx;
+			cartNy1 = ty;
+			cartNz1 = tz;
+			cartNfeed = lineFeed;
+			cartNextValid = 1;
+			{
+				char sx[12], sy[12], sz[12], sf[12];
+
+				fmt_mm(sx, sizeof(sx), tx);
+				fmt_mm(sy, sizeof(sy), ty);
+				fmt_mm(sz, sizeof(sz), tz);
+				fmt_mm(sf, sizeof(sf), lineFeed);
+				snprintf(note, sizeof(note), "QUEUE to X%s Y%s Z%s F%s",
+					sx, sy, sz, sf);
+			}
+			sendHostMsg("CART", note);
+			return;
+		}
+		cartFeed = lineFeed;
+	}
 	cartX0 = x;
 	cartY0 = y;
 	cartZ0 = z;
@@ -266,7 +405,26 @@ void CartBeginLinear(int useRapid)
 	cartZ1 = tz;
 	cartLen = hypot3(tx - x, ty - y, tz - z);
 	if (cartLen < 0.05f)
+	{
+		sendHostMsg("CART", "SKIP len<0.05");
 		return;
+	}
+	{
+		char note[80];
+
+		{
+			char sl[12], sx[12], sy[12], sz[12], sf[12];
+
+			fmt_mm(sl, sizeof(sl), cartLen);
+			fmt_mm(sx, sizeof(sx), tx);
+			fmt_mm(sy, sizeof(sy), ty);
+			fmt_mm(sz, sizeof(sz), tz);
+			fmt_mm(sf, sizeof(sf), cartFeed);
+			snprintf(note, sizeof(note), "START len=%s to X%s Y%s Z%s F%s",
+				sl, sx, sy, sz, sf);
+		}
+		sendHostMsg("CART", note);
+	}
 	cartS = 0.0f;
 	cartRun = 1;
 	cart_kick_next();
