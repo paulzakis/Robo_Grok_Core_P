@@ -239,7 +239,7 @@ void sendRevisionString(COMPORT *com, char *reason)
 	else
 		port = "UART";
 	sprintf(line, ">Hy: %s :%s:%s:%s:%s:A%u\n",
-		reason, HeartBeatString, MajorStep, MCU_NAME, port,
+		reason, HB_STRING, MajorStep, MCU_NAME, port,
 		(unsigned)MY_CAN_ADDRESS);
 	AddSerialStringToBuffer(&com->TxBuffer, line);
 }
@@ -260,7 +260,10 @@ void ProcessRawRxChar(COMPORT *com, uint8_t rawChar)
 	{
 	case NULL_CHAR:
 		break;
-	case BOOT_NOTIFIY_CHAR:
+	case TERMINATE_WAIT_CHAR:
+		GcodePauseClear();
+		if ((com != 0) && (com->TxBuffer.buffer != 0))
+			AddSerialCharToBuffer(&com->TxBuffer, TERMINATE_WAIT_CHAR);
 		break;
 	case PAUSE_AT_END_OF_MOVE_CHAR:
 		break;
@@ -353,6 +356,7 @@ typedef enum {
 	H_IGNORE = 0,
 	H_PING,
 	H_ABORT,
+	H_RESUME, /* 0x01 TERMINATE_WAIT — unpause M0, end G4 */
 	H_URGENT,
 	H_TOGGLE_DIAG,
 	H_JOG_PLUS,
@@ -367,7 +371,7 @@ typedef enum {
 } harvest_act_t;
 
 static const uint8_t HarvestLut[256] = {
-	/* 0x00 */ H_IGNORE, H_IGNORE, H_IGNORE, H_IGNORE, H_IGNORE, H_IGNORE, H_IGNORE, H_PING,
+	/* 0x00 */ H_IGNORE, H_RESUME, H_IGNORE, H_IGNORE, H_IGNORE, H_IGNORE, H_IGNORE, H_PING,
 	           H_ABORT, H_URGENT, H_EOL, H_TOGGLE_DIAG, H_IGNORE, H_EOL, H_IGNORE, H_JOG_PLUS,
 	/* 0x10 */ H_JOG_MINUS, H_IGNORE, H_IGNORE, H_IGNORE, H_IGNORE, H_IGNORE, H_IGNORE, H_IGNORE,
 	           H_IGNORE, H_IGNORE, H_IGNORE, H_IGNORE, H_IGNORE, H_IGNORE, H_IGNORE, H_IGNORE,
@@ -407,6 +411,7 @@ void HandleAbortChar(COMPORT *com)
 	COMPORT *host;
 
 	FlushCommandQueue();
+	GcodePauseClear();
 	DwellAbort();
 	for (i = 0; i < (int)NUM_COM_PORTS; i++)
 	{
@@ -463,6 +468,11 @@ void Harvest_Parse(COMPORT *com)
 			continue;
 		case H_ABORT:
 			HandleAbortChar(com);
+			continue;
+		case H_RESUME:
+			GcodePauseClear();
+			if (com->TxBuffer.buffer != 0)
+				AddSerialCharToBuffer(&com->TxBuffer, TERMINATE_WAIT_CHAR);
 			continue;
 		case H_URGENT:
 			com->UrgentFlag = 1u;

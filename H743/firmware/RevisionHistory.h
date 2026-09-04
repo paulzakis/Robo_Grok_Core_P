@@ -1,8 +1,10 @@
 #pragma once
 
+/* Bump on every push: MajorStep += 0.001, HB_STRING RGC_nnn matches
+   the thousandths, RevisionDate = push day. HB_STRING is the LCD letter. */
 #define RevisionHeader "Robo_Grok_Core"
-#define MajorStep "0.001"
-#define RevisionDate "8/24/2026"
+#define MajorStep "0.002"
+#define RevisionDate "9/4/2026"
 #define InstallPath "c:/repetrel/bin/firmware/"
 
-#define HB_STRING  "RGC_001"
+#define HB_STRING  "RGC_002"

@@ -11,6 +11,8 @@
 //          J1=0: arm in +Y (Cartesian X=0 is the centerline).
 //          J2=0: upper arm straight up. J3=0: stretched.
 //          IK: elbow high, forearm downhill (tip below elbow).
+//          Folded home (shoulder past vertical, radial < 0) unfolds in
+//          joint space to the world-frame IK so J1 does not spin 180°.
 //
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -24,7 +26,7 @@
 #define KIN_D1      190.0f
 #define KIN_A2      320.0f
 #define KIN_A3      230.0f
-#define KIN_SEG_MM  2.0f
+#define KIN_SEG_MM  0.5f
 #define DEG2RAD     0.01745329252f
 #define RAD2DEG     57.29577951f
 
@@ -77,11 +79,9 @@ static void fk_now(float *x, float *y, float *z)
 	fk_deg(joint_deg(KIN_J1), joint_deg(KIN_J2), joint_deg(KIN_J3), x, y, z);
 }
 
-/* Elbow high, forearm downhill. Returns 0 if unreachable. Joints in degrees. */
-static int ik_deg(float x, float y, float z, float *j1d, float *j2d, float *j3d)
+/* 2-link IK in the J1 plane. radialMm may be negative (shoulder past vertical). */
+static int ik_planar(float radialMm, float heightFromShoulderMm, float *j2d, float *j3d)
 {
-	float radialMm;
-	float heightFromShoulderMm;
 	float reachMmSq;
 	float reachMm;
 	float cosElbow;
@@ -90,8 +90,6 @@ static int ik_deg(float x, float y, float z, float *j1d, float *j2d, float *j3d)
 	float beta;
 	float minFoldMm;
 
-	radialMm = sqrtf(x * x + y * y);
-	heightFromShoulderMm = z; /* world Z is already at the shoulder pivot */
 	reachMmSq = radialMm * radialMm + heightFromShoulderMm * heightFromShoulderMm;
 	reachMm = sqrtf(reachMmSq);
 	if (reachMm > (KIN_A2 + KIN_A3 - 0.5f))
@@ -108,13 +106,92 @@ static int ik_deg(float x, float y, float z, float *j1d, float *j2d, float *j3d)
 	j3 = acosf(cosElbow); /* +J3: elbow high, forearm points downhill */
 	alpha = atan2f(radialMm, heightFromShoulderMm);
 	beta = atan2f(KIN_A3 * sinf(j3), KIN_A2 + KIN_A3 * cosf(j3));
-	if (radialMm < 0.5f)
-		*j1d = joint_deg(KIN_J1);
-	else
-		*j1d = atan2f(x, y) * RAD2DEG; /* J1=0 when X=0 and Y>0 */
 	*j2d = (alpha - beta) * RAD2DEG;
 	*j3d = j3 * RAD2DEG;
 	return 1;
+}
+
+/* Canonical world-frame IK: J1=atan2(x,y) so X=0 Y>0 is J1=0, radial >= 0. */
+static int ik_deg(float x, float y, float z, float *j1d, float *j2d, float *j3d)
+{
+	float hypotXy;
+
+	hypotXy = sqrtf(x * x + y * y);
+	if (hypotXy < 0.5f)
+		*j1d = joint_deg(KIN_J1);
+	else
+		*j1d = atan2f(x, y) * RAD2DEG;
+	return ik_planar(hypotXy, z, j2d, j3d);
+}
+
+/*
+ * Same TCP, either J1=atan2 (radial >= 0) or J1+180 (radial <= 0).
+ * Pick the pair closest to the live joints so a folded home does not
+ * command a 180° base spin on the first Cartesian chord.
+ */
+static int ik_nearest(float x, float y, float z, float *j1d, float *j2d, float *j3d)
+{
+	float hypotXy;
+	float j1Now;
+	float j1Front;
+	float j1Back;
+	float j2Front, j3Front;
+	float j2Back, j3Back;
+	float errFront;
+	float errBack;
+
+	hypotXy = sqrtf(x * x + y * y);
+	j1Now = joint_deg(KIN_J1);
+	if (hypotXy < 0.5f)
+	{
+		*j1d = j1Now;
+		return ik_planar(0.0f, z, j2d, j3d);
+	}
+	j1Front = atan2f(x, y) * RAD2DEG;
+	j1Back = wrap_deg(j1Front + 180.0f);
+	if (!ik_planar(hypotXy, z, &j2Front, &j3Front))
+		return 0;
+	if (!ik_planar(-hypotXy, z, &j2Back, &j3Back))
+		return 0;
+	errFront = wrap_deg(j1Front - j1Now);
+	if (errFront < 0.0f)
+		errFront = -errFront;
+	errBack = wrap_deg(j1Back - j1Now);
+	if (errBack < 0.0f)
+		errBack = -errBack;
+	if (errFront <= errBack)
+	{
+		*j1d = j1Front;
+		*j2d = j2Front;
+		*j3d = j3Front;
+	}
+	else
+	{
+		*j1d = j1Back;
+		*j2d = j2Back;
+		*j3d = j3Back;
+	}
+	return 1;
+}
+
+/* 1 if live J1 is the +180° image of canonical IK (folded home, radial < 0). */
+static int cart_j1_branch_mismatch(float x, float y, float z)
+{
+	float hypotXy;
+	float j1Canon;
+	float j2Canon;
+	float j3Canon;
+	float err;
+
+	hypotXy = sqrtf(x * x + y * y);
+	if (hypotXy < 0.5f)
+		return 0;
+	if (!ik_deg(x, y, z, &j1Canon, &j2Canon, &j3Canon))
+		return 0;
+	err = wrap_deg(j1Canon - joint_deg(KIN_J1));
+	if (err < 0.0f)
+		err = -err;
+	return (err > 90.0f);
 }
 
 static float hypot3(float dx, float dy, float dz)
@@ -159,7 +236,7 @@ static int start_joint_segment(float x, float y, float z, float ds)
 
 	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 		delta[i] = 0.0f;
-	if (!ik_deg(x, y, z, &j1, &j2, &j3))
+	if (!ik_nearest(x, y, z, &j1, &j2, &j3))
 	{
 		sendError("CART IK unreachable");
 		return 0;
@@ -177,7 +254,46 @@ static int start_joint_segment(float x, float y, float z, float ds)
 	V = D * cartFeed / ds; /* deg/s so the chord takes ds/F seconds */
 	if (V < 0.1f)
 		V = 0.1f;
-	ContinueCoordinatedMove(V); /* Start if TIM1 idle; else splice at current speed */
+	ContinueCoordinatedMove(V); /* Start if TIM1 idle; else splice, retune TIM1 to F */
+	return 1;
+}
+
+/* One coordinated joint move to canonical IK(target). Used when home is
+   folded (radial < 0) so a Cartesian line would spin J1 ~180° past 0°. */
+static int cart_start_joint_space(float x0, float y0, float z0,
+	float tx, float ty, float tz, float lineFeed)
+{
+	float j1, j2, j3;
+	float delta[MAX_NUMBER_OF_MOTORS];
+	float cartDist;
+	float jointDist;
+	float V;
+	int axis;
+
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+		delta[axis] = 0.0f;
+	if (!ik_deg(tx, ty, tz, &j1, &j2, &j3))
+	{
+		sendError("CART IK unreachable");
+		return 0;
+	}
+	delta[KIN_J1] = wrap_deg(j1 - joint_deg(KIN_J1));
+	delta[KIN_J2] = wrap_deg(j2 - joint_deg(KIN_J2));
+	delta[KIN_J3] = wrap_deg(j3 - joint_deg(KIN_J3));
+	if (PrepareMoveFromDeltas(delta) != PASS)
+		return 0;
+	cartDist = hypot3(tx - x0, ty - y0, tz - z0);
+	jointDist = hypot3(delta[KIN_J1], delta[KIN_J2], delta[KIN_J3]);
+	if (jointDist < 0.0001f)
+		return 0;
+	if (cartDist < 0.05f)
+		cartDist = 0.05f;
+	if (lineFeed <= 0.0f)
+		lineFeed = 50.0f;
+	V = jointDist * lineFeed / cartDist;
+	if (V < 0.1f)
+		V = 0.1f;
+	StartCoordinatedMove(V);
 	return 1;
 }
 
@@ -261,6 +377,7 @@ static void cart_kick_next(void)
 void CartSetMode(int cartesian)
 {
 	CartMode = cartesian ? 1 : 0;
+	sendHostMsg("CART", CartMode ? "MODE mm" : "MODE deg");
 }
 
 int CartInterpIsBusy(void)
@@ -410,19 +527,33 @@ void CartBeginLinear(int useRapid)
 		return;
 	}
 	{
-		char note[80];
+		char note[128];
+		char sl[12], sfx[12], sfy[12], sfz[12], stx[12], sty[12], stz[12], sf[12];
 
+		fmt_mm(sl, sizeof(sl), cartLen);
+		fmt_mm(sfx, sizeof(sfx), x);
+		fmt_mm(sfy, sizeof(sfy), y);
+		fmt_mm(sfz, sizeof(sfz), z);
+		fmt_mm(stx, sizeof(stx), tx);
+		fmt_mm(sty, sizeof(sty), ty);
+		fmt_mm(stz, sizeof(stz), tz);
+		fmt_mm(sf, sizeof(sf), cartFeed);
+		/* Folded home (radial < 0): canonical IK of the current TCP is J1+180.
+		   A Cartesian line would spin the base past 0° to that image. Unfold
+		   in joint space to the world-frame target (X0 Y>0 => J1=0). */
+		if (cart_j1_branch_mismatch(x, y, z))
 		{
-			char sl[12], sx[12], sy[12], sz[12], sf[12];
-
-			fmt_mm(sl, sizeof(sl), cartLen);
-			fmt_mm(sx, sizeof(sx), tx);
-			fmt_mm(sy, sizeof(sy), ty);
-			fmt_mm(sz, sizeof(sz), tz);
-			fmt_mm(sf, sizeof(sf), cartFeed);
-			snprintf(note, sizeof(note), "START len=%s to X%s Y%s Z%s F%s",
-				sl, sx, sy, sz, sf);
+			if (!cart_start_joint_space(x, y, z, tx, ty, tz, cartFeed))
+				return;
+			snprintf(note, sizeof(note),
+				"START UNFOLD len=%s from X%s Y%s Z%s to X%s Y%s Z%s F%s",
+				sl, sfx, sfy, sfz, stx, sty, stz, sf);
+			sendHostMsg("CART", note);
+			return;
 		}
+		snprintf(note, sizeof(note),
+			"START len=%s from X%s Y%s Z%s to X%s Y%s Z%s F%s",
+			sl, sfx, sfy, sfz, stx, sty, stz, sf);
 		sendHostMsg("CART", note);
 	}
 	cartS = 0.0f;

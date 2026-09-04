@@ -415,7 +415,14 @@ static int queued_cmd_needs_motion_idle(const GCodeCommand *cmd)
 		return 0;
 	}
 	if (cmd->Present & GCODE_PRESENT_M)
+	{
+		int mcode;
+
+		mcode = (int)(cmd->M + 0.5f);
+		if ((mcode == 0) || (mcode == 792))
+			return 1; /* after the current move, like ROBO25 SYNCS_WITH_MOTION */
 		return 0;
+	}
 	if (cmd->Present & GCODE_PRESENT_AXIS)
 		return 1;
 	return 0;
@@ -443,6 +450,8 @@ void ProcessCommandQueue(void)
 	DwellPoll();
 	if (DwellIsBusy())
 		return; /* G4: do not dequeue until the dwell expires */
+	if (GcodePauseIsBusy())
+		return; /* M0: hold queue until 0x01 TERMINATE_WAIT */
 	if (CommandQueueHead == CommandQueueTail)
 		return;
 	cmd = CommandQueue[CommandQueueTail];

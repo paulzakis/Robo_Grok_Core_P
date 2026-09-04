@@ -21,7 +21,8 @@ MotorStatusStruct MotorBStatus = { (uint32_t)&Motors[M_B].POSITION, PIN_AXIS5_HO
 MotorStatusStruct MotorCStatus = { (uint32_t)&Motors[M_C].POSITION, PIN_AXIS6_HOME1_PE10, PIN_AXIS6_HOME2_PE8 };
 
 LcdVariableInfo LcdVarsTable[] = {
-	{ (uint32_t)HeartBeatString, HB_STRING, FUNC_TITLE, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ (uint32_t)LcdTitleString, HB_STRING, FUNC_TITLE, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ (uint32_t)HeartBeatString, "CANSOAP", FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
 	{ (uint32_t)&HeartBeat, "HeartBt", FUNC_INT32, COLOR_WHITE, COLOR_MAGENTA, 0 },
 	{ (uint32_t)&milliseconds, "msec", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
 	{ (uint32_t)&DisplayIndex, "DspPage", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
@@ -172,7 +173,7 @@ LcdVariableInfo MotionPulseTable[] = {
 
 /* Page 7: same row on 743 and 407 — X_1 00000000 0000.000 [H1] [H2] */
 LcdVariableInfo HomeSenseTable[] = {
-	{ (uint32_t)MotionRoleName, "MODE", FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)LcdTitleString, HB_STRING, FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
 	{ (uint32_t)1, "Ax_T", FUNC_MON_HDR, COLOR_WHITE, COLOR_YELLOW, 0 },
 	{ (uint32_t)&Motors[0], "X", FUNC_MON_COUNT, COLOR_WHITE, COLOR_LIME, 0 },
 	{ (uint32_t)&Motors[1], "Y", FUNC_MON_COUNT, COLOR_WHITE, COLOR_LIME, 1 },
@@ -196,7 +197,7 @@ LcdVariableInfo HomeSenseTable[] = {
 /* Page 8: same axis rows as the motor page; rotary (M214) value is degrees
    (POSITION * M92 inverse). After G28 S1 that is the M216 home angle. */
 LcdVariableInfo JointDegTable[] = {
-	{ (uint32_t)1, "JOINT", FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)LcdTitleString, HB_STRING, FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
 	{ (uint32_t)1, "Ax_T", FUNC_JOINT_HDR, COLOR_WHITE, COLOR_YELLOW, 0 },
 	{ (uint32_t)&Motors[0], "X", FUNC_JOINT_LIVE, COLOR_WHITE, COLOR_LIME, 0 },
 	{ (uint32_t)&Motors[1], "Y", FUNC_JOINT_LIVE, COLOR_WHITE, COLOR_LIME, 1 },
@@ -212,7 +213,7 @@ LcdVariableInfo JointDegTable[] = {
 };
 
 LcdVariableInfo MonitorCountTable[] = {
-	{ (uint32_t)MotionRoleName, "MODE", FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)LcdTitleString, HB_STRING, FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
 	{ (uint32_t)1, "Ax_T", FUNC_MON_HDR, COLOR_WHITE, COLOR_YELLOW, 0 },
 	{ (uint32_t)&Motors[0], "X", FUNC_MON_COUNT, COLOR_WHITE, COLOR_LIME, 0 },
 	{ (uint32_t)&Motors[1], "Y", FUNC_MON_COUNT, COLOR_WHITE, COLOR_LIME, 1 },

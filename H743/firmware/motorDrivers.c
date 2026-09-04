@@ -965,8 +965,8 @@ static uint32_t lptim2StallLastMs;    /* milliseconds at last CNT change */
 #define LPTIM2_STALL_MS  2000u        /* abort if no LPTIM2 pulses this long */
 #endif
 
-/* Per-axis G28 machine (spec 0..10). HOME speed hunts; RAPID pops;
-   REHOME + M206 hysteresis is the repeatable pass. */
+/* Per-axis G28 machine (spec 0..10). HOME speed (M205) hunts and pops;
+   REHOME (M223) + M206 hysteresis is the repeatable pass. */
 #define HOME_ST_IDLE         0
 #define HOME_ST_APPLY        1
 #define HOME_ST_REHOME_WAIT  2
@@ -2267,6 +2267,15 @@ static void calculate_move_timing(float Vpath, int keepLut)
 		moveVStart = vmin;
 		lutIdx = 0;
 	}
+	else
+	{
+		/* Splice stays in cruise (no per-chord trapezoid) but TIM1 must
+		   match this chord's major-step count. Holding the first chord's
+		   PSC races the tip when a joint peaks (few steps per mm). */
+		build_vel_lut(MovePlan.pscCruise, MovePlan.pscCruise);
+		moveVStart = Vpath;
+		lutIdx = VEL_LUT_N - 1u;
+	}
 	moveVCruise = Vpath;
 	moveAccel = Motors[major].AccelerationConstant;
 	if (moveAccel <= 0.0f)
@@ -2856,17 +2865,28 @@ static int home_group_move(uint32_t mask, int isPopOff, rate_t rate)
 			pscStart = psc;
 		if (pscStart > 65535u)
 			pscStart = 65535u;
-		build_vel_lut(pscStart, psc);
+		if (isPopOff)
+		{
+			/* Short pop never reached cruise if LUT started at AXIS_MIN. */
+			build_vel_lut(psc, psc);
+			moveVStart = Motors[rateAxis].RatesInUPS[rate];
+			moveVCruise = moveVStart;
+			lutIdx = VEL_LUT_N - 1u;
+		}
+		else
+		{
+			build_vel_lut(pscStart, psc);
+			moveVStart = Motors[rateAxis].RatesInUPS[AXIS_MIN];
+			if (moveVStart <= 0.0f)
+				moveVStart = 0.1f;
+			moveVCruise = maxPulsesPerSecond / ((Motors[rateAxis].PulsesPerUnit > 0.0f) ?
+				Motors[rateAxis].PulsesPerUnit : 100.0f);
+			lutIdx = 0;
+		}
 		moveAccel = Motors[rateAxis].AccelerationConstant;
 		if (moveAccel <= 0.0f)
 			moveAccel = 500.0f;
-		moveVStart = Motors[rateAxis].RatesInUPS[AXIS_MIN];
-		if (moveVStart <= 0.0f)
-			moveVStart = 0.1f;
-		moveVCruise = maxPulsesPerSecond / ((Motors[rateAxis].PulsesPerUnit > 0.0f) ?
-			Motors[rateAxis].PulsesPerUnit : 100.0f);
 	}
-	lutIdx = 0;
 	coordMajorFinished = 0;
 	coordSlavesBusy = 0;
 	motionStopKeepPos = 1;
@@ -2909,7 +2929,7 @@ static int home_group_move(uint32_t mask, int isPopOff, rate_t rate)
 	lptim2StallLastTotal = lptim2_total();
 	lptim2StallLastMs = milliseconds;
 #endif
-	movePhase = MOVE_ACCEL;
+	movePhase = isPopOff ? MOVE_CRUISE : MOVE_ACCEL;
 	return 1;
 }
 
@@ -3115,7 +3135,7 @@ static void home_run_one_axis(int axis)
 		homeDeceling &= ~(1u << axis);
 		homeMoveArmed[axis] = 0;
 		if (!home_any_other_pulses(axis) && (movePhase != MOVE_IDLE))
-			motion_stop(); /* last axis: drop TIM1 so pop is a fresh RAPID */
+			motion_stop(); /* last axis: drop TIM1 so pop is a fresh HOMING */
 		if (movePhase != MOVE_IDLE)
 			return;
 		if (((homeSawTrip & (1u << axis)) == 0u) && !home_live_tripped(axis))
@@ -3134,7 +3154,7 @@ static void home_run_one_axis(int axis)
 			if (movePhase != MOVE_IDLE)
 				return;
 		}
-		if (!home_start_axis_move(axis, 1, RAPID))
+		if (!home_start_axis_move(axis, 1, HOMING))
 		{
 			home_fail_axis(axis, "Insufficient Home Pop-Off Distance on %c axis (%4.3f)");
 			return;
@@ -3163,7 +3183,7 @@ static void home_run_one_axis(int axis)
 			if (movePhase != MOVE_IDLE)
 				return;
 		}
-		if (!home_start_axis_move(axis, 1, RAPID))
+		if (!home_start_axis_move(axis, 1, HOMING))
 		{
 			home_fail_axis(axis, "Insufficient Home Pop-Off Distance on %c axis (%4.3f)");
 			return;

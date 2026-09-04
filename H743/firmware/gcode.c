@@ -138,6 +138,24 @@ void DwellAbort(void)
 	dwellActive = 0;
 }
 
+static volatile int gcodePaused;
+
+int GcodePauseIsBusy(void)
+{
+	return gcodePaused;
+}
+
+void GcodePauseBegin(void)
+{
+	gcodePaused = 1;
+}
+
+void GcodePauseClear(void)
+{
+	gcodePaused = 0;
+	DwellAbort(); /* ROBO25 0x01 also ends a G4 wait */
+}
+
 void DwellPoll(void)
 {
 	if (!dwellActive)
@@ -182,7 +200,9 @@ void G_Code_G28(void)
 {
 	/* Coarse-home canned cycle (HomeSense only). Axis letters select
 	   which axes; G28 X0 homes X. G28 S1: after ALL selected axes succeed,
-	   POSITION = M216 home angle instead of 0. Blocks via MotionIsBusy. */
+	   POSITION = M216 home angle instead of 0. Blocks via MotionIsBusy.
+	   Home returns G0/G1 default to joint angles. */
+	CartSetMode(0);
 	HomingBeginG28();
 }
 void G_Code_G29(void) { (void)WorkingCommand; }

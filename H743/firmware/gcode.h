@@ -25,6 +25,9 @@ void G_Code_G4(void);
 int DwellIsBusy(void);
 void DwellAbort(void);
 void DwellPoll(void); /* 1 kHz: expire G4 */
+int GcodePauseIsBusy(void); /* M0: queue held until 0x01 */
+void GcodePauseBegin(void);
+void GcodePauseClear(void); /* 0x01 resume, or 0x08 abort */
 void G_Code_G12(void);
 void G_Code_G13(void);
 void G_Code_G16(void);

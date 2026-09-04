@@ -35,6 +35,7 @@
 /* MEG407 / ROBO25 control chars — classified while copying RxBuffer -> CommandBuffer. */
 #define NULL_CHAR                        0
 #define BOOT_NOTIFIY_CHAR                1
+#define TERMINATE_WAIT_CHAR              1 /* ROBO25: resume M0 / G4 wait */
 #define PAUSE_AT_END_OF_MOVE_CHAR        2
 #define PAUSE_AT_END_OF_LAYER_CHAR       3
 #define AVAILABLE_4                      4

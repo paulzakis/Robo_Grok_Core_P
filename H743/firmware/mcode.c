@@ -9,13 +9,20 @@
 //
 ////////////////////////////////////////////////////////////////////////////////
 
+#include <stdio.h>
 #include "mcode.h"
 #include "gcode.h"
 #include "motorDrivers.h"
 #include "soap.h"
 #include "kinematics.h"
+#include "Serial.h"
 
-void M_Code_M0(void) { (void)WorkingCommand; }
+void M_Code_M0(void)
+{
+	/* Program pause after the current move. Resume with 0x01 (not 0x08 abort). */
+	sendHostMsg("MC", "M0");
+	GcodePauseBegin();
+}
 void M_Code_M1(void) { (void)WorkingCommand; }
 void M_Code_M2(void) { (void)WorkingCommand; }
 void M_Code_M3(void) { (void)WorkingCommand; }
@@ -149,7 +156,7 @@ static void apply_axis_mcode(int code)
 				break;
 			M->JogAccelerationConstant = v;
 			break;
-		case 205: /* coarse home speed, units/s */
+		case 205: /* coarse home and G28 pop-off speed, units/s */
 			store_rate_ups(M, HOMING, v);
 			break;
 		case 206: /* home hysteresis, pulses past sensor trip */
@@ -248,11 +255,10 @@ void M_Code_M210(void) { apply_axis_mcode(210); }
 void M_Code_M211(void)
 {
 	/* M211 S0 = default G0/G1 joint angles. M211 S1 = default Cartesian mm.
-	   A G0/G1 line with S0/S1 overrides this for that move only. */
+	   A G0/G1 line with S0/S1 overrides this for that move only.
+	   Always store — do not skip if a prior G0 is still running. */
 	int cart;
 
-	if (MotionIsBusy())
-		return;
 	cart = 1;
 	if (WorkingCommand.Present & GCODE_PRESENT_S)
 		cart = (WorkingCommand.S >= 0.5f) ? 1 : 0;
@@ -310,6 +316,35 @@ void M_Code_M608(void) { (void)WorkingCommand; }
 void M_Code_M610(void) { (void)WorkingCommand; }
 void M_Code_M611(void) { (void)WorkingCommand; }
 void M_Code_M612(void) { (void)WorkingCommand; }
+void M_Code_M792(void)
+{
+	/* Notify host after preceding motion (ROBO25 "SEND A TEXT").
+	   Comment is the message. Does not pause — follow with M0 to wait. */
+	const char *note;
+	char line[120];
+
+	note = WorkingCommand.Comment;
+	while ((*note == ';') || (*note == '/') || (*note == '(') || (*note == ' '))
+		note++;
+	if (*note != 0)
+	{
+		char clipped[96];
+		uint32_t idx;
+
+		idx = 0;
+		while ((note[idx] != 0) && (idx < (sizeof(clipped) - 1u)))
+		{
+			clipped[idx] = note[idx];
+			idx++;
+		}
+		clipped[idx] = 0;
+		snprintf(line, sizeof(line), "M792 %s", clipped);
+		sendHostMsg("MC", line);
+	}
+	else
+		sendHostMsg("MC", "M792");
+}
+
 void M_Code_M780(void)
 {
 	/* S1 = 1 Hz >PO: on (all axes next tick). S0 = off.
@@ -441,6 +476,7 @@ void ProcessMcode(void)
 	case 761: M_Code_M761(); break;
 	case 762: M_Code_M762(); break;
 	case 780: M_Code_M780(); break;
+	case 792: M_Code_M792(); break;
 	default:
 		break;
 	}

@@ -76,6 +76,8 @@ void ReadMyCanAddress(void)
 
 void FormatCanSoapBanner(void)
 {
+	/* Title stays HB_STRING + role. HeartBeatString is the CAN/SOAP line. */
+	snprintf(LcdTitleString, sizeof(LcdTitleString), "%s %s", HB_STRING, MotionRoleName);
 	/* CAN_ADD=## SOAP_L=#### M*0816  — 29 chars. M* is addr[31:16] of last line. */
 	if (SoapMemPtr < SOAP_FLASH_BASE)
 		snprintf(HeartBeatString, sizeof(HeartBeatString),

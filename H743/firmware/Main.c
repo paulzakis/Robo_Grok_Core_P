@@ -22,6 +22,7 @@ uint8_t  heartbeatCount;
 uint32_t HeartBeat = 0;
 uint32_t MY_CAN_ADDRESS = 0;
 char HeartBeatString[40] = HB_STRING;
+char LcdTitleString[24] = HB_STRING;
 int _heartbeatRateControl = HEARTBEAT_MODE_NORMAL;
 volatile uint32_t HeartbeatWatchKick = 0;
 pinType HEARTBEAT_PIN = PIN_UNDEFINED;

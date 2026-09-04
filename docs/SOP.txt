@@ -55,6 +55,8 @@ End of session
 --------------
 - Build (and flash, if this repo flashes) before calling the sitting done.
 - Push when the sitting is over, even if the next sitting is “improve it.”
+- On every push: bump MajorStep by 0.001, set HB_STRING to RGC_nnn
+  (same thousandths), and set RevisionDate. LCD title is HB_STRING.
 - Leave the next goal in one sentence if it is already known.
 
 
@@ -66,6 +68,10 @@ Build and flash both: H743/firmware/build.bat then flash.bat
 
 Don’t break unless the goal says so:
   TIM1 master PWM on PE11. Harvest LUT. 407 does not close the motion loop.
+
+Each push: H743/firmware/RevisionHistory.h
+  MajorStep += 0.001, HB_STRING = RGC_nnn (same thousandths), RevisionDate.
+  LCD title (boot home page and page 0) is HB_STRING plus CONTROL|MONITOR.
 
 M211 S0 = joint units (rotary = degrees, linear = mm) * M92 PPU.
 M211 S1 = world XYZ mm of the forearm end; IK drives axes 1,4,3 (X Y Z motors).
