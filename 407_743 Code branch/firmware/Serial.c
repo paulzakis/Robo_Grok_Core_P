@@ -27,8 +27,8 @@ static void init_one_combuffer(ComBuffer *cb, uint8_t *buf, size_t size)
 {
 	cb->buffer = buf;
 	cb->Buffer_Size = (uint32_t)size;
-	cb->Head = 0;
-	cb->Tail = 0;
+	cb->HeadTailAck = 0; /* Head, Tail, Ack */
+	cb->TxAckWaiting = 0;
 	cb->RxLineCount = 0;
 	cb->HeadRoom = 0;
 	cb->CommandWaiting = 0;
@@ -51,8 +51,9 @@ void InitCom_Buffers(COMPORT *com, uint8_t *rx_buffer, size_t rx_size,
 
 	com->UartHandler = 0;
 	com->DmaRxStream = 0;
+	com->tx_dma_stream = 0;
+	com->TxDmaCount = 0;
 	com->UrgentFlag = 0;
-	com->AcksWaiting = 0;
 	com->NumberOfCharactersSent = 0;
 	com->NumberOfCharactersReceived = 0;
 	com->HwKind = COM_HW_NONE;
@@ -98,7 +99,9 @@ uint16_t ComBufferBytesFree(const ComBuffer *cb)
 
 void AddSerialCharToBuffer(ComBuffer *targetBuffer, uint8_t RawChar)
 {
-	uint16_t next;
+	uint32_t wrapMask;
+	uint32_t next;
+	uint32_t savedPrimask;
 
 	if (targetBuffer == 0)
 		return;
@@ -107,17 +110,25 @@ void AddSerialCharToBuffer(ComBuffer *targetBuffer, uint8_t RawChar)
 	if (targetBuffer->Buffer_Size == 0u)
 		return;
 
-	next = (uint16_t)((targetBuffer->Head + 1u) & (targetBuffer->Buffer_Size - 1u));
-	if (next == targetBuffer->Tail)
-		return;
-	targetBuffer->buffer[targetBuffer->Head] = RawChar;
-	targetBuffer->Head = next;
+	wrapMask = targetBuffer->Buffer_Size - 1u;
+	savedPrimask = __get_PRIMASK();
+	__disable_irq(); /* Head/Tail/Ack share one word; RMW must not tear */
+	next = (targetBuffer->Head + 1u) & wrapMask;
+	if (next != targetBuffer->Tail)
+	{
+		targetBuffer->buffer[targetBuffer->Head] = RawChar;
+		targetBuffer->Head = next;
+	}
+	__set_PRIMASK(savedPrimask);
 }
 
 void AddSerialBufferToBuffer(ComBuffer *targetBuffer, uint8_t *buf, uint16_t size)
 {
+	uint32_t wrapMask;
+	uint32_t headIndex;
 	uint16_t index;
-	uint16_t next;
+	uint32_t next;
+	uint32_t savedPrimask;
 
 	if (targetBuffer == 0)
 		return;
@@ -126,14 +137,20 @@ void AddSerialBufferToBuffer(ComBuffer *targetBuffer, uint8_t *buf, uint16_t siz
 	if (buf == 0)
 		return;
 
+	wrapMask = targetBuffer->Buffer_Size - 1u;
+	savedPrimask = __get_PRIMASK();
+	__disable_irq(); /* Head/Tail/Ack share one word; RMW must not tear */
+	headIndex = targetBuffer->Head;
 	for (index = 0; index < size; index++)
 	{
-		next = (uint16_t)((targetBuffer->Head + 1u) & (targetBuffer->Buffer_Size - 1u));
+		next = (headIndex + 1u) & wrapMask;
 		if (next == targetBuffer->Tail)
 			break;
-		targetBuffer->buffer[targetBuffer->Head] = buf[index];
-		targetBuffer->Head = next;
+		targetBuffer->buffer[headIndex] = buf[index];
+		headIndex = next;
 	}
+	targetBuffer->Head = headIndex;
+	__set_PRIMASK(savedPrimask);
 }
 
 int AddSerialStringToBuffer(ComBuffer *targetBuffer, char *SourceString)
@@ -148,6 +165,8 @@ int AddSerialStringToBuffer(ComBuffer *targetBuffer, char *SourceString)
 	if (ComBufferBytesFree(targetBuffer) < size)
 		return 0;
 	AddSerialBufferToBuffer(targetBuffer, (uint8_t *)SourceString, size);
+	if (SourceString[size - 1u] == (char)CMD_END_CHAR)
+		targetBuffer->TxAckWaiting++; /* last char \n; wait for 0x06 */
 	return 1;
 }
 
@@ -169,7 +188,12 @@ static void update_dma_head(COMPORT *com)
 	ndtr = com->DmaRxStream->NDTR;
 	if (ndtr > size)
 		ndtr = size;
-	com->RxBuffer.Head = (uint16_t)((size - ndtr) & (size - 1u));
+	{
+		uint32_t savedPrimask = __get_PRIMASK();
+		__disable_irq(); /* Head/Tail/Ack share one word; RMW must not tear */
+		com->RxBuffer.Head = (size - ndtr) & (size - 1u);
+		__set_PRIMASK(savedPrimask);
+	}
 }
 
 void sendRevisionString(COMPORT *com, char *reason)
@@ -315,15 +339,19 @@ void Harvest_Parse(COMPORT *com)
 	{
 		if ((parked->Tail != parked->Head) && (com->ReadyForAtof == 0u))
 		{
+			uint32_t savedPrimask = __get_PRIMASK();
+			__disable_irq(); /* Head/Tail/Ack share one word; RMW must not tear */
 			ch = parked->buffer[parked->Tail];
-			parked->Tail++;
-			parked->Tail &= (uint16_t)(parked->Buffer_Size - 1u);
+			parked->Tail = (parked->Tail + 1u) & (parked->Buffer_Size - 1u);
+			__set_PRIMASK(savedPrimask);
 		}
 		else if (raw->Tail != raw->Head)
 		{
+			uint32_t savedPrimask = __get_PRIMASK();
+			__disable_irq(); /* Head/Tail/Ack share one word; RMW must not tear */
 			ch = raw->buffer[raw->Tail];
-			raw->Tail++;
-			raw->Tail &= (uint16_t)(raw->Buffer_Size - 1u);
+			raw->Tail = (raw->Tail + 1u) & (raw->Buffer_Size - 1u);
+			__set_PRIMASK(savedPrimask);
 			com->NumberOfCharactersReceived++;
 		}
 		else
@@ -367,9 +395,11 @@ void Harvest_Parse(COMPORT *com)
 			dst = com->UrgentFlag ? &com->RxUrgentCommandBuffer : parked;
 			if ((dst->buffer != 0) && (dst->Buffer_Size != 0u))
 			{
+				uint32_t savedPrimask = __get_PRIMASK();
+				__disable_irq(); /* Head/Tail/Ack share one word; RMW must not tear */
 				dst->buffer[dst->Head] = ch;
-				dst->Head++;
-				dst->Head &= (uint16_t)(dst->Buffer_Size - 1u);
+				dst->Head = (dst->Head + 1u) & (dst->Buffer_Size - 1u);
+				__set_PRIMASK(savedPrimask);
 			}
 			continue;
 		}
@@ -420,7 +450,7 @@ void Harvest_Parse(COMPORT *com)
 				com->ReadyForAtof = 1u;
 				ParseReadyForAtof = 1u;
 				ParseAtofCount++;
-				com->AcksWaiting++;
+				ComBufferBumpAck(&com->TxBuffer);
 			}
 			else
 			{
@@ -436,7 +466,7 @@ void Harvest_Parse(COMPORT *com)
 			com->ReadyForAtof = 1u;
 			ParseReadyForAtof = 1u;
 			ParseAtofCount++;
-			com->AcksWaiting++;
+			ComBufferBumpAck(&com->TxBuffer);
 			continue;
 		}
 		if (ch == (uint8_t)' ')
@@ -490,13 +520,18 @@ void ComHw_PushRx(COMPORT *com, const uint8_t *data, uint16_t len)
 	if ((com == 0) || (data == 0) || (com->RxBuffer.buffer == 0))
 		return;
 
-	for (i = 0; i < len; i++)
 	{
-		next = (uint16_t)((com->RxBuffer.Head + 1u) & (com->RxBuffer.Buffer_Size - 1u));
-		if (next == com->RxBuffer.Tail)
-			break;
-		com->RxBuffer.buffer[com->RxBuffer.Head] = data[i];
-		com->RxBuffer.Head = next;
+		uint32_t savedPrimask = __get_PRIMASK();
+		__disable_irq(); /* Head/Tail/Ack share one word; RMW must not tear */
+		for (i = 0; i < len; i++)
+		{
+			next = (com->RxBuffer.Head + 1u) & (com->RxBuffer.Buffer_Size - 1u);
+			if (next == com->RxBuffer.Tail)
+				break;
+			com->RxBuffer.buffer[com->RxBuffer.Head] = data[i];
+			com->RxBuffer.Head = next;
+		}
+		__set_PRIMASK(savedPrimask);
 	}
 }
 
@@ -535,19 +570,19 @@ static const Uart_configuration Uart_Configurations[SERIAL_UART_NUM] = {
 	{ USART2, 115200, &RCC->APB1LENR, RCC_APB1LENR_USART2EN,
 		PIN_NUM_05, PIN_NUM_06, PIN_PORT_D, PIN_AF_USART2, &RCC->AHB4ENR, RCC_AHB4ENR_GPIODEN,
 		PIN_PORT_D, &RCC->AHB4ENR, RCC_AHB4ENR_GPIODEN,
-		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, UART_DMAMUX_USART2_RX, DMA1_Stream5, &Com[COM_UART2],
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, UART_DMAMUX_USART2_RX, DMA1_Stream5, 0, &Com[COM_UART2],
 		100000000u, &DMA1->HIFCR, (0xFCu << 6), &DMAMUX1_Channel5->CCR },
 	{ USART3, 19200, &RCC->APB1LENR, RCC_APB1LENR_USART3EN,
 		PIN_NUM_10, PIN_NUM_11, PIN_PORT_B, PIN_AF_USART3, &RCC->AHB4ENR, RCC_AHB4ENR_GPIOBEN,
 		PIN_PORT_B, &RCC->AHB4ENR, RCC_AHB4ENR_GPIOBEN,
-		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, UART_DMAMUX_USART3_RX, DMA1_Stream1, &Com[COM_UART3],
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, UART_DMAMUX_USART3_RX, DMA1_Stream1, 0, &Com[COM_UART3],
 		100000000u, &DMA1->LIFCR, (0xFCu << 6), &DMAMUX1_Channel1->CCR },
 	{ NULL },
 	{ NULL },
 	{ USART1, 115200, &RCC->APB2ENR, RCC_APB2ENR_USART1EN,
 		PIN_NUM_06, PIN_NUM_10, PIN_PORT_B, PIN_AF_USART1, &RCC->AHB4ENR, RCC_AHB4ENR_GPIOBEN,
 		PIN_PORT_A, &RCC->AHB4ENR, RCC_AHB4ENR_GPIOAEN,
-		&RCC->AHB1ENR, RCC_AHB1ENR_DMA2EN, UART_DMAMUX_USART1_RX, DMA2_Stream2, &Com[COM_UART1],
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA2EN, UART_DMAMUX_USART1_RX, DMA2_Stream2, 0, &Com[COM_UART1],
 		100000000u, &DMA2->LIFCR, (0x3Fu << 16), &DMAMUX1_Channel10->CCR },
 };
 #else
@@ -556,20 +591,20 @@ static const Uart_configuration Uart_Configurations[SERIAL_UART_NUM] = {
 	{ USART2, 115200, &RCC->APB1ENR, RCC_APB1ENR_USART2EN,
 		PIN_NUM_05, PIN_NUM_06, PIN_PORT_D, PIN_AF_USART2, &RCC->AHB1ENR, RCC_AHB1ENR_GPIODEN,
 		PIN_PORT_D, &RCC->AHB1ENR, RCC_AHB1ENR_GPIODEN,
-		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, 4, DMA1_Stream5, &Com[COM_UART2],
-		42000000u, &DMA1->HIFCR, (0xFCu << 6), 0 },
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, 4, DMA1_Stream5, DMA1_Stream6, &Com[COM_UART2],
+		42000000u, &DMA1->HIFCR, (0xFCu << 6), 0 }, /* RX Stream5, TX Stream6 ch4 */
 	{ USART3, 19200, &RCC->APB1ENR, RCC_APB1ENR_USART3EN,
 		PIN_NUM_10, PIN_NUM_11, PIN_PORT_B, PIN_AF_USART3, &RCC->AHB1ENR, RCC_AHB1ENR_GPIOBEN,
 		PIN_PORT_B, &RCC->AHB1ENR, RCC_AHB1ENR_GPIOBEN,
-		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, 4, DMA1_Stream1, &Com[COM_UART3],
-		42000000u, &DMA1->LIFCR, (0xFCu << 6), 0 },
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA1EN, 4, DMA1_Stream1, DMA1_Stream3, &Com[COM_UART3],
+		42000000u, &DMA1->LIFCR, (0xFCu << 6), 0 }, /* RX Stream1, TX Stream3 ch4 */
 	{ NULL },
 	{ NULL },
 	{ USART1, 115200, &RCC->APB2ENR, RCC_APB2ENR_USART1EN,
 		PIN_NUM_06, PIN_NUM_10, PIN_PORT_B, PIN_AF_USART1, &RCC->AHB1ENR, RCC_AHB1ENR_GPIOBEN,
 		PIN_PORT_A, &RCC->AHB1ENR, RCC_AHB1ENR_GPIOAEN,
-		&RCC->AHB1ENR, RCC_AHB1ENR_DMA2EN, 4, DMA2_Stream2, &Com[COM_UART1],
-		84000000u, &DMA2->LIFCR, (0x3Fu << 16), 0 },
+		&RCC->AHB1ENR, RCC_AHB1ENR_DMA2EN, 4, DMA2_Stream2, DMA2_Stream7, &Com[COM_UART1],
+		84000000u, &DMA2->LIFCR, (0x3Fu << 16), 0 }, /* RX Stream2, TX Stream7 ch4 */
 };
 #endif
 
@@ -593,10 +628,85 @@ static void uart_write_tdr(USART_TypeDef *uart, uint8_t ch)
 #endif
 }
 
+static void ClearTxDmaFlags(DMA_Stream_TypeDef *txStream)
+{
+	if (txStream == DMA1_Stream6) DMA1->HIFCR = (0x3Fu << 16); /* USART2 TX */
+	else if (txStream == DMA1_Stream3) DMA1->LIFCR = (0x3Fu << 22); /* USART3 TX */
+	else if (txStream == DMA2_Stream7) DMA2->HIFCR = (0x3Fu << 22); /* USART1 TX */
+	else if (txStream == DMA2_Stream6) DMA2->HIFCR = (0x3Fu << 16); /* USART6 TX */
+}
+
+static void CheckForUartTx(COMPORT *workPort)
+{
+	DMA_Stream_TypeDef *txStream = workPort->tx_dma_stream;
+	uint32_t wrapMask = workPort->TxBuffer.Buffer_Size - 1u;
+	uint32_t savedPrimask;
+	uint32_t charsWaiting;
+	uint32_t contig;
+
+	if (workPort->UartHandler == 0)
+		return;
+
+	if (txStream != 0)
+	{
+		if (txStream->CR & DMA_SxCR_EN) return; /* DMA still moving bytes from the ring */
+		if (workPort->TxDmaCount)
+		{
+			savedPrimask = __get_PRIMASK();
+			__disable_irq();
+			workPort->TxBuffer.Tail = (workPort->TxBuffer.Tail + workPort->TxDmaCount) & wrapMask;
+			workPort->NumberOfCharactersSent += workPort->TxDmaCount;
+			workPort->TxDmaCount = 0;
+			__set_PRIMASK(savedPrimask);
+			workPort->UartHandler->CR3 &= ~USART_CR3_DMAT;
+			ClearTxDmaFlags(txStream);
+		}
+	}
+
+	if (!uart_txe(workPort->UartHandler)) return;
+
+	savedPrimask = __get_PRIMASK();
+	__disable_irq();
+	if (workPort->TxBuffer.Ack) /* ACKs first; never arm DMA while ACK bytes remain */
+	{
+		uart_write_tdr(workPort->UartHandler, (uint8_t)ASCII_ACK);
+		workPort->TxBuffer.Ack--;
+		__set_PRIMASK(savedPrimask);
+		return;
+	}
+	charsWaiting = ComBufferCharsWaiting(&workPort->TxBuffer);
+	if (charsWaiting == 0)
+	{
+		__set_PRIMASK(savedPrimask);
+		return;
+	}
+	if ((charsWaiting == 1) || (txStream == 0))
+	{
+		uart_write_tdr(workPort->UartHandler, workPort->TxBuffer.buffer[workPort->TxBuffer.Tail]);
+		workPort->TxBuffer.Tail = (workPort->TxBuffer.Tail + 1u) & wrapMask;
+		workPort->NumberOfCharactersSent++;
+		__set_PRIMASK(savedPrimask);
+		return;
+	}
+	contig = workPort->TxBuffer.Buffer_Size - workPort->TxBuffer.Tail;
+	if (contig > charsWaiting) contig = charsWaiting;
+	workPort->TxDmaCount = (uint16_t)contig;
+	__set_PRIMASK(savedPrimask);
+
+	txStream->CR &= ~DMA_SxCR_EN;
+	while (txStream->CR & DMA_SxCR_EN) { ; }
+	ClearTxDmaFlags(txStream);
+	txStream->M0AR = (uint32_t)(&workPort->TxBuffer.buffer[workPort->TxBuffer.Tail]);
+	txStream->NDTR = contig;
+	txStream->CR |= DMA_SxCR_EN; /* enable DMA first, then USART DMAT (F4 misses TXE if reversed) */
+	workPort->UartHandler->CR3 |= USART_CR3_DMAT;
+}
+
 void Init_Uart(uint8_t port)
 {
 	Uart_configuration cfg;
 	DMA_Stream_TypeDef *dma;
+	DMA_Stream_TypeDef *txdma;
 	USART_TypeDef *uart;
 	COMPORT *com;
 	uint32_t n;
@@ -614,9 +724,12 @@ void Init_Uart(uint8_t port)
 	com = cfg.ComPort;
 	uart = cfg.uart;
 	dma = cfg.dma_stream;
+	txdma = cfg.tx_dma_stream;
 
 	com->UartHandler = uart;
 	com->DmaRxStream = dma;
+	com->tx_dma_stream = txdma;
+	com->TxDmaCount = 0;
 	com->HwKind = COM_HW_UART;
 
 	*cfg.gpio_aphb |= cfg.gpio_rcc;
@@ -662,6 +775,27 @@ void Init_Uart(uint8_t port)
 	dma->CR = cr;
 	dma->CR |= DMA_SxCR_EN;
 
+	if (txdma != 0)
+	{
+		txdma->CR &= ~DMA_SxCR_EN; /* keep disabled until a burst is armed */
+		for (n = 0; n < 10000u; n++)
+		{
+			if ((txdma->CR & DMA_SxCR_EN) == 0u)
+				break;
+		}
+		ClearTxDmaFlags(txdma);
+#if defined(STM32H743xx)
+		txdma->PAR = (uint32_t)&uart->TDR;
+#else
+		txdma->PAR = (uint32_t)&uart->DR;
+#endif
+		cr = DMA_SxCR_MINC | DMA_SxCR_DIR_0 | DMA_SxCR_PL_1; /* mem-to-periph, high prio */
+#if !defined(STM32H743xx)
+		cr |= ((uint32_t)cfg.dma_channel << DMA_SxCR_CHSEL_Pos);
+#endif
+		txdma->CR = cr; /* not circular, not enabled */
+	}
+
 	uart->CR1 = 0;
 #if defined(STM32H743xx)
 	uart->PRESC = 0;
@@ -676,43 +810,12 @@ void Init_Uart(uint8_t port)
 	uart->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
 }
 
-static void Uart_TryTx(COMPORT *com)
-{
-	uint32_t n;
-	USART_TypeDef *uart;
-
-	uart = com->UartHandler;
-	if (uart == 0)
-		return;
-
-	for (n = 0; n < UART_TX_MAX_PER_SLICE; n++)
-	{
-		if (!uart_txe(uart))
-			break;
-		if (com->AcksWaiting)
-		{
-			uart_write_tdr(uart, (uint8_t)ASCII_ACK);
-			com->AcksWaiting--;
-			com->NumberOfCharactersSent++;
-			continue;
-		}
-		if (com->TxBuffer.Head == com->TxBuffer.Tail)
-			break;
-		if (com->TxBuffer.buffer == 0)
-			break;
-		uart_write_tdr(uart, com->TxBuffer.buffer[com->TxBuffer.Tail]);
-		com->TxBuffer.Tail++;
-		com->TxBuffer.Tail &= (uint16_t)(com->TxBuffer.Buffer_Size - 1u);
-		com->NumberOfCharactersSent++;
-	}
-}
-
 void ComHw_TryTx(COMPORT *com)
 {
 	if (com == 0)
 		return;
 	if (com->HwKind == COM_HW_UART)
-		Uart_TryTx(com);
+		CheckForUartTx(com);
 }
 
 void PingUarts(void)

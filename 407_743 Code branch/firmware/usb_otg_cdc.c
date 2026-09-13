@@ -176,33 +176,42 @@ void UsbCdc_Service(void)
 		room = sizeof(buf);
 
 	n = 0;
-	if (com->AcksWaiting && (room > 0u))
 	{
-		buf[n++] = (uint8_t)ASCII_ACK;
-		com->AcksWaiting--;
-	}
-	if ((com->TxBuffer.buffer != 0) && (n < room))
-	{
-		for (i = n; i < room; i++)
+		uint32_t wrapMask = com->TxBuffer.Buffer_Size - 1u;
+		uint32_t savedPrimask = __get_PRIMASK();
+		__disable_irq(); /* Head/Tail/Ack share one word; RMW must not tear */
+		if (com->TxBuffer.Ack && (room > 0u)) /* ACKs first */
 		{
-			if (com->TxBuffer.Head == com->TxBuffer.Tail)
-				break;
-			buf[i] = com->TxBuffer.buffer[com->TxBuffer.Tail];
-			com->TxBuffer.Tail++;
-			com->TxBuffer.Tail &= (uint16_t)(com->TxBuffer.Buffer_Size - 1u);
-			n++;
-			com->NumberOfCharactersSent++;
+			buf[n++] = (uint8_t)ASCII_ACK;
+			com->TxBuffer.Ack--;
 		}
+		if ((com->TxBuffer.buffer != 0) && (n < room))
+		{
+			for (i = n; i < room; i++)
+			{
+				if (com->TxBuffer.Head == com->TxBuffer.Tail)
+					break;
+				buf[i] = com->TxBuffer.buffer[com->TxBuffer.Tail];
+				com->TxBuffer.Tail = (com->TxBuffer.Tail + 1u) & wrapMask;
+				n++;
+				com->NumberOfCharactersSent++;
+			}
+		}
+		__set_PRIMASK(savedPrimask);
 	}
 	if (n)
 	{
 		uint32_t wr = tud_cdc_write(buf, n);
 		if (wr < n)
 		{
+			uint32_t wrapMask = com->TxBuffer.Buffer_Size - 1u;
+			uint32_t savedPrimask = __get_PRIMASK();
+			__disable_irq(); /* Head/Tail/Ack share one word; RMW must not tear */
 			/* Put unsent bytes back so UsbTx only counts what USB accepted. */
-			com->TxBuffer.Tail = (uint16_t)((com->TxBuffer.Tail + com->TxBuffer.Buffer_Size - (n - wr))
-				& (com->TxBuffer.Buffer_Size - 1u));
+			com->TxBuffer.Tail = (com->TxBuffer.Tail + com->TxBuffer.Buffer_Size - (n - wr))
+				& wrapMask;
 			com->NumberOfCharactersSent -= (n - wr);
+			__set_PRIMASK(savedPrimask);
 		}
 	}
 	(void)tud_cdc_write_flush();

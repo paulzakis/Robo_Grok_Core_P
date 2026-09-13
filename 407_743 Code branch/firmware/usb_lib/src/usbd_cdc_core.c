@@ -792,21 +792,21 @@ static void Handle_USBAsynchXfer (void *pdev)
 	if (com->TxBuffer.buffer == 0)
 		return;
 
-	if (com->AcksWaiting)
+	if (com->TxBuffer.Ack) /* ACKs first */
 	{
 		USB_Tx_Packet[0] = (uint8_t)ASCII_ACK;
-		com->AcksWaiting--;
+		com->TxBuffer.Ack--;
 		n = 1;
 	}
 	else
 	{
+		uint32_t wrapMask = com->TxBuffer.Buffer_Size - 1u;
 		for (i = 0; i < CDC_DATA_IN_PACKET_SIZE; i++)
 		{
 			if (com->TxBuffer.Head == com->TxBuffer.Tail)
 				break;
 			USB_Tx_Packet[i] = com->TxBuffer.buffer[com->TxBuffer.Tail];
-			com->TxBuffer.Tail++;
-			com->TxBuffer.Tail &= (uint16_t)(com->TxBuffer.Buffer_Size - 1u);
+			com->TxBuffer.Tail = (com->TxBuffer.Tail + 1u) & wrapMask;
 			n++;
 			com->NumberOfCharactersSent++;
 		}

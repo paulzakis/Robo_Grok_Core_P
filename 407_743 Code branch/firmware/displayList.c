@@ -55,12 +55,10 @@ LcdVariableInfo ComUsbTable[] = {
 	{ (uint32_t)&UsbIrqCount, "UsbIrq", FUNC_INT32, COLOR_WHITE, COLOR_MAGENTA, 0 },
 	{ (uint32_t)&Com[COM_USB].NumberOfCharactersReceived, "UsbRx", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },
 	{ (uint32_t)&Com[COM_USB].NumberOfCharactersSent, "UsbTx", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
-	{ (uint32_t)&Com[COM_USB].RxBuffer.Head, "RxHead", FUNC_INT16, COLOR_WHITE, COLOR_CYAN, 0 },
-	{ (uint32_t)&Com[COM_USB].RxBuffer.Tail, "RxTail", FUNC_INT16, COLOR_WHITE, COLOR_CYAN, 0 },
-	{ (uint32_t)&Com[COM_USB].CommandBuffer.Head, "CmdHead", FUNC_INT16, COLOR_WHITE, COLOR_MAGENTA, 0 },
-	{ (uint32_t)&Com[COM_USB].CommandBuffer.Tail, "CmdTail", FUNC_INT16, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ (uint32_t)&Com[COM_USB].RxBuffer.HeadTailAck, "RxHdTl", FUNC_HEX32, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Com[COM_USB].CommandBuffer.HeadTailAck, "CmdHdTl", FUNC_HEX32, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ (uint32_t)&Com[COM_USB].TxBuffer.HeadTailAck, "TxHdTlAk", FUNC_HEX32, COLOR_WHITE, COLOR_YELLOW, 0 },
 	{ (uint32_t)&Com[COM_USB].CommandBuffer.CommandWaiting, "CmdWait", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
-	{ (uint32_t)&Com[COM_USB].AcksWaiting, "Acks", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
 	{ 0, "", FUNC_INT, 0, 0, 0 }
 };
 

@@ -423,7 +423,7 @@ void AddCharacterToAsciiArgs(COMPORT *com, uint8_t rawChar)
 			*com->GCodeArgPtr = 0;
 			com->CommentFlag = 0;
 			set_ready_for_atof(com);
-			com->AcksWaiting++;
+			ComBufferBumpAck(&com->TxBuffer);
 			return;
 		}
 		*com->GCodeArgPtr++ = (char)rawChar;
@@ -437,7 +437,7 @@ void AddCharacterToAsciiArgs(COMPORT *com, uint8_t rawChar)
 		*com->GCodeArgPtr = 0;
 		com->CommentFlag = 0;
 		set_ready_for_atof(com);
-		com->AcksWaiting++;
+		ComBufferBumpAck(&com->TxBuffer);
 		return;
 	case '0':
 	case '1':

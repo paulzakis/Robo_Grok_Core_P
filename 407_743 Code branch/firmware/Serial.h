@@ -74,6 +74,9 @@ typedef enum {
 } SERIAL_TYPE;
 
 #define UART_TX_MAX_PER_SLICE  8u
+#define COM_TX_INDEX_BITS      12
+#define COM_TX_INDEX_MASK      0x0FFFu
+#define COM_TX_ACK_MAX         16	/* client may not send more than 10 lines before waiting */
 
 #define MAX_CHARS_FOR_PARAMETER   20
 #define COMMENT_STRING_LENGTH     (256 + 3)
@@ -158,12 +161,46 @@ typedef enum {
 typedef struct {
 	uint8_t  *buffer;
 	uint32_t  Buffer_Size;
-	uint16_t  Head;
-	uint16_t  Tail;
-	uint16_t  RxLineCount;
+	union { /* one 32-bit SRAM word: Head[11:0] Tail[23:12] Ack[31:24] */
+		uint32_t HeadTailAck;
+		struct {
+			uint32_t Head : 12; /* TX index, 1K buffer uses 10 bits; RX 4K uses 12 */
+			uint32_t Tail : 12;
+			uint32_t Ack  : 8;  /* RX ACKs (0x06) still to send */
+		};
+	};
 	uint16_t  HeadRoom;
+	int       TxAckWaiting; /* command lines queued that ended in \n; wait for client 0x06 */
+	uint16_t  RxLineCount;
 	uint32_t  CommandWaiting;
 } ComBuffer;
+
+/* One 32-bit SRAM fetch. Nonzero if Head != Tail or Ack != 0. */
+static inline uint32_t ComBufferHasWork(const ComBuffer *txBuffer)
+{
+	uint32_t headTailAck = txBuffer->HeadTailAck;
+	uint32_t headXorTail = (headTailAck ^ (headTailAck >> 12)) & COM_TX_INDEX_MASK;
+	uint32_t ackWaiting = headTailAck >> 24;
+	return headXorTail | ackWaiting;
+}
+
+static inline uint32_t ComBufferCharsWaiting(const ComBuffer *txBuffer)
+{
+	uint32_t headTailAck = txBuffer->HeadTailAck;
+	uint32_t head = headTailAck & COM_TX_INDEX_MASK;
+	uint32_t tail = (headTailAck >> 12) & COM_TX_INDEX_MASK;
+	if (head >= tail) return head - tail;
+	return txBuffer->Buffer_Size - tail + head;
+}
+
+static inline void ComBufferBumpAck(ComBuffer *txBuffer)
+{
+	uint32_t savedPrimask = __get_PRIMASK();
+	__disable_irq();
+	if (txBuffer->Ack < COM_TX_ACK_MAX)
+		txBuffer->Ack++;
+	__set_PRIMASK(savedPrimask);
+}
 
 typedef struct {
 	USART_TypeDef *uart;
@@ -183,6 +220,7 @@ typedef struct {
 	uint32_t dma_rcc;
 	uint8_t dma_channel;          /* F4 CHSEL, H7 DMAMUX request ID */
 	DMA_Stream_TypeDef *dma_stream;
+	DMA_Stream_TypeDef *tx_dma_stream; /* F4 TX one-shot; 0 on H7 (polled) */
 	COMPORT *ComPort;
 	uint32_t pclk_hz;
 	volatile uint32_t *dma_ifcr;
@@ -193,12 +231,13 @@ typedef struct {
 struct COMPORT {
 	USART_TypeDef *UartHandler;
 	DMA_Stream_TypeDef *DmaRxStream;
+	DMA_Stream_TypeDef *tx_dma_stream; /* TX one-shot DMA from TxBuffer; 0 = polled */
+	uint16_t       TxDmaCount;         /* bytes in the current TX DMA; 0 if idle */
 	ComBuffer      RxBuffer;
 	ComBuffer      CommandBuffer;
 	ComBuffer      RxUrgentCommandBuffer;
 	ComBuffer      TxBuffer;
 	uint32_t       UrgentFlag;
-	uint32_t       AcksWaiting;
 	uint32_t       NumberOfCharactersSent;
 	uint32_t       NumberOfCharactersReceived;
 	ComPortType    ComType;
