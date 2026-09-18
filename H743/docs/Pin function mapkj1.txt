@@ -71,21 +71,20 @@ Silicon notes:
   Homes follow the axis (timer connector).
 
   Axis  G   Timer   Home1      Home2      Notes
-  1     X   TIM15   PD15       PD14
-  2     Y   TIM8    PD9        PD10
-  3     Z   TIM3    PB15       PE14       PD2  	PC8		PE14 TIM1_CH4 unused
-  4     A   TIM2    PB12       PB13       PE3	PC9		PB13 = LPTIM2_OUT — leave OUT off
-  5     B   TIM5    PC5        PB2
-  6     C   TIM4    PE10       PE8        leave TIM1 CH2N / CH1N off
-                                          (not PD9/PD10 — those are Y)
+  1     X   TIM5    PD15       PD14
+  2     Y   TIM8    PC8        PD2
+  3     Z   TIM3    PE3        PC9
+  4     A   TIM2    PD9        PD10
+  5     B   TIM15   PC5        PB2
+  6     C   TIM4    PD13       PD11
 										  
-       CPU1(Master 746 )                    CPU2 (Monitor 407)
+       CPU1(Master 743 )                    CPU2 (Monitor 407)
 Axis   G  Timer  STEP 	DIR  Home1  Home2   Timer step  DIR
 ----------------------------------------------------------------------------------------------
-1	   X  TIM15  PA0    PA1  PD15   PD14    TIM15  PA0  PA1
-2	   Y  TIM2   PA5    PB3  PD9    PD10    TIM2   PB12 PB13
+1	   X  TIM5   PA0    PA1  PD15   PD14    TIM5   PA0  PA1
+2	   Y  TIM8   PC6    PC7  PC8    PD2     TIM8   PC6  PC7
 3      Z  TIM3   PB4    PB5  PE3    PC9     TIM3   PB4  PB5
-4      A  TIM8   PC6    PC7  PC8    PD2     TIM8   PC6  PC7
+4      A  TIM2   PA5    PB3  PD9    PD10    TIM2   PA5  PB3
 5      B  TIM15  PE5    PE6  PC5    PB2     TIM1   PE9  PE11
 6      C  TIM4   PB6    PB7  PD13   PD11    TIM4   PB6  PB7
 

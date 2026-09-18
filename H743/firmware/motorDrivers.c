@@ -213,10 +213,11 @@ void DisableMotionTimers(void)
 	Lptim2Maj = 0;
 }
 void loadDominantTimer(void) { }
+#define AXIS1_TIM  TIM5 /* X STEP PA0 */
 #if defined(STM32H743xx)
-#define AXIS1_TIM  TIM15
+#define AXIS5_TIM  TIM15 /* B count-up only */
 #else
-#define AXIS1_TIM  TIM1 /* F407 MONITOR: TIM15 does not exist; CONTROL map unused */
+#define AXIS5_TIM  TIM1 /* control map unused on 407 */
 #endif
 
 #if MOTION_ROLE == MOTION_ROLE_MONITOR
@@ -381,25 +382,24 @@ typedef struct {
 	axisMode_t mode;
 } MotorTimerMapEntry;
 
-/* CONTROL: TIM1 master, TIM15 drives X.
-   MONITOR: 1:1 STEP->CH1 DIR->CH2. Extclk-1 on CH1, CH2 level -> CR1 DIR. */
+/* CONTROL 743: TIM1 PE11 master. X TIM5, Y TIM8, A TIM2, B TIM15 (count-up only).
+   MONITOR 407: X TIM5 PA0/PA1, B TIM1 PE9/PE11. Y/Z/A/C 1:1 STEP/DIR with 743. */
 static const MotorTimerMapEntry MotorTimerMapControl[MAX_NUMBER_OF_MOTORS] = {
-	{ AXIS1_TIM, PIN_AXIS1_STEP_PE5,  PIN_AXIS1_DIR_PE6,  PIN_AXIS1_HOME1_PD15, PIN_AXIS1_HOME2_PD14, 1, MtrDriver }, /* X TIM15 */
-	{ TIM2,      PIN_AXIS4_STEP_PA5,  PIN_AXIS4_DIR_PB3,  PIN_AXIS4_HOME1_PB12, PIN_AXIS4_HOME2_PB13, 0, MtrDriver }, /* Y on axis 4 */
-	{ TIM3,      PIN_AXIS3_STEP_PB4,  PIN_AXIS3_DIR_PB5,  PIN_AXIS3_HOME1_PB15, PIN_AXIS3_HOME2_PE14, 0, MtrDriver }, /* Z */
-	{ TIM8,      PIN_AXIS2_STEP_PC6,  PIN_AXIS2_DIR_PC7,  PIN_AXIS2_HOME1_PD9,  PIN_AXIS2_HOME2_PD10, 0, MtrDriver }, /* A on axis 2 */
-	{ TIM5,      PIN_AXIS5_STEP_PA0,  PIN_AXIS5_DIR_PA1,  PIN_AXIS5_HOME1_PC5,  PIN_AXIS5_HOME2_PB2,  0, MtrDriver }, /* B */
-	{ TIM4,      PIN_AXIS6_STEP_PB6,  PIN_AXIS6_DIR_PB7,  PIN_AXIS6_HOME1_PE10, PIN_AXIS6_HOME2_PE8,  0, MtrDriver }, /* C */
+	{ TIM5,  PIN_AXIS1_STEP_PA0, PIN_AXIS1_DIR_PA1, PIN_AXIS1_HOME1_PD15, PIN_AXIS1_HOME2_PD14, 0, MtrDriver }, /* X axis 1 */
+	{ TIM8,  PIN_AXIS2_STEP_PC6, PIN_AXIS2_DIR_PC7, PIN_AXIS2_HOME1_PC8,  PIN_AXIS2_HOME2_PD2,  0, MtrDriver }, /* Y axis 2 */
+	{ TIM3,  PIN_AXIS3_STEP_PB4, PIN_AXIS3_DIR_PB5, PIN_AXIS3_HOME1_PE3,  PIN_AXIS3_HOME2_PC9,  0, MtrDriver }, /* Z axis 3 */
+	{ TIM2,  PIN_AXIS4_STEP_PA5, PIN_AXIS4_DIR_PB3, PIN_AXIS4_HOME1_PD9,  PIN_AXIS4_HOME2_PD10, 0, MtrDriver }, /* A axis 4 */
+	{ AXIS5_TIM, PIN_AXIS5_STEP_PE5, PIN_AXIS5_DIR_PE6, PIN_AXIS5_HOME1_PC5,  PIN_AXIS5_HOME2_PB2,  1, MtrDriver }, /* B TIM15 */
+	{ TIM4,  PIN_AXIS6_STEP_PB6, PIN_AXIS6_DIR_PB7, PIN_AXIS6_HOME1_PD13, PIN_AXIS6_HOME2_PD11, 0, MtrDriver }, /* C */
 };
 
-/* 407/H743 monitor X is TIM1 PE9/PE11 (not TIM9). Y..C 1:1 with 743. */
 static const MotorTimerMapEntry MotorTimerMapMonitor[MAX_NUMBER_OF_MOTORS] = {
-	{ TIM1, PIN_MON_X_STEP,       PIN_MON_X_DIR,        PIN_AXIS1_HOME1_PD15, PIN_AXIS1_HOME2_PD14, 0, PulseCounter },
-	{ TIM2, PIN_AXIS4_STEP_PA5,   PIN_AXIS4_DIR_IN_PB3, PIN_AXIS4_HOME1_PB12, PIN_AXIS4_HOME2_PB13, 0, PulseCounter },
-	{ TIM3, PIN_AXIS3_STEP_PB4,   PIN_AXIS3_DIR_IN_PB5, PIN_AXIS3_HOME1_PB15, PIN_AXIS3_HOME2_PE14, 0, PulseCounter },
-	{ TIM8, PIN_AXIS2_STEP_PC6,   PIN_AXIS2_DIR_IN_PC7, PIN_AXIS2_HOME1_PD9,  PIN_AXIS2_HOME2_PD10, 0, PulseCounter },
-	{ TIM5, PIN_AXIS5_STEP_PA0,   PIN_AXIS5_DIR_IN_PA1, PIN_AXIS5_HOME1_PC5,  PIN_AXIS5_HOME2_PB2,  0, PulseCounter },
-	{ TIM4, PIN_AXIS6_STEP_PB6,   PIN_AXIS6_DIR_IN_PB7, PIN_AXIS6_HOME1_PE10, PIN_AXIS6_HOME2_PE8,  0, PulseCounter },
+	{ TIM5, PIN_AXIS1_STEP_PA0, PIN_AXIS1_DIR_IN_PA1, PIN_AXIS1_HOME1_PD15, PIN_AXIS1_HOME2_PD14, 0, PulseCounter }, /* X */
+	{ TIM8, PIN_AXIS2_STEP_PC6, PIN_AXIS2_DIR_IN_PC7, PIN_AXIS2_HOME1_PC8,  PIN_AXIS2_HOME2_PD2,  0, PulseCounter }, /* Y TIM8 CH1/CH2 = PC6/PC7 */
+	{ TIM3, PIN_AXIS3_STEP_PB4, PIN_AXIS3_DIR_IN_PB5, PIN_AXIS3_HOME1_PE3,  PIN_AXIS3_HOME2_PC9,  0, PulseCounter }, /* Z */
+	{ TIM2, PIN_AXIS4_STEP_PA5, PIN_AXIS4_DIR_IN_PB3, PIN_AXIS4_HOME1_PD9,  PIN_AXIS4_HOME2_PD10, 0, PulseCounter }, /* A TIM2 CH1/CH2 = PA5/PB3 */
+	{ TIM1, PIN_MON_B_STEP,     PIN_MON_B_DIR,       PIN_AXIS5_HOME1_PC5,  PIN_AXIS5_HOME2_PB2,  0, PulseCounter }, /* B */
+	{ TIM4, PIN_AXIS6_STEP_PB6, PIN_AXIS6_DIR_IN_PB7, PIN_AXIS6_HOME1_PD13, PIN_AXIS6_HOME2_PD11, 0, PulseCounter }, /* C */
 };
 
 static void BindOneMotorTimer(MotorStructure *M, const MotorTimerMapEntry *map)
@@ -1620,7 +1620,7 @@ static uint32_t lptim1_cnt(void)
 	return lptim_cnt_match(&LPTIM1->CNT);
 }
 
-/* Axis 1 (G-code X / TIM15 PE5) shadow: IN1=PD12 STEP, sign from X DIR. ENC off (DIR
+/* Axis 1 (G-code X / TIM5 PA0) shadow: IN1=PD12 STEP, sign from X DIR. ENC off (DIR
    edges were phantom counts). CKSEL off: async external clock eats the
    first ~3–5 IN1 edges to sync, so G28 then G0 X52 read 5195 not 5200.
    COUNTMODE=1 samples IN1 with the kernel clock so COUNTRST and the
@@ -1713,7 +1713,7 @@ static void init_lptim2_counter(void)
 	RCC->APB4ENR |= RCC_APB4ENR_LPTIM2EN;
 	(void)RCC->APB4ENR;
 	pinInit(PIN_LPTIM2_IN1_PB10);
-	pinInit(PIN_LPTIM2_IN2_PD11);
+	/* PD11 is C Home2 on this PCB — do not steal it as LPTIM2 IN2. */
 	LPTIM2->CR = 0;
 	LPTIM2->IER = 0;
 	LPTIM2->CFGR = LPTIM_CFGR_CKSEL; /* external clock = IN1 PB10 */
@@ -2725,7 +2725,7 @@ static float home_pop_delta(int axis)
 
 	popOffDistance = Motors[axis].HomePopOffDistanceInUnits;
 	if (popOffDistance <= 0.0f)
-		popOffDistance = 1.0f;
+		popOffDistance = 5.0f; /* M233 not set */
 	if (Motors[axis].HomingDirection == HOME_AWAY_FROM_ZERO)
 		return -popOffDistance;
 	return popOffDistance;
@@ -3873,6 +3873,7 @@ void InitializeMotorParameters(void)
 		Motors[i].AxisLabel = labels[i];
 		Motors[i].AxisType = LINEAR;
 		Motors[i].MotorInstalled = TRUE;
+		Motors[i].DriveMode = 0; /* Stepper STEP+DIR until M212 */
 		Motors[i].DIRECTION = 1;
 		Motors[i].PulsesPerUnit = 100.0f;
 		Motors[i].UnitsPerPulse = 1.0f / 100.0f;
@@ -3887,7 +3888,7 @@ void InitializeMotorParameters(void)
 		Motors[i].RatesInUPS[JOGGING] = 25.0f;
 		Motors[i].AccelerationConstant = 500.0f;
 		Motors[i].HomingDirection = HOME_TOWARD_ZERO;
-		Motors[i].HomePopOffDistanceInUnits = 1.0f;
+		Motors[i].HomePopOffDistanceInUnits = 5.0f;
 		Motors[i].HomeHysteresisInPulses = 10;
 		Motors[i].Direction.InvertDefault = NO;
 		Motors[i].HomeSense.Enabled = FALSE;

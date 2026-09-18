@@ -19,7 +19,7 @@
 #include "motorDrivers.h"
 
 /* Physical joints: axis 1 base, axis 4 shoulder (G-code Y), axis 3 elbow. */
-#define KIN_J1  M_X /* TIM15 axis 1 base */
+#define KIN_J1  M_X /* TIM5 axis 1 base */
 #define KIN_J2  M_Y /* TIM2  axis 4 shoulder */
 #define KIN_J3  M_Z /* TIM3  axis 3 elbow */
 

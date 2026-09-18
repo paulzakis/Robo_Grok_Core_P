@@ -177,6 +177,11 @@ static void apply_axis_mcode(int code)
 			break;
 		case 210: /* max axis speed, units/s (not path speed) */
 			store_rate_ups(M, AXIS_MAX, v);
+			store_rate_ups(M, HOMING, v * 0.5f); /* G28 hunt */
+			store_rate_ups(M, REHOMING, v * 0.1f); /* fine re-home */
+			break;
+		case 212: /* 0=Stepper STEP+DIR, 1=Servo PWM */
+			M->DriveMode = (v >= 0.5f) ? 1 : 0;
 			break;
 		case 213: /* 0=not installed, 1=installed */
 			M->MotorInstalled = (v >= 0.5f) ? TRUE : FALSE;
@@ -264,7 +269,7 @@ void M_Code_M211(void)
 		cart = (WorkingCommand.S >= 0.5f) ? 1 : 0;
 	CartSetMode(cart);
 }
-void M_Code_M212(void) { (void)WorkingCommand; }
+void M_Code_M212(void) { apply_axis_mcode(212); }
 void M_Code_M213(void) { apply_axis_mcode(213); }
 void M_Code_M214(void) { apply_axis_mcode(214); }
 void M_Code_M215(void) { apply_axis_mcode(215); }
@@ -347,7 +352,7 @@ void M_Code_M792(void)
 
 void M_Code_M780(void)
 {
-	/* S1 = 1 Hz >PO: on (all axes next tick). S0 = off.
+	/* S1 = >PO: on (changed axes at 1 Hz, all axes every 10 s). S0 = off.
 	   P1 = Parsing/>RX/>PA echo on. P0 = off. S and P are independent. */
 	if (WorkingCommand.Present & GCODE_PRESENT_S)
 	{

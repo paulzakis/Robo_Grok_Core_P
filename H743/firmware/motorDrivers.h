@@ -176,7 +176,7 @@ typedef struct {
 /* CH1 = STEP (or encoder A). CH2 = DIR (or encoder B).
    DRIVE:  timer outputs step/dir to a motor driver connector.
    MONITOR: same pins as inputs; jumper from a DRIVE connector to count
-            actual position (hardware up/down except Axis 1 TIM15). */
+            actual position (hardware up/down except Axis 5 B TIM15). */
 typedef enum {
 	AXIS_TIMER_DRIVE   = 0,
 	AXIS_TIMER_MONITOR = 1
@@ -211,6 +211,7 @@ typedef struct MotorStructure {
 	canMotorState_t canMotors[MAX_NUM_CAN_MOTORS_PER_AXIS];
 	boolean MotorInstalled;
 	int32_t MODE; /* MtrDriver=0, PulseCounter=1 */
+	int32_t DriveMode; /* M212: 0=Stepper STEP+DIR, 1=Servo PWM */
 	boolean SendStepViaCanbus;
 	boolean SubstituteAxisArgWithArgE;
 	int32_t POSITION;
@@ -440,7 +441,7 @@ extern DominantStruct _Dominant;
 extern jogZStruct _jogZ;
 extern joggingStruct _jogging;
 extern ABjoggingStruct _ABjogging;
-extern int LivePositionTracking; /* M780 S1: 1 Hz >PO: on last Ping port */
+extern int LivePositionTracking; /* M780 S1: >PO: on change, else 10 s */
 extern int PositionReportForceAll; /* 1 = next tick report all axes */
 
 char getAxisLabel(int axisIndex);
@@ -485,7 +486,7 @@ extern uint32_t Lptim2Maj; /* unwrapped TIM1_CH2 edges / K (major steps) */
 extern uint32_t Axis1DirPin; /* X DIR PE6, refreshed 1 kHz */
 extern uint32_t Tim2Raw;   /* TIM2->CNT hardware pulse count */
 extern uint32_t Tim2Smcr;
-extern uint32_t Pa5Pin;    /* GPIOA IDR PA5 Axis 4 Y STEP */
+extern uint32_t Pa5Pin;    /* GPIOA IDR PA5 Axis 4 A STEP */
 extern uint32_t Tim4Cnt;   /* TIM4->CNT, intra-step PWM count not pulse count */
 extern uint32_t DiagMptg;
 extern int32_t MoveTargetPos[MAX_NUMBER_OF_MOTORS];

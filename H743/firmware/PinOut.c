@@ -110,10 +110,9 @@ void pinInitAll(void)
 	pinInit(PIN_CAN_ADDR0_PE0);
 	pinInit(PIN_CAN_ADDR1_PA8);
 	pinInit(PIN_CAN_ADDR2_PE4);
-	pinInit(PIN_CAN_ADDR3_PE3);
+	/* PE3 is Z Home1 on this PCB — not CAN address bit 3. */
 	pinInit(PIN_SAFETY_IN_PE15);
-	/* Motion / home / HSS / CAN / SPI2 macros: homes pinInit'd with timers.
-	   Axis 1 X Home1/Home2 = PD15/PD14. LCD RST: 743 PA15 (JTDI as GPIO), 407 PA9. */
+	/* Homes pinInit'd with timers. X Home PD15/PD14. LCD RST: 743 PA15, 407 PA9. */
 }
 
 void pinClear(pinType pin)

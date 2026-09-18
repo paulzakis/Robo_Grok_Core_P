@@ -14,11 +14,11 @@
 #include "kinematics.h"
 
 MotorStatusStruct MotorXStatus = { (uint32_t)&Motors[M_X].POSITION, PIN_AXIS1_HOME1_PD15, PIN_AXIS1_HOME2_PD14 };
-MotorStatusStruct MotorYStatus = { (uint32_t)&Motors[M_Y].POSITION, PIN_AXIS4_HOME1_PB12, PIN_AXIS4_HOME2_PB13 };
-MotorStatusStruct MotorZStatus = { (uint32_t)&Motors[M_Z].POSITION, PIN_AXIS3_HOME1_PB15, PIN_AXIS3_HOME2_PE14 };
-MotorStatusStruct MotorAStatus = { (uint32_t)&Motors[M_A].POSITION, PIN_AXIS2_HOME1_PD9,  PIN_AXIS2_HOME2_PD10 };
+MotorStatusStruct MotorYStatus = { (uint32_t)&Motors[M_Y].POSITION, PIN_AXIS2_HOME1_PC8,  PIN_AXIS2_HOME2_PD2 };
+MotorStatusStruct MotorZStatus = { (uint32_t)&Motors[M_Z].POSITION, PIN_AXIS3_HOME1_PE3,  PIN_AXIS3_HOME2_PC9 };
+MotorStatusStruct MotorAStatus = { (uint32_t)&Motors[M_A].POSITION, PIN_AXIS4_HOME1_PD9,  PIN_AXIS4_HOME2_PD10 };
 MotorStatusStruct MotorBStatus = { (uint32_t)&Motors[M_B].POSITION, PIN_AXIS5_HOME1_PC5,  PIN_AXIS5_HOME2_PB2 };
-MotorStatusStruct MotorCStatus = { (uint32_t)&Motors[M_C].POSITION, PIN_AXIS6_HOME1_PE10, PIN_AXIS6_HOME2_PE8 };
+MotorStatusStruct MotorCStatus = { (uint32_t)&Motors[M_C].POSITION, PIN_AXIS6_HOME1_PD13, PIN_AXIS6_HOME2_PD11 };
 
 LcdVariableInfo LcdVarsTable[] = {
 	{ (uint32_t)LcdTitleString, HB_STRING, FUNC_TITLE, COLOR_WHITE, COLOR_MAGENTA, 0 },
@@ -161,7 +161,7 @@ LcdVariableInfo MotionPulseTable[] = {
 	{ (uint32_t)&Lptim2Maj, "LP2_Maj", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
 	{ (uint32_t)&Motors[M_Y].POSITION, "Y_TIM2", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
 	{ (uint32_t)&Tim2Raw, "TIM2_CNT", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
-	{ (uint32_t)&Pa5Pin, "Y_PA5", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Pa5Pin, "A_PA5", FUNC_INT32, COLOR_WHITE, COLOR_YELLOW, 0 },
 	{ (uint32_t)&Tim2Smcr, "T2SMCR", FUNC_HEX32, COLOR_WHITE, COLOR_CYAN, 0 },
 	{ (uint32_t)&Motors[M_X].MODE, "Xmode", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },
 	{ (uint32_t)&Motors[M_Y].MODE, "Ymode", FUNC_INT32, COLOR_WHITE, COLOR_CYAN, 0 },

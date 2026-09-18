@@ -68,8 +68,7 @@ void ReadMyCanAddress(void)
 		a |= 2u;
 	if (pinRead(PIN_CAN_ADDR2_PE4) != 0u)
 		a |= 4u;
-	if (pinRead(PIN_CAN_ADDR3_PE3) != 0u)
-		a |= 8u;
+	/* PE3 is Z Home1 — CAN address bit 3 is unused on this PCB. */
 	MY_CAN_ADDRESS = a;
 	FormatCanSoapBanner();
 }
@@ -109,6 +108,7 @@ void ReportLivePosition(void)
 	int ip;
 	int frac;
 	COMPORT *host;
+	static uint32_t lastPoSendMs;
 
 	if (LivePositionTracking == 0)
 		return;
@@ -116,8 +116,11 @@ void ReportLivePosition(void)
 	if ((host == 0) || (host->TxBuffer.buffer == 0))
 		return;
 
+	/* Moving axes every 1 Hz. Idle refresh all installed axes every 10 s. */
 	forceAll = PositionReportForceAll;
 	PositionReportForceAll = 0;
+	if (!forceAll && ((milliseconds - lastPoSendMs) >= 10000u))
+		forceAll = 1;
 	n = 4;
 	line[0] = '>';
 	line[1] = 'P';
@@ -168,6 +171,7 @@ void ReportLivePosition(void)
 	line[n++] = '\n';
 	line[n] = '\0';
 	(void)AddSerialStringToBuffer(&host->TxBuffer, line);
+	lastPoSendMs = milliseconds;
 }
 
 const PFUNC F1000HZ[NUM_1000HZ] =
@@ -212,7 +216,7 @@ const PFUNC F1HZ[NUM_1HZ] =
 	PingUsb, /* 1 Hz: "Test\\n" if USB is registered */
 	PingUarts, /* 1 Hz: "Test\\n" on UART1/3 (not Com[2]) */
 	PingCom2, /* 1 Hz: "L1*test\\n" on Com[2] USART2 PD5/PD6 */
-	ReportLivePosition, /* M780 S1: 1 Hz >PO: on last Ping host */
+	ReportLivePosition, /* M780 S1: >PO: on change, else 10 s */
 	Spare, /* SendChannelStatus */
 	ReadMyCanAddress, /* PE0/PA8/PE4/PE3 -> MY_CAN_ADDRESS + HeartBeatString */
 	loop_1Hz_simple_work,

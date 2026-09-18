@@ -51,6 +51,27 @@ Do not write a braced one-liner, and do not put a single action on the
 next line without braces.
 
 
+C# app test watch (all projects — from ~/.grok/rules/sop.md)
+-----------------------------------------------------------
+C# GUIs here often die in the first seconds (ctor NRE, OnResize before
+children exist, or the starter job killing the window). A compile is not a run.
+
+When you start or test a C# exe:
+1. Launch the .exe as a background command. Do not Start-Process from a
+   command that then returns.
+2. Assign a persistent monitor immediately, poll every 2 seconds:
+   ~/.grok/long-running-background-tasks/watch_csharp_app.ps1 <ProcessName>
+3. If we own the source, write %TEMP%\<ProcessName>.heartbeat about once
+   a second. Do not tell the user it is up until the watcher has seen it.
+4. Crash in the first ~15 s: read Application log 1026/1000, fix, rebuild,
+   relaunch, restart the monitor. Do not Dock layout until child controls exist.
+5. The launch wrapper may report exit 0 after ~2 s while the window still
+   lives. Trust process + heartbeat, not that wrapper.
+6. FAILED (crash): spawn a general-purpose agent for the stack and a fix,
+   then relaunch with a new watcher.
+7. DONE (clean close after ~20 s): user closed it. Do not relaunch unless asked.
+
+
 End of session
 --------------
 - Build (and flash, if this repo flashes) before calling the sitting done.
@@ -64,7 +85,8 @@ Robo_Grok_Core addenda
 ----------------------
 743 = Control (motion). 407 = Monitor (verification only, no motion feedback).
 Build and flash both: H743/firmware/build.bat then flash.bat
-  Control ST-Link SN 4. Monitor SN E1007200D0D2139393740544.
+  Identify by SWD core: H743 = Cortex-M7, F407 = Cortex-M4.
+  Both ST-Links may share USB serial; flash.bat holds one then programs the other.
 
 Don’t break unless the goal says so:
   TIM1 master PWM on PE11. Harvest LUT. 407 does not close the motion loop.
