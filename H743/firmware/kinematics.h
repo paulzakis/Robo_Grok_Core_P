@@ -27,6 +27,13 @@ extern int CartMode;     /* 0 = joint units, 1 = Cartesian mm */
 extern float CartTcpX;   /* FK tool-tip, mm */
 extern float CartTcpY;
 extern float CartTcpZ;
+extern float KinD1;      /* shoulder COR on Z, mm */
+extern float KinA2;      /* shoulder COR to elbow COR, mm */
+extern float KinA3;      /* forearm, mm */
+extern float KinTool;    /* wrist / tool, mm */
+extern float KinErect;   /* length at erect, mm */
+
+void KinSetLengthsMm(float shoulderZ, float upperArm, float forearm, float wrist, float erect);
 
 void CartSetMode(int cartesian);
 int CartInterpIsBusy(void);

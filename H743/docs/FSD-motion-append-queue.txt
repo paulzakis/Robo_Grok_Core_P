@@ -1,0 +1,34 @@
+FSD — Motion append queue (4–16)
+================================
+
+Name
+----
+Precomputed 16-slot append queue; LPTIM2 IRQ splices collinear
+moves at cruise in ~10–20 µs.
+
+Inputs
+------
+- G90 joint G0/G1 while a move is running (same vector).
+- Cartesian 0.5 mm chords of the current line.
+- ESTOP / G28 / motion_stop flush the queue.
+
+Outputs
+------
+- Slot holds pulses, DIR, slave PSC/ARR, LPTIM2 ticks, targets, unit vector.
+- ISR: snap POSITION to current targets, load next slot, re-arm LPTIM2,
+  TIM1 stays at cruise. No trapezoid.
+- Opposite DIR or dot < 0.98: do not splice; drain and decel.
+- Parser feeds G0 while busy if a slot is free.
+
+Pass
+----
+Two collinear joint G0s at cruise: no stop between them. Cartesian
+line stays at cruise across chords. ESTOP still aborts.
+
+Fail
+----
+Second G0 dropped. TIM1 paused 1 ms between chords. Homing uses the queue.
+
+Out of scope
+------------
+Corner blending. Changing G28. Host Play dwell.

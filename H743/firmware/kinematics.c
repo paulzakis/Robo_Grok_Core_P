@@ -23,9 +23,11 @@
 #include <math.h>
 #include <stdio.h>
 
-#define KIN_D1      190.0f
-#define KIN_A2      320.0f
-#define KIN_A3      230.0f
+float KinD1 = 190.0f;
+float KinA2 = 320.0f;
+float KinA3 = 230.0f;
+float KinTool = 40.0f;
+float KinErect = 780.0f;
 #define KIN_SEG_MM  0.5f
 #define DEG2RAD     0.01745329252f
 #define RAD2DEG     57.29577951f
@@ -68,8 +70,8 @@ static void fk_deg(float j1d, float j2d, float j3d, float *x, float *y, float *z
 	float j3 = j3d * DEG2RAD;
 	float radialMm;
 
-	radialMm = KIN_A2 * sinf(j2) + KIN_A3 * sinf(j2 + j3);
-	*z = KIN_A2 * cosf(j2) + KIN_A3 * cosf(j2 + j3); /* Z=0 at shoulder */
+	radialMm = KinA2 * sinf(j2) + KinA3 * sinf(j2 + j3);
+	*z = KinA2 * cosf(j2) + KinA3 * cosf(j2 + j3); /* Z=0 at shoulder */
 	*x = radialMm * sinf(j1); /* +J1 toward +X; J1=0 is +Y */
 	*y = radialMm * cosf(j1);
 }
@@ -92,20 +94,20 @@ static int ik_planar(float radialMm, float heightFromShoulderMm, float *j2d, flo
 
 	reachMmSq = radialMm * radialMm + heightFromShoulderMm * heightFromShoulderMm;
 	reachMm = sqrtf(reachMmSq);
-	if (reachMm > (KIN_A2 + KIN_A3 - 0.5f))
+	if (reachMm > (KinA2 + KinA3 - 0.5f))
 		return 0;
-	minFoldMm = (KIN_A2 > KIN_A3) ? (KIN_A2 - KIN_A3) : (KIN_A3 - KIN_A2);
+	minFoldMm = (KinA2 > KinA3) ? (KinA2 - KinA3) : (KinA3 - KinA2);
 	if (reachMm < (minFoldMm + 0.5f))
 		return 0;
-	cosElbow = (reachMmSq - KIN_A2 * KIN_A2 - KIN_A3 * KIN_A3) /
-		(2.0f * KIN_A2 * KIN_A3);
+	cosElbow = (reachMmSq - KinA2 * KinA2 - KinA3 * KinA3) /
+		(2.0f * KinA2 * KinA3);
 	if (cosElbow > 1.0f)
 		cosElbow = 1.0f;
 	if (cosElbow < -1.0f)
 		cosElbow = -1.0f;
 	j3 = acosf(cosElbow); /* +J3: elbow high, forearm points downhill */
 	alpha = atan2f(radialMm, heightFromShoulderMm);
-	beta = atan2f(KIN_A3 * sinf(j3), KIN_A2 + KIN_A3 * cosf(j3));
+	beta = atan2f(KinA3 * sinf(j3), KinA2 + KinA3 * cosf(j3));
 	*j2d = (alpha - beta) * RAD2DEG;
 	*j3d = j3 * RAD2DEG;
 	return 1;
@@ -229,6 +231,7 @@ static void fmt_mm(char *buf, uint32_t n, float v)
 static int start_joint_segment(float x, float y, float z, float ds)
 {
 	float j1, j2, j3;
+	float j1Now, j2Now, j3Now;
 	float delta[MAX_NUMBER_OF_MOTORS];
 	float D;
 	float V;
@@ -236,16 +239,17 @@ static int start_joint_segment(float x, float y, float z, float ds)
 
 	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 		delta[i] = 0.0f;
+	j1Now = AppendQueueEndUnits(KIN_J1);
+	j2Now = AppendQueueEndUnits(KIN_J2);
+	j3Now = AppendQueueEndUnits(KIN_J3);
 	if (!ik_nearest(x, y, z, &j1, &j2, &j3))
 	{
 		sendError("CART IK unreachable");
 		return 0;
 	}
-	delta[KIN_J1] = wrap_deg(j1 - joint_deg(KIN_J1));
-	delta[KIN_J2] = wrap_deg(j2 - joint_deg(KIN_J2));
-	delta[KIN_J3] = wrap_deg(j3 - joint_deg(KIN_J3));
-	if (PrepareMoveFromDeltas(delta) != PASS)
-		return -1;
+	delta[KIN_J1] = wrap_deg(j1 - j1Now);
+	delta[KIN_J2] = wrap_deg(j2 - j2Now);
+	delta[KIN_J3] = wrap_deg(j3 - j3Now);
 	D = hypot3(delta[KIN_J1], delta[KIN_J2], delta[KIN_J3]);
 	if (D < 0.0001f)
 		return -1;
@@ -254,7 +258,15 @@ static int start_joint_segment(float x, float y, float z, float ds)
 	V = D * cartFeed / ds; /* deg/s so the chord takes ds/F seconds */
 	if (V < 0.1f)
 		V = 0.1f;
-	ContinueCoordinatedMove(V); /* Start if TIM1 idle; else splice, retune TIM1 to F */
+	if (MotionIsBusy())
+	{
+		if (!AppendQueuePushFromDeltas(delta, V, 1))
+			return 0;
+		return 1;
+	}
+	if (PrepareMoveFromDeltas(delta) != PASS)
+		return -1;
+	StartCoordinatedMove(V);
 	return 1;
 }
 
@@ -351,6 +363,8 @@ static void cart_kick_next(void)
 			cartRun = 0;
 			return;
 		}
+		if (AppendQueueCount() >= 12)
+			return; /* ISR consumes; keep 12 chords precomputed */
 		remain = cartLen - cartS;
 		ds = KIN_SEG_MM;
 		if (ds > remain)
@@ -363,7 +377,7 @@ static void cart_kick_next(void)
 		if (rc == 1)
 		{
 			cartS += ds;
-			return;
+			continue; /* fill more slots */
 		}
 		if (rc == 0)
 		{
@@ -393,6 +407,8 @@ void CartAbort(void)
 
 int CartWantsHoldCruise(void)
 {
+	if (AppendQueueHoldCruise())
+		return 1;
 	if (!cartRun)
 		return 0;
 	if (cartNextValid)
@@ -422,6 +438,8 @@ int CartCommandCanPipeline(const GCodeCommand *cmd)
 
 int CartTrySplice(void)
 {
+	if (AppendIsrTrySplice())
+		return 1; /* next Cartesian chord; LPTIM2 re-armed */
 	if (!cartRun)
 		return 0;
 	cart_kick_next();
@@ -564,7 +582,24 @@ void CartBeginLinear(int useRapid)
 void CartService_1kHz(int moveIdle)
 {
 	fk_now(&CartTcpX, &CartTcpY, &CartTcpZ);
-	if (!moveIdle)
+	(void)moveIdle;
+	cart_kick_next(); /* prefill append queue while TIM1 runs */
+}
+
+static void kin_set_one(float *dst, float v)
+{
+	if (v < 1.0f)
 		return;
-	cart_kick_next();
+	if (v > 2000.0f)
+		v = 2000.0f;
+	*dst = v;
+}
+
+void KinSetLengthsMm(float shoulderZ, float upperArm, float forearm, float wrist, float erect)
+{
+	kin_set_one(&KinD1, shoulderZ);
+	kin_set_one(&KinA2, upperArm);
+	kin_set_one(&KinA3, forearm);
+	kin_set_one(&KinTool, wrist);
+	kin_set_one(&KinErect, erect);
 }

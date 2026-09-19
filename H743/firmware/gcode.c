@@ -45,12 +45,6 @@ static void execute_linear_move(int useRapid)
 	float V;
 	int i;
 
-	if (MotionIsBusy())
-	{
-		/* Next Cartesian G0/G1 is queued onto the running line; do not drop it. */
-		if (!CartCommandCanPipeline(&WorkingCommand))
-			return;
-	}
 	/* S1 this line (or M211 S1 with no S): world XYZ mm, IK to X Y Z joints.
 	   S0 this line (or M211 S0): letters are joint angles (rotary deg). */
 	{
@@ -65,6 +59,8 @@ static void execute_linear_move(int useRapid)
 			return;
 		}
 	}
+	if (CartInterpIsBusy())
+		return; /* do not mix joint G0 into a Cartesian chord queue */
 
 	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 	{
@@ -75,10 +71,12 @@ static void execute_linear_move(int useRapid)
 			continue;
 		if ((WorkingCommand.Present & axisPresentBit[i]) == 0u)
 			continue;
-		cur = (float)Motors[i].POSITION * Motors[i].UnitsPerPulse;
+		cur = AppendQueueEndUnits(i); /* live POSITION, or end of queued move */
 		target = axis_word(i);
 		if (_IncrementalMove)
-			target = cur + target;
+			target = cur + target; /* G91: delta from planned end */
+		else
+			target = target + Motors[i].HomeDestinationInUnits; /* G90: M216 after G28 */
 		/* Linear mill travel stays >= 0. Rotary joints may be negative (M216). */
 		if ((Motors[i].AxisType != ROTARY) && (target < 0.0f))
 			target = 0.0f;
@@ -119,6 +117,11 @@ static void execute_linear_move(int useRapid)
 	if (V <= 0.0f)
 		V = 100.0f;
 
+	if (MotionIsBusy())
+	{
+		AppendQueuePushFromDeltas(delta, V, 0);
+		return;
+	}
 	if (PrepareMoveFromDeltas(delta) != PASS)
 		return;
 	StartCoordinatedMove(V);
@@ -199,8 +202,9 @@ void G_Code_G21(void) { (void)WorkingCommand; }
 void G_Code_G28(void)
 {
 	/* Coarse-home canned cycle (HomeSense only). Axis letters select
-	   which axes; G28 X0 homes X. G28 S1: after ALL selected axes succeed,
-	   POSITION = M216 home angle instead of 0. Blocks via MotionIsBusy.
+	   which axes; G28 X0 homes X. Each axis that finishes: POSITION = M216
+	   (0 if unset). Later G90 joint G0/G1 add that same M216 to the word.
+	   G28 S1 is accepted and means the same. Blocks via MotionIsBusy.
 	   Home returns G0/G1 default to joint angles. */
 	CartSetMode(0);
 	HomingBeginG28();

@@ -437,7 +437,7 @@ static void Format_JointHdr(uint8_t row, void *info, uint16_t *colorTable)
 	StoreDiagLine(row, "Ax_T", "PULSE DEG/mm H1 H2");
 }
 
-/* Rotary M214: POSITION * UnitsPerPulse is degrees (G28 S1 copies M216).
+/* Rotary M214: POSITION * UnitsPerPulse is degrees (G28 copies M216).
    Linear: same math is millimetres. */
 static void Format_JointLive(uint8_t row, void *info, uint16_t *colorTable)
 {

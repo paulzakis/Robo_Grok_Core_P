@@ -192,7 +192,7 @@ static void apply_axis_mcode(int code)
 		case 215: /* 0=home toward 0, 1=home away from zero */
 			M->HomingDirection = (v >= 0.5f) ? HOME_AWAY_FROM_ZERO : HOME_TOWARD_ZERO;
 			break;
-		case 216: /* home offset: POSITION after sensor home, usually 0 */
+		case 216: /* home offset: G28 sets POSITION to this; G90 G0/G1 add it */
 			M->HomeDestinationInUnits = v;
 			M->HomeDestinationInPulses = (int32_t)(v * M->PulsesPerUnit);
 			break;
@@ -274,6 +274,35 @@ void M_Code_M213(void) { apply_axis_mcode(213); }
 void M_Code_M214(void) { apply_axis_mcode(214); }
 void M_Code_M215(void) { apply_axis_mcode(215); }
 void M_Code_M216(void) { apply_axis_mcode(216); }
+void M_Code_M665(void)
+{
+	float shoulderZ;
+	float upperArm;
+	float forearm;
+	float wrist;
+	float erect;
+	char note[96];
+
+	shoulderZ = 0.0f;
+	upperArm = 0.0f;
+	forearm = 0.0f;
+	wrist = 0.0f;
+	erect = 0.0f;
+	if (WorkingCommand.Present & GCODE_PRESENT_Z)
+		shoulderZ = WorkingCommand.Z;
+	if (WorkingCommand.Present & GCODE_PRESENT_A)
+		upperArm = WorkingCommand.A;
+	if (WorkingCommand.Present & GCODE_PRESENT_B)
+		forearm = WorkingCommand.B;
+	if (WorkingCommand.Present & GCODE_PRESENT_C)
+		wrist = WorkingCommand.C;
+	if (WorkingCommand.Present & GCODE_PRESENT_S)
+		erect = WorkingCommand.S;
+	KinSetLengthsMm(shoulderZ, upperArm, forearm, wrist, erect);
+	snprintf(note, sizeof(note), "Z%.1f A%.1f B%.1f C%.1f S%.1f",
+		KinD1, KinA2, KinA3, KinTool, KinErect);
+	sendHostMsg("KIN", note);
+}
 void M_Code_M217(void) { apply_axis_mcode(217); }
 void M_Code_M218(void) { (void)WorkingCommand; }
 void M_Code_M219(void) { (void)WorkingCommand; }
@@ -475,6 +504,7 @@ void ProcessMcode(void)
 	case 606: M_Code_M606(); break;
 	case 607: M_Code_M607(); break;
 	case 608: M_Code_M608(); break;
+	case 665: M_Code_M665(); break;
 	case 610: M_Code_M610(); break;
 	case 611: M_Code_M611(); break;
 	case 612: M_Code_M612(); break;

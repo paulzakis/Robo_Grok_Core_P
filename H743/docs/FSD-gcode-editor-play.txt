@@ -1,0 +1,33 @@
+FSD — G-code editor Play / Stop
+================================
+
+Name
+----
+Editable G-code program on Movement; Play runs it, Stop aborts it.
+
+Inputs
+------
+- Rich text box on Movement (plain G-code lines).
+- Play, Stop, ESTOP.
+
+Outputs
+------
+- Play sends non-empty, non-comment lines in order (ACK between lines).
+- Current line is highlighted.
+- Stop and ESTOP: host queue cleared, 0x08 abort, play index cleared.
+- Program saved to Documents\RoboSharpControl.gcode.
+
+Pass
+----
+Type two Cartesian G0 lines, Play: 743 runs them in order. Stop during a
+move: motion and remaining lines halt. Pose Save / double-click still work.
+
+Fail
+----
+Play still walks the pose list. Stop leaves queued G0 running. Comments
+are sent as commands.
+
+Out of scope
+------------
+A G-code interpreter on the PC. Firmware parser/queue unchanged.
+Dwell-s between pose steps (G4 in the file is the dwell).

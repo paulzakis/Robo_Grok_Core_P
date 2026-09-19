@@ -195,7 +195,7 @@ LcdVariableInfo HomeSenseTable[] = {
 };
 
 /* Page 8: same axis rows as the motor page; rotary (M214) value is degrees
-   (POSITION * M92 inverse). After G28 S1 that is the M216 home angle. */
+   (POSITION * M92 inverse). After G28 that is the M216 home angle. */
 LcdVariableInfo JointDegTable[] = {
 	{ (uint32_t)LcdTitleString, HB_STRING, FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
 	{ (uint32_t)1, "Ax_T", FUNC_JOINT_HDR, COLOR_WHITE, COLOR_YELLOW, 0 },

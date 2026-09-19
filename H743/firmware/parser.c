@@ -17,6 +17,7 @@
 #include "mcode.h"
 #include "soap.h"
 #include "kinematics.h"
+#include "motorDrivers.h"
 
 _Static_assert(offsetof(AsciiArgs, GCodeArgZ) == (25u * MAX_CHARS_FOR_PARAMETER),
 	"GCodeArgA..Z must be packed for letter index");
@@ -410,8 +411,18 @@ static int queued_cmd_needs_motion_idle(const GCodeCommand *cmd)
 	if (cmd->Present & GCODE_PRESENT_G)
 	{
 		g = (int)cmd->G;
-		if ((g == 0) || (g == 1) || (g == 4) || (g == 28) || (g == 928))
+		if ((g == 0) || (g == 1))
+		{
+			if (CartInterpIsBusy())
+				return CartCommandCanPipeline(cmd) ? 0 : 1;
+			if (AppendQueueHasRoom())
+				return 0; /* queue now; current move keeps cruise, decel on last */
 			return 1;
+		}
+		if ((g == 4) || (g == 928))
+			return 1;
+		if (g == 28)
+			return 0; /* abort leftover jog, then home */
 		return 0;
 	}
 	if (cmd->Present & GCODE_PRESENT_M)

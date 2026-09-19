@@ -2,10 +2,12 @@
 
 Two boards, two ST-Links, one `build.bat` / `flash.bat`.
 
-| Board | MCU | Role | ST-Link serial | ELF |
+| Board | MCU | Role | Identify | ELF |
 |---|---|---|---|---|
-| Control | STM32H743VGT6 | MOTION_ROLE_CONTROL | `4` | `_buildcheck/H743.elf` |
-| Monitor | STM32F407VGT6 | MOTION_ROLE_MONITOR | `E1007200D0D2139393740544` | `_buildcheck/F407.elf` |
+| Control | STM32H743VGT6 | MOTION_ROLE_CONTROL | SWD DPIDR `0x6ba02477` Cortex-M7 | `_buildcheck/H743.elf` |
+| Monitor | STM32F407VGT6 | MOTION_ROLE_MONITOR | SWD DPIDR `0x2ba01477` Cortex-M4 | `_buildcheck/F407.elf` |
+
+Both ST-Link V2 dongles currently report the same USB serial (`E1007200D0D2139393740544`), so `flash.bat` holds one adapter, reads the core, programs the other, then programs the first.
 
 Bare-metal, no HAL. Monitor counts STEP/DIR on TIM1/2/3/4/5/8 (X uses TIM1 PE9/PE11).
 
@@ -19,6 +21,9 @@ flash.bat
 ```
 
 `build.bat` makes both images. `flash.bat` programs H743 then F407.
+
+Host teach pendant: `H743/host/RoboSharpControl/RoboSharpControl.sln` (Connect to Robot743 Com).
+Compact SC01-sized copy: `H743/host/RoboSc01/RoboSc01.sln`.
 
 ## Motion (as frozen into this tree)
 

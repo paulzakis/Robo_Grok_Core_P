@@ -117,6 +117,7 @@ void M_Code_M605(void);
 void M_Code_M606(void);
 void M_Code_M607(void);
 void M_Code_M608(void);
+void M_Code_M665(void);
 void M_Code_M610(void);
 void M_Code_M611(void);
 void M_Code_M612(void);

@@ -1,0 +1,34 @@
+FSD — G28 home offset on every axis
+===================================
+
+Name
+----
+G28 home offset, then add it to later joint moves.
+
+Inputs
+------
+- M216 X..C: HomeDestination per axis (degrees on rotary joints).
+- G28 (optional axis letters; optional S1, same as default).
+- Later G90 joint G0/G1 axis words.
+
+Outputs
+-------
+- Each axis that finishes G28: POSITION = M216 (switch is that angle).
+- G90 joint target = requested word + M216 on that axis.
+- G91 is a delta from live POSITION; do not add M216 again.
+- Cartesian M211 S1 / G0 S1 is millimetres then IK; do not add M216 to XYZ mm.
+
+Pass
+----
+M216 Z-98. G28 Z succeeds. Act ~ -98°. G0 Z1 goes to -97° (1° from the
+switch), not to 1°. Same rule on X Y A (and B C if homed). G0 Z0 stays
+on the switch.
+
+Fail
+----
+G28 succeeds and a later G0 Z1 drives to machine 1°. Offset applied on
+X/Y but not Z. LINEAR clamp of a negative target to 0.
+
+Out of scope
+------------
+Changing Home1/Home2 pins, pop-off, or Cartesian millimetre frames.

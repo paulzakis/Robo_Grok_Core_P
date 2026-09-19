@@ -6,7 +6,7 @@
 |---|---|
 | `firmware/` | Live dual F407 + H743 tree (same snapshot as the freeze) |
 | `407_743 Code branch/` | **Frozen** copy of the dual-MCU work. Do not edit. Protects F407. |
-| `H743/` | **H743-only** project going forward. Build with `H743/firmware/build.bat`. |
+| `H743/` | **H743-only** project going forward. Build with `H743/firmware/build.bat`. Host GUI: `H743/host/RoboSharpControl`. |
 
 Bare-metal VisualGDB template for **STM32F407VGT6** and **STM32H743VGT6**.
 No STM32 HAL, no Standard Peripheral Library. CMSIS device headers plus

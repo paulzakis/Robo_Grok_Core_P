@@ -163,4 +163,80 @@ namespace RoboSharpControl
 			return v;
 		}
 	}
+
+	internal sealed class KinConfig
+	{
+		public float ErectLengthMm = 780.0f;
+		public float ShoulderZMm = 190.0f;
+		public float UpperArmMm = 320.0f;
+		public float ForearmMm = 230.0f;
+		public float WristMm = 40.0f;
+
+		public static readonly KinConfig Current = new KinConfig();
+
+		public static string FilePath()
+		{
+			string dir = Path.Combine(
+				Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+				"RoboSharpControl");
+			Directory.CreateDirectory(dir);
+			return Path.Combine(dir, "kin.txt");
+		}
+
+		public static void Load()
+		{
+			string path = FilePath();
+			KinConfig k = Current;
+			if (!File.Exists(path))
+			{
+				ArmKinematics.ApplyLengths(k.ErectLengthMm, k.ShoulderZMm,
+					k.UpperArmMm, k.ForearmMm, k.WristMm);
+				return;
+			}
+			string[] lines = File.ReadAllLines(path);
+			int lineIndex;
+			for (lineIndex = 0; lineIndex < lines.Length; lineIndex++)
+			{
+				string line = lines[lineIndex];
+				int eq = line.IndexOf('=');
+				if (eq <= 0)
+					continue;
+				string key = line.Substring(0, eq).Trim();
+				string val = line.Substring(eq + 1).Trim();
+				if (key == "erect")
+					k.ErectLengthMm = ParseMm(val, k.ErectLengthMm);
+				if (key == "shoulderZ")
+					k.ShoulderZMm = ParseMm(val, k.ShoulderZMm);
+				if (key == "upperArm")
+					k.UpperArmMm = ParseMm(val, k.UpperArmMm);
+				if (key == "forearm")
+					k.ForearmMm = ParseMm(val, k.ForearmMm);
+				if (key == "wrist")
+					k.WristMm = ParseMm(val, k.WristMm);
+			}
+			ArmKinematics.ApplyLengths(k.ErectLengthMm, k.ShoulderZMm,
+				k.UpperArmMm, k.ForearmMm, k.WristMm);
+		}
+
+		public static void Save()
+		{
+			KinConfig k = Current;
+			File.WriteAllText(FilePath(),
+				"erect=" + k.ErectLengthMm.ToString("0.###", CultureInfo.InvariantCulture) + "\r\n" +
+				"shoulderZ=" + k.ShoulderZMm.ToString("0.###", CultureInfo.InvariantCulture) + "\r\n" +
+				"upperArm=" + k.UpperArmMm.ToString("0.###", CultureInfo.InvariantCulture) + "\r\n" +
+				"forearm=" + k.ForearmMm.ToString("0.###", CultureInfo.InvariantCulture) + "\r\n" +
+				"wrist=" + k.WristMm.ToString("0.###", CultureInfo.InvariantCulture) + "\r\n");
+		}
+
+		private static float ParseMm(string s, float fallback)
+		{
+			float v;
+			if (!float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+				return fallback;
+			if (v < 1.0f)
+				return fallback;
+			return v;
+		}
+	}
 }

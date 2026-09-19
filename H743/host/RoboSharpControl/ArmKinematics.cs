@@ -5,10 +5,26 @@ namespace RoboSharpControl
 	/* Same numbers and frame as H743/firmware/kinematics.c */
 	internal static class ArmKinematics
 	{
-		public const float ShoulderHeightMm = 190.0f;
-		public const float UpperArmMm = 320.0f;
-		public const float ForearmMm = 230.0f;
-		public const float ToolMm = 40.0f;
+		public static float ShoulderHeightMm = 190.0f;
+		public static float UpperArmMm = 320.0f;
+		public static float ForearmMm = 230.0f;
+		public static float ToolMm = 40.0f;
+		public static float ErectLengthMm = 780.0f;
+
+		public static void ApplyLengths(float erectMm, float shoulderZMm,
+			float upperArmMm, float forearmMm, float wristMm)
+		{
+			if (erectMm > 1.0f)
+				ErectLengthMm = erectMm;
+			if (shoulderZMm > 1.0f)
+				ShoulderHeightMm = shoulderZMm;
+			if (upperArmMm > 1.0f)
+				UpperArmMm = upperArmMm;
+			if (forearmMm > 1.0f)
+				ForearmMm = forearmMm;
+			if (wristMm > 0.0f)
+				ToolMm = wristMm;
+		}
 		public const float Deg2Rad = 0.01745329252f;
 		public const float Rad2Deg = 57.29577951f;
 

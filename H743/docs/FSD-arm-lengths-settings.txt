@@ -1,0 +1,30 @@
+FSD — Arm length NUDs on Settings AXIS
+=======================================
+
+Name
+----
+Kinematics millimetre lengths, right of Home off deg.
+
+Inputs
+------
+Five NumericUpDowns (mm): length at erect; shoulder COR on Z;
+shoulder COR to elbow COR; forearm; wrist.
+Apply to 743 sends M665 Z.. A.. B.. C.. S..
+
+Outputs
+------
+- Saved in AppData RoboSharpControl\kin.txt.
+- Host FK/IK/3D use the values.
+- 743 FK/IK uses Z/A/B (shoulder Z, upper arm, forearm). C=wrist, S=erect stored.
+
+Pass
+----
+Change upper arm, Apply, Cartesian Go XYZ / Line A→B matches the new length.
+
+Fail
+----
+Boxes missing. Apply leaves 743 at 190/320/230. 3D arm ignores the boxes.
+
+Out of scope
+------------
+Changing Home1 pins. Per-axis length columns.

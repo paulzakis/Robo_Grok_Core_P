@@ -268,7 +268,7 @@ typedef struct MotorStructure {
 	float HeadOffsets[NUM_HEAD_OFFSETS];
 	boolean SearchingForHomeSensor;
 	homingDirection_t HomingDirection;
-	float HomeDestinationInUnits;
+	float HomeDestinationInUnits; /* M216: G28 POSITION and G90 joint add */
 	int32_t HomeDestinationInPulses;
 	int32_t HomeHysteresisInPulses;
 	float HomeHysteresisInUnits;
@@ -494,6 +494,16 @@ void SetTim1SyncRole(int slave);
 void AxisZeroPosition(int axis);
 void StartCoordinatedMove(float Vpath);
 void ContinueCoordinatedMove(float Vpath); /* reload deltas; hold cruise, retune TIM1 */
+#define APPEND_QUEUE_SIZE 16
+int AppendQueueCount(void);
+int AppendQueueHasRoom(void);
+void AppendQueueFlush(void);
+float AppendQueueEndUnits(int axis);
+int AppendQueuePushCurrent(float Vpath, int forceCollinear);
+int AppendQueuePushFromDeltas(const float deltaUnits[MAX_NUMBER_OF_MOTORS],
+	float Vpath, int forceCollinear);
+int AppendQueueHoldCruise(void);
+int AppendIsrTrySplice(void); /* 1 = next slot loaded, TIM1 still running */
 void MotionService_1kHz(void);
 void MonitorApplyDir(void); /* 407: CH2 DIR high=up, low=down into CR1 DIR */
 boolean MotionIsBusy(void);

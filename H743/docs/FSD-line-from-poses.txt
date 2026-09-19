@@ -1,0 +1,33 @@
+FSD — Straight line from two recorded poses
+===========================================
+
+Name
+----
+Line A→B: FK two saved poses to millimetres, append Cartesian G0 pair.
+
+Inputs
+------
+- Two poses: the two selected list rows, or the last two saved if the
+  selection is not two.
+- Feed F from the Feed slider.
+
+Outputs
+------
+- Append to the G-code editor:
+  M211 S1
+  G90
+  G0 X.. Y.. Z.. F..   (start TCP, forearm end)
+  G0 X.. Y.. Z.. F..   (end TCP)
+- Play still runs the editor. 743 interpolates 0.5 mm Cartesian steps.
+
+Pass
+----
+Save two poses, Line A→B, Play: tip tracks a straight millimetre line.
+
+Fail
+----
+Joint G0 between the poses (arc). One pose only. XYZ from draw-offset J2.
+
+Out of scope
+------------
+Wrist A interpolation. Live Record A / Record B buttons.

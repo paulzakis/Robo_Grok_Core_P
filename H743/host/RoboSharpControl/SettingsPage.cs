@@ -17,6 +17,11 @@ namespace RoboSharpControl
 		private readonly PolarityButton[] home1Box;
 		private readonly PolarityButton[] home2Box;
 		private readonly NumericUpDown[] hoffBox;
+		private NumericUpDown kinErectBox;
+		private NumericUpDown kinShoulderZBox;
+		private NumericUpDown kinUpperArmBox;
+		private NumericUpDown kinForearmBox;
+		private NumericUpDown kinWristBox;
 		private Panel axisHost;
 		private Panel speedsHost;
 		private Button axisTabButton;
@@ -64,6 +69,14 @@ namespace RoboSharpControl
 				home2Box[axisIndex].Mode = axes[axisIndex].Home2Mode;
 				hoffBox[axisIndex].Value = ClampDec((decimal)axes[axisIndex].HomeOffsetDeg, hoffBox[axisIndex]);
 			}
+			if (kinErectBox != null)
+			{
+				kinErectBox.Value = ClampDec((decimal)KinConfig.Current.ErectLengthMm, kinErectBox);
+				kinShoulderZBox.Value = ClampDec((decimal)KinConfig.Current.ShoulderZMm, kinShoulderZBox);
+				kinUpperArmBox.Value = ClampDec((decimal)KinConfig.Current.UpperArmMm, kinUpperArmBox);
+				kinForearmBox.Value = ClampDec((decimal)KinConfig.Current.ForearmMm, kinForearmBox);
+				kinWristBox.Value = ClampDec((decimal)KinConfig.Current.WristMm, kinWristBox);
+			}
 		}
 
 		public void StoreToConfig()
@@ -80,6 +93,21 @@ namespace RoboSharpControl
 				axes[axisIndex].Home1Mode = home1Box[axisIndex].Mode;
 				axes[axisIndex].Home2Mode = home2Box[axisIndex].Mode;
 				axes[axisIndex].HomeOffsetDeg = (float)hoffBox[axisIndex].Value;
+			}
+			if (kinErectBox != null)
+			{
+				KinConfig.Current.ErectLengthMm = (float)kinErectBox.Value;
+				KinConfig.Current.ShoulderZMm = (float)kinShoulderZBox.Value;
+				KinConfig.Current.UpperArmMm = (float)kinUpperArmBox.Value;
+				KinConfig.Current.ForearmMm = (float)kinForearmBox.Value;
+				KinConfig.Current.WristMm = (float)kinWristBox.Value;
+				KinConfig.Save();
+				ArmKinematics.ApplyLengths(
+					KinConfig.Current.ErectLengthMm,
+					KinConfig.Current.ShoulderZMm,
+					KinConfig.Current.UpperArmMm,
+					KinConfig.Current.ForearmMm,
+					KinConfig.Current.WristMm);
 			}
 		}
 
@@ -99,6 +127,14 @@ namespace RoboSharpControl
 				WordLine("M223", delegate(AxisConfig a) { return ScaledMax(a, 0.1f); }),
 				WordLine("M233", delegate(AxisConfig a) { return "5"; }),
 				WordLine("M216", delegate(AxisConfig a) { return a.HomeOffsetDeg.ToString("0.###", CultureInfo.InvariantCulture); }),
+				WordLine("M214", delegate(AxisConfig a) { return "1"; }),
+				string.Format(CultureInfo.InvariantCulture,
+					"M665 Z{0:0.###} A{1:0.###} B{2:0.###} C{3:0.###} S{4:0.###}",
+					KinConfig.Current.ShoulderZMm,
+					KinConfig.Current.UpperArmMm,
+					KinConfig.Current.ForearmMm,
+					KinConfig.Current.WristMm,
+					KinConfig.Current.ErectLengthMm),
 				WordLine("M203", delegate(AxisConfig a) { return a.VelocityDegPerSec.ToString("0.###", CultureInfo.InvariantCulture); }),
 				WordLine("M208", delegate(AxisConfig a) { return a.AccelDegPerSec2.ToString("0.###", CultureInfo.InvariantCulture); })
 			};
@@ -359,7 +395,30 @@ namespace RoboSharpControl
 				grid.Controls.Add(hoff, 10, row);
 			}
 
+			Panel kinCol = new Panel();
+			kinCol.Dock = DockStyle.Right;
+			kinCol.Width = 320;
+			kinCol.Padding = new Padding(8, 8, 12, 8);
+			kinCol.BackColor = Color.FromArgb(236, 240, 248);
+			Label kinHead = new Label();
+			kinHead.Text = "Arm lengths mm";
+			kinHead.Font = UiStyle.FaceBold;
+			kinHead.Dock = DockStyle.Top;
+			kinHead.Height = 36;
+			kinWristBox = KinNud(40m);
+			kinForearmBox = KinNud(230m);
+			kinUpperArmBox = KinNud(320m);
+			kinShoulderZBox = KinNud(190m);
+			kinErectBox = KinNud(780m);
+			kinCol.Controls.Add(WrapKin("Wrist", kinWristBox));
+			kinCol.Controls.Add(WrapKin("Forearm", kinForearmBox));
+			kinCol.Controls.Add(WrapKin("Shoulder COR to elbow COR", kinUpperArmBox));
+			kinCol.Controls.Add(WrapKin("Shoulder COR on Z", kinShoulderZBox));
+			kinCol.Controls.Add(WrapKin("Length at erect", kinErectBox));
+			kinCol.Controls.Add(kinHead);
+
 			axisHost.Controls.Add(grid);
+			axisHost.Controls.Add(kinCol);
 			Panel body = new Panel();
 			body.Dock = DockStyle.Fill;
 			body.Controls.Add(axisHost);
@@ -518,6 +577,35 @@ namespace RoboSharpControl
 			if (btn == null || RapidHomeClicked == null)
 				return;
 			RapidHomeClicked((char)btn.Tag);
+		}
+
+		private static Panel WrapKin(string title, NumericUpDown box)
+		{
+			Panel row = new Panel();
+			row.Dock = DockStyle.Top;
+			row.Height = 84;
+			Label lab = new Label();
+			lab.Text = title;
+			lab.Font = UiStyle.Face;
+			lab.AutoSize = false;
+			lab.Dock = DockStyle.Top;
+			lab.Height = 36;
+			box.Dock = DockStyle.Top;
+			box.Height = 40;
+			row.Controls.Add(box);
+			row.Controls.Add(lab);
+			return row;
+		}
+
+		private static NumericUpDown KinNud(decimal startMm)
+		{
+			NumericUpDown box = new BigNumericUpDown();
+			box.DecimalPlaces = 1;
+			box.Minimum = 1m;
+			box.Maximum = 2000m;
+			box.Increment = 1m;
+			box.Value = startMm;
+			return box;
 		}
 
 		private static Label Head(string text)
