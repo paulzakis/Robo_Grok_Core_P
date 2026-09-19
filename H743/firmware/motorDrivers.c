@@ -1019,6 +1019,11 @@ static int home_any_busy(void)
 	return (homeAxes != 0u);
 }
 
+boolean HomingIsBusy(void)
+{
+	return (boolean)home_any_busy();
+}
+
 boolean MotionIsBusy(void)
 {
 	return (boolean)((movePhase != MOVE_IDLE) || home_any_busy() ||

@@ -507,6 +507,7 @@ int AppendIsrTrySplice(void); /* 1 = next slot loaded, TIM1 still running */
 void MotionService_1kHz(void);
 void MonitorApplyDir(void); /* 407: CH2 DIR high=up, low=down into CR1 DIR */
 boolean MotionIsBusy(void);
+boolean HomingIsBusy(void); /* G28 sequence; parser holds later G-code */
 void MotionAbortRapidDecel(void); /* 0x08: keep pos, DECEL to vmin, then stop */
 void HomingBeginG28(void); /* G28: coarse-home canned sequence */
 void HomeTroll_1kHz(void); /* watch home sensors while a seek/pop move runs */

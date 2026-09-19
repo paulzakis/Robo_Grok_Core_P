@@ -413,6 +413,8 @@ static int queued_cmd_needs_motion_idle(const GCodeCommand *cmd)
 		g = (int)cmd->G;
 		if ((g == 0) || (g == 1))
 		{
+			if (HomingIsBusy())
+				return 1;
 			if (CartInterpIsBusy())
 				return CartCommandCanPipeline(cmd) ? 0 : 1;
 			if (AppendQueueHasRoom())
@@ -463,6 +465,8 @@ void ProcessCommandQueue(void)
 		return; /* G4: do not dequeue until the dwell expires */
 	if (GcodePauseIsBusy())
 		return; /* M0: hold queue until 0x01 TERMINATE_WAIT */
+	if (HomingIsBusy())
+		return; /* G28: keep later G-code in CommandQueue until home finishes */
 	if (CommandQueueHead == CommandQueueTail)
 		return;
 	cmd = CommandQueue[CommandQueueTail];
