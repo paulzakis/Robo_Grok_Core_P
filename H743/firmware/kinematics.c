@@ -28,9 +28,10 @@ float KinA2 = 320.0f;
 float KinA3 = 230.0f;
 float KinTool = 40.0f;
 float KinErect = 780.0f;
-#define KIN_SEG_MM  0.5f
+#define KIN_SEG_MM  1.0f /* wrist chord mm; generated on 743, not as G-code */
 #define DEG2RAD     0.01745329252f
 #define RAD2DEG     57.29577951f
+#define KIN_J2_ERECT_DEG  90.0f /* G0/POSITION J2=90 is up; FK uses 0=up */
 
 int CartMode;
 float CartTcpX;
@@ -46,6 +47,9 @@ static float cartFeed;
 static volatile int cartNextValid;
 static float cartNx1, cartNy1, cartNz1;
 static float cartNfeed;
+static uint16_t cartSegN;
+static int8_t cartPrevDirJ2;
+static int8_t cartPrevDirJ3;
 
 static float wrap_deg(float a)
 {
@@ -66,7 +70,7 @@ static float joint_deg(int ax)
 static void fk_deg(float j1d, float j2d, float j3d, float *x, float *y, float *z)
 {
 	float j1 = j1d * DEG2RAD;
-	float j2 = j2d * DEG2RAD;
+	float j2 = (j2d - KIN_J2_ERECT_DEG) * DEG2RAD;
 	float j3 = j3d * DEG2RAD;
 	float radialMm;
 
@@ -81,8 +85,10 @@ static void fk_now(float *x, float *y, float *z)
 	fk_deg(joint_deg(KIN_J1), joint_deg(KIN_J2), joint_deg(KIN_J3), x, y, z);
 }
 
-/* 2-link IK in the J1 plane. radialMm may be negative (shoulder past vertical). */
-static int ik_planar(float radialMm, float heightFromShoulderMm, float *j2d, float *j3d)
+/* 2-link IK in the J1 plane. radialMm may be negative (shoulder past vertical).
+   Plus elbow: +acos. Minus elbow: -acos. J2 is 90=erect. */
+static int ik_both_elbows(float radialMm, float heightFromShoulderMm,
+	float *j2Plus, float *j3Plus, float *j2Minus, float *j3Minus)
 {
 	float reachMmSq;
 	float reachMm;
@@ -105,12 +111,22 @@ static int ik_planar(float radialMm, float heightFromShoulderMm, float *j2d, flo
 		cosElbow = 1.0f;
 	if (cosElbow < -1.0f)
 		cosElbow = -1.0f;
-	j3 = acosf(cosElbow); /* +J3: elbow high, forearm points downhill */
+	j3 = acosf(cosElbow);
 	alpha = atan2f(radialMm, heightFromShoulderMm);
 	beta = atan2f(KinA3 * sinf(j3), KinA2 + KinA3 * cosf(j3));
-	*j2d = (alpha - beta) * RAD2DEG;
-	*j3d = j3 * RAD2DEG;
+	*j3Plus = j3 * RAD2DEG;
+	*j2Plus = (alpha - beta) * RAD2DEG + KIN_J2_ERECT_DEG;
+	*j3Minus = -(*j3Plus);
+	*j2Minus = (alpha + beta) * RAD2DEG + KIN_J2_ERECT_DEG;
 	return 1;
+}
+
+static int ik_planar(float radialMm, float heightFromShoulderMm, float *j2d, float *j3d)
+{
+	float j2m;
+	float j3m;
+
+	return ik_both_elbows(radialMm, heightFromShoulderMm, j2d, j3d, &j2m, &j3m);
 }
 
 /* Canonical world-frame IK: J1=atan2(x,y) so X=0 Y>0 is J1=0, radial >= 0. */
@@ -131,49 +147,91 @@ static int ik_deg(float x, float y, float z, float *j1d, float *j2d, float *j3d)
  * Pick the pair closest to the live joints so a folded home does not
  * command a 180° base spin on the first Cartesian chord.
  */
-static int ik_nearest(float x, float y, float z, float *j1d, float *j2d, float *j3d)
+static float ik_abs_wrap(float a)
+{
+	float e;
+
+	e = wrap_deg(a);
+	if (e < 0.0f)
+		e = -e;
+	return e;
+}
+
+static int ik_nearest_from(float x, float y, float z,
+	float j1Now, float j2Now, float j3Now,
+	float *j1d, float *j2d, float *j3d)
 {
 	float hypotXy;
-	float j1Now;
-	float j1Front;
-	float j1Back;
-	float j2Front, j3Front;
-	float j2Back, j3Back;
-	float errFront;
-	float errBack;
+	float j1Cand[4];
+	float j2Cand[4];
+	float j3Cand[4];
+	float j2p, j3p, j2m, j3m;
+	float best;
+	float err;
+	int n;
+	int i;
+	int bestI;
 
 	hypotXy = sqrtf(x * x + y * y);
-	j1Now = joint_deg(KIN_J1);
+	n = 0;
 	if (hypotXy < 0.5f)
 	{
-		*j1d = j1Now;
-		return ik_planar(0.0f, z, j2d, j3d);
-	}
-	j1Front = atan2f(x, y) * RAD2DEG;
-	j1Back = wrap_deg(j1Front + 180.0f);
-	if (!ik_planar(hypotXy, z, &j2Front, &j3Front))
-		return 0;
-	if (!ik_planar(-hypotXy, z, &j2Back, &j3Back))
-		return 0;
-	errFront = wrap_deg(j1Front - j1Now);
-	if (errFront < 0.0f)
-		errFront = -errFront;
-	errBack = wrap_deg(j1Back - j1Now);
-	if (errBack < 0.0f)
-		errBack = -errBack;
-	if (errFront <= errBack)
-	{
-		*j1d = j1Front;
-		*j2d = j2Front;
-		*j3d = j3Front;
+		if (!ik_both_elbows(0.0f, z, &j2p, &j3p, &j2m, &j3m))
+			return 0;
+		j1Cand[0] = j1Now;
+		j2Cand[0] = j2p;
+		j3Cand[0] = j3p;
+		j1Cand[1] = j1Now;
+		j2Cand[1] = j2m;
+		j3Cand[1] = j3m;
+		n = 2;
 	}
 	else
 	{
-		*j1d = j1Back;
-		*j2d = j2Back;
-		*j3d = j3Back;
+		if (!ik_both_elbows(hypotXy, z, &j2p, &j3p, &j2m, &j3m))
+			return 0;
+		j1Cand[0] = atan2f(x, y) * RAD2DEG;
+		j2Cand[0] = j2p;
+		j3Cand[0] = j3p;
+		j1Cand[1] = j1Cand[0];
+		j2Cand[1] = j2m;
+		j3Cand[1] = j3m;
+		n = 2;
+		if (ik_both_elbows(-hypotXy, z, &j2p, &j3p, &j2m, &j3m))
+		{
+			j1Cand[2] = wrap_deg(j1Cand[0] + 180.0f);
+			j2Cand[2] = j2p;
+			j3Cand[2] = j3p;
+			j1Cand[3] = j1Cand[2];
+			j2Cand[3] = j2m;
+			j3Cand[3] = j3m;
+			n = 4;
+		}
 	}
+	bestI = 0;
+	best = 1.0e9f;
+	for (i = 0; i < n; i++)
+	{
+		err = ik_abs_wrap(j1Cand[i] - j1Now)
+			+ ik_abs_wrap(j2Cand[i] - j2Now)
+			+ ik_abs_wrap(j3Cand[i] - j3Now);
+		if (err < best)
+		{
+			best = err;
+			bestI = i;
+		}
+	}
+	*j1d = j1Cand[bestI];
+	*j2d = j2Cand[bestI];
+	*j3d = j3Cand[bestI];
 	return 1;
+}
+
+static int ik_nearest(float x, float y, float z, float *j1d, float *j2d, float *j3d)
+{
+	return ik_nearest_from(x, y, z,
+		joint_deg(KIN_J1), joint_deg(KIN_J2), joint_deg(KIN_J3),
+		j1d, j2d, j3d);
 }
 
 /* 1 if live J1 is the +180° image of canonical IK (folded home, radial < 0). */
@@ -242,14 +300,17 @@ static int start_joint_segment(float x, float y, float z, float ds)
 	j1Now = AppendQueueEndUnits(KIN_J1);
 	j2Now = AppendQueueEndUnits(KIN_J2);
 	j3Now = AppendQueueEndUnits(KIN_J3);
-	if (!ik_nearest(x, y, z, &j1, &j2, &j3))
+	if (!ik_nearest_from(x, y, z, j1Now, j2Now, j3Now, &j1, &j2, &j3))
 	{
 		sendError("CART IK unreachable");
 		return 0;
 	}
-	delta[KIN_J1] = wrap_deg(j1 - j1Now);
-	delta[KIN_J2] = wrap_deg(j2 - j2Now);
-	delta[KIN_J3] = wrap_deg(j3 - j3Now);
+	j1 = AxisClampTargetUnits(KIN_J1, j1);
+	j2 = AxisClampTargetUnits(KIN_J2, j2);
+	j3 = AxisClampTargetUnits(KIN_J3, j3);
+	delta[KIN_J1] = wrap_deg(j1 - j1Now); /* base: shortest spin */
+	delta[KIN_J2] = j2 - j2Now; /* keep absolute J2/J3; wrap stole elbow */
+	delta[KIN_J3] = j3 - j3Now;
 	D = hypot3(delta[KIN_J1], delta[KIN_J2], delta[KIN_J3]);
 	if (D < 0.0001f)
 		return -1;
@@ -258,7 +319,41 @@ static int start_joint_segment(float x, float y, float z, float ds)
 	V = D * cartFeed / ds; /* deg/s so the chord takes ds/F seconds */
 	if (V < 0.1f)
 		V = 0.1f;
-	if (MotionIsBusy())
+	{
+		int8_t dirJ2;
+		int8_t dirJ3;
+		int flip;
+		char note[120];
+
+		dirJ2 = 0;
+		dirJ3 = 0;
+		if (delta[KIN_J2] > 0.0005f)
+			dirJ2 = 1;
+		else if (delta[KIN_J2] < -0.0005f)
+			dirJ2 = -1;
+		if (delta[KIN_J3] > 0.0005f)
+			dirJ3 = 1;
+		else if (delta[KIN_J3] < -0.0005f)
+			dirJ3 = -1;
+		flip = 0;
+		if ((cartSegN > 0u) && (dirJ2 != 0) && (cartPrevDirJ2 != 0)
+			&& (dirJ2 != cartPrevDirJ2))
+			flip = 1;
+		if ((cartSegN > 0u) && (dirJ3 != 0) && (cartPrevDirJ3 != 0)
+			&& (dirJ3 != cartPrevDirJ3))
+			flip = 1;
+		cartSegN++;
+		if (dirJ2 != 0)
+			cartPrevDirJ2 = dirJ2;
+		if (dirJ3 != 0)
+			cartPrevDirJ3 = dirJ3;
+		snprintf(note, sizeof(note),
+			"n=%u ds=%.2f dJ2=%.3f dJ3=%.3f V=%.1f flip=%d app=%d q=%d",
+			(unsigned)cartSegN, ds, delta[KIN_J2], delta[KIN_J3], V,
+			flip, MotionDriveIsBusy() ? 1 : 0, AppendQueueCount());
+		sendHostMsg("SEG", note);
+	}
+	if (MotionDriveIsBusy())
 	{
 		if (!AppendQueuePushFromDeltas(delta, V, 1))
 			return 0;
@@ -290,8 +385,8 @@ static int cart_start_joint_space(float x0, float y0, float z0,
 		return 0;
 	}
 	delta[KIN_J1] = wrap_deg(j1 - joint_deg(KIN_J1));
-	delta[KIN_J2] = wrap_deg(j2 - joint_deg(KIN_J2));
-	delta[KIN_J3] = wrap_deg(j3 - joint_deg(KIN_J3));
+	delta[KIN_J2] = j2 - joint_deg(KIN_J2);
+	delta[KIN_J3] = j3 - joint_deg(KIN_J3);
 	if (PrepareMoveFromDeltas(delta) != PASS)
 		return 0;
 	cartDist = hypot3(tx - x0, ty - y0, tz - z0);
@@ -391,6 +486,8 @@ static void cart_kick_next(void)
 void CartSetMode(int cartesian)
 {
 	CartMode = cartesian ? 1 : 0;
+	if (!CartMode)
+		CartAbort(); /* leftover mm chords must not swallow later joint G0 */
 	sendHostMsg("CART", CartMode ? "MODE mm" : "MODE deg");
 }
 
@@ -440,6 +537,10 @@ int CartTrySplice(void)
 {
 	if (AppendIsrTrySplice())
 		return 1; /* next Cartesian chord; LPTIM2 re-armed */
+	if (AppendStartNextAsNewMove())
+		return 1; /* joint G0 corner: replan from live to this G90 end */
+	if (AppendQueueCount() > 0)
+		return 1; /* keep remaining chords; do not motion_stop/flush */
 	if (!cartRun)
 		return 0;
 	cart_kick_next();
@@ -576,6 +677,9 @@ void CartBeginLinear(int useRapid)
 	}
 	cartS = 0.0f;
 	cartRun = 1;
+	cartSegN = 0;
+	cartPrevDirJ2 = 0;
+	cartPrevDirJ3 = 0;
 	cart_kick_next();
 }
 

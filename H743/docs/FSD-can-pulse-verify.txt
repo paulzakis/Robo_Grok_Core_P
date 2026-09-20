@@ -1,0 +1,50 @@
+FSD — CAN pulse verify (743 vs 407 timers)
+
+Name
+  After-move pulse check over CAN: 743 software POSITION vs 407 hardware timer counts.
+
+Why
+  >>Point lands. >>Line stutters then the elbow offset is wrong. 743 POSITION is
+  software. 407 PulseCounter timers count STEP/DIR on the wire. If they diverge,
+  the 743 lost pulses in software (splice/snap), not the motors.
+
+Addresses
+  743 CONTROL = CAN address 1 (software, MOTION_ROLE).
+  407 MONITOR = CAN address 2 (software, MOTION_ROLE).
+  Classic CAN 2.0, 500 kbit/s, PD0 RX / PD1 TX on both boards.
+
+Broadcast (407)
+  100 Hz, one 8-byte frame per axis.
+  ID = 0x200 + axis (X=0 … C=5).
+  Bytes 0..3: signed 32-bit timer count (MonitorReadCount), little-endian.
+  Bytes 4..7: milliseconds.
+
+743 receive
+  1 kHz poll of RX FIFO. Stores last count and age per axis.
+
+743 verify task (10 Hz)
+  While a drive move is busy: if an axis has pulses left and the 407 count
+  has not changed for 300 ms, report STALL (pulses not reaching 407).
+
+After each move (motion_stop on 743)
+  For each axis that moved this coordinated run:
+    d743 = POSITION_now - POSITION_at_start
+    d407 = count_now - count_at_start
+  Pass: |d743 - d407| <= 4 pulses (or |d743 + d407| <= 4 if DIR inverted).
+  Fail: MISS. Also print 743 POSITION and 407 count so a jumped offset is visible.
+
+Host
+  Orange/yellow >CAN: lines in the COM log.
+
+Pass
+  After >>Point P1, >CAN: Y … OK with d743 ≈ d407.
+  After >>Line, either OK (path was real) or MISS with a large d743 vs d407
+  (743 POSITION lied).
+
+Fail
+  No >CAN: after a move: bus down, wrong pins, or 407 not flashing.
+  STALL during a move: STEP not reaching 407.
+
+Out of scope
+  Fixing >>Line splice in this FSD. This only measures it.
+  DIP-switch CAN address. FD CAN. Multi-drop beyond these two nodes.

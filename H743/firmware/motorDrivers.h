@@ -449,6 +449,7 @@ float ClampToMachineLimitsInPulsesPerSec(float);
 float ClampToAxisLimitsInUPS(MotorStructure *, float);
 void UpdateAxisLimitAndRates(MotorStructure *);
 void UpdateAxisTravelLimits(MotorStructure *);
+float AxisClampTargetUnits(int axis, float target); /* M91 from home offset */
 void EnableAllMotionMotors(void);
 void DisableAllMotionMotors(void);
 void cleanupAfterAbortFinishes(void);
@@ -492,6 +493,7 @@ extern uint32_t DiagMptg;
 extern int32_t MoveTargetPos[MAX_NUMBER_OF_MOTORS];
 void SetTim1SyncRole(int slave);
 void AxisZeroPosition(int axis);
+void MotionUseJogAccel(int on); /* 1: accel/decel = half of M208 */
 void StartCoordinatedMove(float Vpath);
 void ContinueCoordinatedMove(float Vpath); /* reload deltas; hold cruise, retune TIM1 */
 #define APPEND_QUEUE_SIZE 16
@@ -504,10 +506,15 @@ int AppendQueuePushFromDeltas(const float deltaUnits[MAX_NUMBER_OF_MOTORS],
 	float Vpath, int forceCollinear);
 int AppendQueueHoldCruise(void);
 int AppendIsrTrySplice(void); /* 1 = next slot loaded, TIM1 still running */
+int AppendStartNextAsNewMove(void); /* corner: accel next queued G0, keep the rest */
+void MotionLineG0Note(int appending, int seg, float tgtJ2, float tgtJ3,
+	float dJ2, float dJ3); /* >LN: per joint G0 */
+void MotionLineReport(const char *why); /* >LN: CORNER/STOP/DROP live vs target */
 void MotionService_1kHz(void);
 void MonitorApplyDir(void); /* 407: CH2 DIR high=up, low=down into CR1 DIR */
 boolean MotionIsBusy(void);
 boolean HomingIsBusy(void); /* G28 sequence; parser holds later G-code */
+boolean MotionDriveIsBusy(void); /* TIM1/G28 only; not Cartesian cartRun */
 void MotionAbortRapidDecel(void); /* 0x08: keep pos, DECEL to vmin, then stop */
 void HomingBeginG28(void); /* G28: coarse-home canned sequence */
 void HomeTroll_1kHz(void); /* watch home sensors while a seek/pop move runs */

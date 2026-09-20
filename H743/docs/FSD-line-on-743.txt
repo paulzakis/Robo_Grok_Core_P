@@ -1,0 +1,26 @@
+FSD — >>Line millimetre chords on the 743
+
+Name
+  Host sends P1 as one joint G0, then P2 as one Cartesian G0 S1.
+  The 743 interpolates 1 mm wrist chords internally (IK + append queue).
+
+Why
+  C# 1 mm G0s were dropped in the 128-deep command queue / 16-deep append
+  FIFO. Internal cart_kick_next pre-fills 12 chords; none go over USB.
+
+Inputs
+  G90, M211 S0, G0 to P1 joints, then G0 X Y Z F S1 of P2 wrist mm.
+
+Outputs
+  >CART: START len=… from … to …
+  1 mm chords via ik_nearest_from, cruise-spliced. >CART: DONE.
+
+Pass
+  >>Line is one accel, cruise, decel. Ends on P2. No missing millimetres.
+
+Fail
+  Host still sends a G0 per millimetre. CART IK unreachable. M211 S0 during
+  the line (CartAbort).
+
+Out of scope
+  Changing arm lengths. Joint-space arc length vs wrist chord.

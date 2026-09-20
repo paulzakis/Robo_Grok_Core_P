@@ -17,6 +17,7 @@ namespace RoboSharpControl
 		private readonly PolarityButton[] home1Box;
 		private readonly PolarityButton[] home2Box;
 		private readonly NumericUpDown[] hoffBox;
+		private readonly NumericUpDown[] travelBox;
 		private NumericUpDown kinErectBox;
 		private NumericUpDown kinShoulderZBox;
 		private NumericUpDown kinUpperArmBox;
@@ -48,6 +49,7 @@ namespace RoboSharpControl
 			home1Box = new PolarityButton[axes.Length];
 			home2Box = new PolarityButton[axes.Length];
 			hoffBox = new NumericUpDown[axes.Length];
+			travelBox = new NumericUpDown[axes.Length];
 			Dock = DockStyle.Fill;
 			BackColor = Color.FromArgb(245, 247, 250);
 			Build();
@@ -68,6 +70,7 @@ namespace RoboSharpControl
 				home1Box[axisIndex].Mode = axes[axisIndex].Home1Mode;
 				home2Box[axisIndex].Mode = axes[axisIndex].Home2Mode;
 				hoffBox[axisIndex].Value = ClampDec((decimal)axes[axisIndex].HomeOffsetDeg, hoffBox[axisIndex]);
+				travelBox[axisIndex].Value = ClampDec((decimal)axes[axisIndex].TravelDeg, travelBox[axisIndex]);
 			}
 			if (kinErectBox != null)
 			{
@@ -93,6 +96,7 @@ namespace RoboSharpControl
 				axes[axisIndex].Home1Mode = home1Box[axisIndex].Mode;
 				axes[axisIndex].Home2Mode = home2Box[axisIndex].Mode;
 				axes[axisIndex].HomeOffsetDeg = (float)hoffBox[axisIndex].Value;
+				axes[axisIndex].TravelDeg = (float)travelBox[axisIndex].Value;
 			}
 			if (kinErectBox != null)
 			{
@@ -127,6 +131,7 @@ namespace RoboSharpControl
 				WordLine("M223", delegate(AxisConfig a) { return ScaledMax(a, 0.1f); }),
 				WordLine("M233", delegate(AxisConfig a) { return "5"; }),
 				WordLine("M216", delegate(AxisConfig a) { return a.HomeOffsetDeg.ToString("0.###", CultureInfo.InvariantCulture); }),
+				WordLine("M91", delegate(AxisConfig a) { return a.TravelDeg.ToString("0.###", CultureInfo.InvariantCulture); }),
 				WordLine("M214", delegate(AxisConfig a) { return "1"; }),
 				string.Format(CultureInfo.InvariantCulture,
 					"M665 Z{0:0.###} A{1:0.###} B{2:0.###} C{3:0.###} S{4:0.###}",
@@ -274,7 +279,7 @@ namespace RoboSharpControl
 
 			TableLayoutPanel grid = new TableLayoutPanel();
 			grid.Dock = DockStyle.Fill;
-			grid.ColumnCount = 11;
+			grid.ColumnCount = 12;
 			grid.RowCount = axes.Length + 2;
 			grid.Padding = new Padding(12, 8, 12, 8);
 			grid.AutoScroll = true;
@@ -290,6 +295,7 @@ namespace RoboSharpControl
 			grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90f));
 			grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72f));
 			grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130f));
+			grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120f));
 			grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 44f));
 			int axisIndex;
 			for (axisIndex = 0; axisIndex < axes.Length; axisIndex++)
@@ -307,6 +313,7 @@ namespace RoboSharpControl
 			grid.Controls.Add(Head("HOME"), 8, 0);
 			grid.Controls.Add(Head("G0 H"), 9, 0);
 			grid.Controls.Add(Head("Home off deg"), 10, 0);
+			grid.Controls.Add(Head("Rot deg"), 11, 0);
 
 			for (axisIndex = 0; axisIndex < axes.Length; axisIndex++)
 			{
@@ -382,6 +389,16 @@ namespace RoboSharpControl
 				hoff.Margin = new Padding(4, 8, 4, 8);
 				hoffBox[axisIndex] = hoff;
 
+				NumericUpDown trav = new BigNumericUpDown();
+				trav.DecimalPlaces = 1;
+				trav.Minimum = 1m;
+				trav.Maximum = 720m;
+				trav.Increment = 1m;
+				trav.Dock = DockStyle.Top;
+				trav.Height = 32;
+				trav.Margin = new Padding(4, 8, 4, 8);
+				travelBox[axisIndex] = trav;
+
 				grid.Controls.Add(name, 0, row);
 				grid.Controls.Add(drive, 1, row);
 				grid.Controls.Add(ppu, 2, row);
@@ -393,6 +410,7 @@ namespace RoboSharpControl
 				grid.Controls.Add(homeRun, 8, row);
 				grid.Controls.Add(rapidHome, 9, row);
 				grid.Controls.Add(hoff, 10, row);
+				grid.Controls.Add(trav, 11, row);
 			}
 
 			Panel kinCol = new Panel();

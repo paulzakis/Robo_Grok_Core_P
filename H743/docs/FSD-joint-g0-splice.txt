@@ -1,0 +1,3 @@
+See FSD-joint-g0-blocking.txt — that file is the splice rule (do not idle-wait).
+Idle-wait / G4 makes >>Line jerky. Leftover MovePlan makes the next G0 steal POSITION.
+Joint G0 must append and splice THIS chord's pulses. Corner = replan live→endUnits, keep queue.

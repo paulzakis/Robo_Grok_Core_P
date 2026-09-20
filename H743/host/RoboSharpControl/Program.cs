@@ -7,8 +7,14 @@ namespace RoboSharpControl
 	internal static class Program
 	{
 		[STAThread]
-		private static void Main()
+		private static void Main(string[] args)
 		{
+			if ((args != null) && (args.Length > 0)
+				&& (string.Compare(args[0], "--line-sim", StringComparison.OrdinalIgnoreCase) == 0))
+			{
+				Environment.ExitCode = LineSim.Run() ? 0 : 1;
+				return;
+			}
 			Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
 			Application.ThreadException += OnUiException;
 			AppDomain.CurrentDomain.UnhandledException += OnDomainException;

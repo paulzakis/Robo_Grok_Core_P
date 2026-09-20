@@ -1,0 +1,38 @@
+FSD — Joint G0 splice (do not regress to idle-wait)
+
+Name
+  Consecutive joint G0/G1 cruise-splice. Each chord is G90 from the planned
+  end of the previous. The move does not stop between collinear chords.
+
+Why this keeps getting broken
+  Waiting for motion idle (or inserting G4) makes >>Line follow the right
+  millimetre path but FULL-STOP jerky. Appending without loading THIS
+  chord's pulse plan makes the second G0 step on the first and lose J2/J3.
+  Both symptoms have been "fixed" by destroying the other. The rule below
+  is the only combination that is smooth AND position-true.
+
+Rule (firmware, do not revert)
+  1. While MotionIsBusy, joint G0 MUST append (parser returns 0 if
+     AppendQueueHasRoom). Do not wait for idle. Do not require G4.
+  2. AppendQueuePushFromDeltas stores G90 numbers only. It must NOT call
+     PrepareMoveFromDeltas or write MoveTargetPos while the master axis is
+     still counting this chord.
+  3. After LPTIM2 ARRM (master pulses counted), 1 kHz applies the next G0:
+     PrepareMoveFromDeltas, then cruise if collinear else a new trapezoid.
+  4. Corner (axis reverse): PrepareMoveFromDeltas(live POSITION → slot
+     endUnits), StartCoordinatedMove with startMoveKeepAppend. Do not flush.
+  5. motion_stop flushes only when the queue is empty. A failed splice with
+     appendCount>0 starts the next slot, it does not drop the line.
+  6. Single >>Point is one G0. It never needed splice. Do not use that as
+     an excuse to block the next G0.
+
+Pass
+  P1 >>Point lands. P1+P2 >>Line is one cruise (maybe one dip if J2 reverses)
+  and ends on P2 with J2/J3 offset intact. >CAN: Y/Z OK.
+
+Fail
+  Staircase stops between chords (idle-wait / G4). Or second G0 while the
+  first is pulsing and elbow offset is gone (leftover MovePlan / flush).
+
+Out of scope
+  Cartesian M211 S1. Changing IK waypoint spacing.

@@ -14,6 +14,7 @@ namespace RoboSharpControl
 		public float AccelDegPerSec2 = 500.0f; /* M208 units/s^2 */
 		public float MaxPulsePerSec = 8000.0f; /* max STEP rate; M210 = this / PPU */
 		public float HomeOffsetDeg; /* home switch vs vertical; X typically -120 */
+		public float TravelDeg = 300.0f; /* M91 degrees of rotation allowed */
 		public int DirInvert; /* M94 0=CW 1=CCW */
 		public int Home1Mode = 2; /* M93 0=act LOW 1=act HIGH 2=ignore */
 		public int Home2Mode = 2; /* M98 same */
@@ -89,6 +90,8 @@ namespace RoboSharpControl
 					axis.MaxPulsePerSec = ParseF(val, axis.MaxPulsePerSec, true);
 				if (key == "hoff")
 					axis.HomeOffsetDeg = ParseF(val, axis.HomeOffsetDeg, false);
+				if (key == "trav")
+					axis.TravelDeg = ParseF(val, axis.TravelDeg, true);
 			}
 		}
 
@@ -126,6 +129,9 @@ namespace RoboSharpControl
 				sb.Append(a.Letter);
 				sb.Append(".hoff=");
 				sb.AppendLine(a.HomeOffsetDeg.ToString("0.###", CultureInfo.InvariantCulture));
+				sb.Append(a.Letter);
+				sb.Append(".trav=");
+				sb.AppendLine(a.TravelDeg.ToString("0.###", CultureInfo.InvariantCulture));
 			}
 			File.WriteAllText(FilePath(), sb.ToString());
 		}

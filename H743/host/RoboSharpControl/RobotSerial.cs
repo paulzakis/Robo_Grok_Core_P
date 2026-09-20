@@ -148,7 +148,10 @@ namespace RoboSharpControl
 					return;
 				if (waitingAck)
 				{
-					if ((DateTime.UtcNow - ackWaitStarted).TotalMilliseconds < 1500.0)
+					/* Firmware withholds 0x06 when the command queue is full.
+					   Do not send the next line on a short timeout — that drops
+					   G0s and is what made >>Line lose J3. */
+					if ((DateTime.UtcNow - ackWaitStarted).TotalMilliseconds < 120000.0)
 						return;
 					waitingAck = false;
 				}

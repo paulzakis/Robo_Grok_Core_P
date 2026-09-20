@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include "Main.h"
 #include "usb_otg_cdc.h"
+#include "canbus.h"
 
 void Spare(void)
 {
@@ -68,8 +69,12 @@ void ReadMyCanAddress(void)
 		a |= 2u;
 	if (pinRead(PIN_CAN_ADDR2_PE4) != 0u)
 		a |= 4u;
-	/* PE3 is Z Home1 — CAN address bit 3 is unused on this PCB. */
-	MY_CAN_ADDRESS = a;
+	(void)a;
+	/* Role, not DIP: 743 CONTROL = 1, 407 MONITOR = 2. */
+	if (MotionIsMonitor())
+		MY_CAN_ADDRESS = CAN_ADDR_MONITOR;
+	else
+		MY_CAN_ADDRESS = CAN_ADDR_CONTROL;
 	FormatCanSoapBanner();
 }
 
@@ -178,7 +183,7 @@ const PFUNC F1000HZ[NUM_1000HZ] =
 {
 	Spare, /* slot 0: next slower table — never called */
 	SoapService_1kHz, /* boot soap is main-loop RX inject, not 1 kHz */
-	Spare, /* CheckCanRxMessages */
+	CanService_1kHz, /* drain CAN RX FIFO */
 	ProcessWaitingCommands, /* ReadyForAtof -> AsciiToFloat -> CommandQueue Head++ */
 	ProcessCommandQueue, /* one queued command, later G/M switch */
 	MotionService_1kHz,
@@ -190,7 +195,7 @@ const PFUNC F100HZ[NUM_100HZ] =
 {
 	Spare, /* slot 0: next slower table — never called */
 	UsbCdc_Service, /* TinyUSB + ComHw_PushRx into Com[0].RxBuffer */
-	Spare, /* ProcessCanTxMessage */
+	CanBroadcast_100Hz, /* 407: timer counts to 743 */
 	Spare, /* Set420Out_ReadCntrlFreq */
 	Spare, /* Latch420maOutPut */
 	Spare, /* ProcessCanTxMessage / amplifier_measure_frequency */
@@ -205,7 +210,7 @@ const PFUNC F10HZ[NUM_10HZ] =
 	Spare, /* CheckUserSwitches */
 	Spare, /* SendProcessProgrammingBuffer */
 	Spare, /* Tunning_Process_Troll */
-	Spare, /* AckWatchDog / SendChannelStatus */
+	CanVerify_10Hz, /* 743: 407 count frozen while pulses remain */
 	Spare, /* MegStateControl */
 	Spare, /* SendDiagnosticBuffer */
 };

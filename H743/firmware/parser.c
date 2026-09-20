@@ -357,6 +357,8 @@ static void report_executing_command(const GCodeCommand *cmd)
 		append_cmd_word(line, sizeof(line), &used, 'C', cmd->C);
 	if (cmd->Present & GCODE_PRESENT_F)
 		append_cmd_word(line, sizeof(line), &used, 'F', cmd->F);
+	if (cmd->Present & GCODE_PRESENT_Q)
+		append_cmd_word(line, sizeof(line), &used, 'Q', cmd->Q);
 	if (cmd->Present & GCODE_PRESENT_S)
 		append_cmd_word(line, sizeof(line), &used, 'S', cmd->S);
 	if (cmd->Present & GCODE_PRESENT_P)
@@ -413,13 +415,28 @@ static int queued_cmd_needs_motion_idle(const GCodeCommand *cmd)
 		g = (int)cmd->G;
 		if ((g == 0) || (g == 1))
 		{
+			int cartG0;
+
 			if (HomingIsBusy())
 				return 1;
+			cartG0 = CartMode ? 1 : 0;
+			if (cmd->Present & GCODE_PRESENT_S)
+				cartG0 = (cmd->S >= 0.5f) ? 1 : 0;
+			if (cartG0)
+			{
+				if (CartInterpIsBusy())
+					return CartCommandCanPipeline(cmd) ? 0 : 1;
+				if (MotionIsBusy())
+					return 1; /* wait for joint G0 to P1, then CART from that TCP */
+				return 0;
+			}
 			if (CartInterpIsBusy())
 				return CartCommandCanPipeline(cmd) ? 0 : 1;
-			if (AppendQueueHasRoom())
-				return 0; /* queue now; current move keeps cruise, decel on last */
-			return 1;
+			if (MotionIsBusy() && AppendQueueHasRoom())
+				return 0;
+			if (MotionIsBusy())
+				return 1;
+			return 0;
 		}
 		if ((g == 4) || (g == 928))
 			return 1;

@@ -128,6 +128,7 @@
     <ClCompile Include="gcode.c" />
     <ClCompile Include="mcode.c" />
     <ClCompile Include="motorDrivers.c" />
+    <ClCompile Include="canbus.c" />
     <ClCompile Include="usb_otg_cdc.c" />
     <ClCompile Include="usb_descriptors.c" />
     <ClCompile Include="tinyusb\src\tusb.c" />

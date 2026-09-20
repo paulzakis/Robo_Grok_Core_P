@@ -88,7 +88,11 @@ typedef enum {
 #define MAX_CHARS_FOR_PARAMETER   20
 #define COMMENT_STRING_LENGTH     (256 + 3)
 #define LAST_RX_LINE_SIZE         40
+#if defined(STM32H743xx)
+#define COMMAND_QUEUE_SIZE        128u /* 1 mm >>Line + a >>Point behind it */
+#else
 #define COMMAND_QUEUE_SIZE        64u
+#endif
 
 #define GCODE_PRESENT_A  (1u << 0)
 #define GCODE_PRESENT_B  (1u << 1)

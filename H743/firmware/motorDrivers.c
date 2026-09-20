@@ -111,6 +111,39 @@ void UpdateAxisTravelLimits(MotorStructure *M)
 	UpdateAxisLimitAndRates(M);
 }
 
+/* After G28, switch is HomeDestination (M216). Hunt is M91 (Rot deg).
+   TOWARD_ZERO hunt is -, work is [hoff, hoff+travel].
+   AWAY_FROM_ZERO hunt is +, work is [hoff-travel, hoff]. */
+float AxisClampTargetUnits(int axis, float target)
+{
+	float travel;
+	float homeOff;
+	float lo;
+	float hi;
+
+	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
+		return target;
+	travel = Motors[axis].MaximumTravelInUnits;
+	if (travel < 1.0f)
+		return target;
+	homeOff = Motors[axis].HomeDestinationInUnits;
+	if (Motors[axis].HomingDirection == HOME_AWAY_FROM_ZERO)
+	{
+		lo = homeOff - travel;
+		hi = homeOff;
+	}
+	else
+	{
+		lo = homeOff;
+		hi = homeOff + travel;
+	}
+	if (target < lo)
+		target = lo;
+	if (target > hi)
+		target = hi;
+	return target;
+}
+
 void EnableAllMotionMotors(void) { }
 void DisableAllMotionMotors(void) { }
 void cleanupAfterAbortFinishes(void) { }
@@ -951,6 +984,7 @@ typedef enum {
 static uint16_t velLutPsc[VEL_LUT_N];
 static uint32_t lutIdx;
 static movePhase_t movePhase;
+static int lineSegActive; /* 1: this coordinated run is a >>Line G0 (Q word) */
 static uint32_t tim1ClkHz;
 static uint32_t trgoTickResid;
 static uint32_t pulseTickResid[MAX_NUMBER_OF_MOTORS];
@@ -980,6 +1014,7 @@ static uint32_t lptim2StallLastMs;    /* milliseconds at last CNT change */
 
 static int homeState[MAX_NUMBER_OF_MOTORS];
 static uint32_t homeAxes;     /* G28 selected, bit cleared when that axis finishes */
+static int homeHoldGcode;     /* 1 from G28 start until last axis idle */
 static uint32_t homeDeceling;
 static uint32_t homeDecelFrom[MAX_NUMBER_OF_MOTORS];
 static uint32_t homeDecelIdx[MAX_NUMBER_OF_MOTORS];
@@ -1021,7 +1056,12 @@ static int home_any_busy(void)
 
 boolean HomingIsBusy(void)
 {
-	return (boolean)home_any_busy();
+	return (boolean)(homeHoldGcode || home_any_busy());
+}
+
+boolean MotionDriveIsBusy(void)
+{
+	return (boolean)((movePhase != MOVE_IDLE) || home_any_busy());
 }
 
 boolean MotionIsBusy(void)
@@ -1049,6 +1089,7 @@ void MotionAbortRapidDecel(void)
 		}
 	}
 	homeAxes = 0;
+	homeHoldGcode = 0;
 	homeDeceling = 0;
 	homeHysteresisOn = 0;
 	homeSawTrip = 0;
@@ -2007,7 +2048,11 @@ static void motion_stop(void)
 	coordSpliceDue = 0;
 	abortDecelActive = 0;
 	homeDeceling = 0;
+	if (lineSegActive || (AppendQueueCount() > 0))
+		MotionLineReport("STOP");
+	lineSegActive = 0;
 	AppendQueueFlush();
+	CanVerifyAfterMove();
 }
 
 static void apply_tim1_psc(uint32_t psc);
@@ -2032,12 +2077,59 @@ typedef struct {
 	uint16_t slavePsc[MAX_NUMBER_OF_MOTORS];
 	uint16_t slaveArr[MAX_NUMBER_OF_MOTORS];
 	float pathV;
+	float deltaUnits[MAX_NUMBER_OF_MOTORS]; /* THIS chord; splice must not keep leftover */
 } AppendSlot_t;
 
 static AppendSlot_t appendSlots[APPEND_QUEUE_SIZE];
+static int moveUseJogAccel;
 static volatile uint32_t appendHead;
 static volatile uint32_t appendCount;
 static uint32_t appendDecelPulses; /* pulses to decel from cruise; handed to last splice */
+static int startMoveKeepAppend; /* 1: StartCoordinatedMove must not flush the queue */
+
+static float axis_live_units(int axis)
+{
+	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
+		return 0.0f;
+	return (float)Motors[axis].POSITION * Motors[axis].UnitsPerPulse;
+}
+
+static float axis_tgt_units(int axis)
+{
+	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
+		return 0.0f;
+	return (float)MoveTargetPos[axis] * Motors[axis].UnitsPerPulse;
+}
+
+void MotionLineReport(const char *why)
+{
+	char note[140];
+
+	if (why == 0)
+		why = "?";
+	snprintf(note, sizeof(note),
+		"%s q=%d J2=%.1f/%.1f J3=%.1f/%.1f",
+		why, AppendQueueCount(),
+		axis_live_units(M_Y), axis_tgt_units(M_Y),
+		axis_live_units(M_Z), axis_tgt_units(M_Z));
+	sendHostMsg("LN", note);
+}
+
+void MotionLineG0Note(int appending, int seg, float tgtJ2, float tgtJ3,
+	float dJ2, float dJ3)
+{
+	char note[140];
+
+	if (seg <= 0)
+		return;
+	lineSegActive = 1;
+	snprintf(note, sizeof(note),
+		"%s Q%d tgt=%.1f/%.1f live=%.1f/%.1f d=%.2f/%.2f q=%d",
+		appending ? "APP" : "GO", seg, tgtJ2, tgtJ3,
+		axis_live_units(M_Y), axis_live_units(M_Z),
+		dJ2, dJ3, AppendQueueCount());
+	sendHostMsg("LN", note);
+}
 
 int AppendQueueCount(void)
 {
@@ -2120,6 +2212,7 @@ static void append_capture_slot(AppendSlot_t *slot, float Vpath, int forceCollin
 		slot->pulses[axis] = Motors[axis].PULSES_IN_MOVE;
 		slot->targetPos[axis] = startPos +
 			(int32_t)slot->dir[axis] * slot->pulses[axis];
+		slot->deltaUnits[axis] = MovePlan.deltaUnits[axis];
 		slot->endUnits[axis] = startUnits + MovePlan.deltaUnits[axis];
 		slot->unit[axis] = Motors[axis].unitVector;
 		slot->slaveTicks[axis] = Motors[axis].MasterTicksPerStep;
@@ -2178,60 +2271,77 @@ int AppendQueuePushCurrent(float Vpath, int forceCollinear)
 int AppendQueuePushFromDeltas(const float deltaUnits[MAX_NUMBER_OF_MOTORS],
 	float Vpath, int forceCollinear)
 {
-	MovePlan_t planSave;
-	int32_t pulsesSave[MAX_NUMBER_OF_MOTORS];
-	int32_t toGoSave[MAX_NUMBER_OF_MOTORS];
-	int dirSave[MAX_NUMBER_OF_MOTORS];
-	uint32_t ticksSave[MAX_NUMBER_OF_MOTORS];
-	uint32_t pscSave[MAX_NUMBER_OF_MOTORS];
-	uint32_t arrSave[MAX_NUMBER_OF_MOTORS];
-	float unitSave[MAX_NUMBER_OF_MOTORS];
-	uint16_t lutSave[VEL_LUT_N];
-	uint32_t lutIdxSave;
+	AppendSlot_t *slot;
+	const AppendSlot_t *prev;
+	uint32_t idx;
+	uint32_t last;
 	int axis;
-	int ok;
+	int dirFlip;
+	int8_t newDir;
+	int32_t pulsesSigned;
+	int32_t startPos;
+	float startUnits;
 
-	if (!AppendQueueHasRoom())
+	/* Store G90 numbers only. Do not PrepareMoveFromDeltas / MoveTargetPos
+	   until LPTIM2 has counted this chord's master pulses (ARRM). */
+	if (deltaUnits == 0)
 		return 0;
-#if defined(STM32H743xx)
-	NVIC_DisableIRQ(LPTIM2_IRQn);
-#endif
-	planSave = MovePlan;
-	lutIdxSave = lutIdx;
-	memcpy(lutSave, velLutPsc, sizeof(lutSave));
+	if (!AppendQueueHasRoom())
+	{
+		MotionLineReport("DROP");
+		return 0;
+	}
+	idx = (appendHead + appendCount) & (uint32_t)APPEND_Q_MASK;
+	slot = &appendSlots[idx];
+	memset(slot, 0, sizeof(*slot));
+	slot->pathV = (Vpath > 0.1f) ? Vpath : 0.1f;
+	prev = 0;
+	if (appendCount > 0u)
+	{
+		last = (appendHead + appendCount - 1u) & (uint32_t)APPEND_Q_MASK;
+		prev = &appendSlots[last];
+	}
+	dirFlip = 0;
 	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
 	{
-		pulsesSave[axis] = Motors[axis].PULSES_IN_MOVE;
-		toGoSave[axis] = Motors[axis].PULSES_TO_GO;
-		dirSave[axis] = Motors[axis].DIRECTION;
-		ticksSave[axis] = Motors[axis].MasterTicksPerStep;
-		pscSave[axis] = Motors[axis].TimerPSC;
-		arrSave[axis] = Motors[axis].TimerARR;
-		unitSave[axis] = Motors[axis].unitVector;
+		startUnits = AppendQueueEndUnits(axis);
+		if (prev != 0)
+			startPos = prev->targetPos[axis];
+		else if (movePhase != MOVE_IDLE)
+			startPos = MoveTargetPos[axis];
+		else
+			startPos = Motors[axis].POSITION;
+		slot->deltaUnits[axis] = deltaUnits[axis];
+		slot->endUnits[axis] = startUnits + deltaUnits[axis];
+		pulsesSigned = pulses_from_delta(deltaUnits[axis], Motors[axis].PulsesPerUnit);
+		if (pulsesSigned > 0)
+			newDir = 1;
+		else if (pulsesSigned < 0)
+			newDir = -1;
+		else
+			newDir = 0;
+		slot->dir[axis] = newDir;
+		if (pulsesSigned < 0)
+			pulsesSigned = -pulsesSigned;
+		slot->pulses[axis] = pulsesSigned;
+		slot->targetPos[axis] = startPos + (int32_t)newDir * pulsesSigned;
+		if ((pulsesSigned > 0) && (prev != 0) && (prev->pulses[axis] > 0)
+			&& (newDir != prev->dir[axis]))
+			dirFlip = 1;
+		if ((pulsesSigned > 0) && (prev == 0) && (movePhase != MOVE_IDLE)
+			&& (Motors[axis].PULSES_IN_MOVE > 0)
+			&& (newDir != (int8_t)Motors[axis].DIRECTION))
+			dirFlip = 1;
 	}
-	ok = 0;
-	if (PrepareMoveFromDeltas(deltaUnits) == PASS)
-	{
-		calculate_move_timing(Vpath, 1);
-		ok = AppendQueuePushCurrent(Vpath, forceCollinear);
-	}
-	MovePlan = planSave;
-	lutIdx = lutIdxSave;
-	memcpy(velLutPsc, lutSave, sizeof(lutSave));
-	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
-	{
-		Motors[axis].PULSES_IN_MOVE = pulsesSave[axis];
-		Motors[axis].PULSES_TO_GO = toGoSave[axis];
-		Motors[axis].DIRECTION = dirSave[axis];
-		Motors[axis].MasterTicksPerStep = ticksSave[axis];
-		Motors[axis].TimerPSC = pscSave[axis];
-		Motors[axis].TimerARR = arrSave[axis];
-		Motors[axis].unitVector = unitSave[axis];
-	}
-#if defined(STM32H743xx)
-	NVIC_EnableIRQ(LPTIM2_IRQn);
-#endif
-	return ok;
+	if (dirFlip)
+		slot->collinear = 0;
+	else if (forceCollinear)
+		slot->collinear = 1;
+	else
+		slot->collinear = 1;
+	slot->majorPulses = 0; /* filled when master of the previous chord is done */
+	appendCount++;
+	return 1;
 }
 
 #if defined(STM32H743xx)
@@ -2280,7 +2390,7 @@ int AppendIsrTrySplice(void)
 		return 0;
 	slot = &appendSlots[appendHead];
 	if (slot->collinear == 0u)
-		return 0;
+		return 0; /* corner: AppendStartNextAsNewMove replans this slot */
 	if (slot->majorPulses == 0u)
 		return 0;
 
@@ -2298,6 +2408,8 @@ int AppendIsrTrySplice(void)
 	MovePlan.ticksPerMajorPulse = slot->ticksPerMajor;
 	MovePlan.pscCruise = slot->pscCruise;
 	MovePlan.pathV = slot->pathV;
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+		MovePlan.deltaUnits[axis] = slot->deltaUnits[axis];
 	coordSlavesBusy = 0;
 	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
 	{
@@ -2370,8 +2482,114 @@ int AppendIsrTrySplice(void)
 	lptim2StallLastMs = milliseconds;
 	return 1;
 }
+
+int AppendStartNextAsNewMove(void)
+{
+	AppendSlot_t *slot;
+	int axis;
+	float V;
+	float delta[MAX_NUMBER_OF_MOTORS];
+	uint32_t k;
+	uint32_t ticks;
+	uint64_t t64;
+
+	if (appendCount == 0u)
+		return 0;
+	{
+		int cruiseFirst;
+
+		cruiseFirst = (appendSlots[appendHead].collinear != 0u) ? 1 : 0;
+		TIM1->CR1 &= (uint16_t)~TIM_CR1_CEN;
+		k = MovePlan.ticksPerMajorPulse;
+		if (k == 0u)
+			k = TIM1_TICKS_PER_MAJOR;
+		t64 = (uint64_t)lptim2_total() + (uint64_t)lptim2_majorBias * (uint64_t)k;
+		if (t64 > 0xFFFFFFFFu)
+			t64 = 0xFFFFFFFFu;
+		ticks = (uint32_t)t64;
+		if (ticks != 0u)
+			apply_lptim2_actual_positions(ticks);
+		else
+		{
+			for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+			{
+				if (Motors[axis].PULSES_IN_MOVE > 0)
+					Motors[axis].POSITION = MoveTargetPos[axis];
+			}
+		}
+		LPTIM2->IER = 0;
+		LPTIM2->CR = 0;
+		/* Cruise: do not force-idle every millimetre (that was the staircase).
+		   Corner: full stop then a new trapezoid. */
+		if (!cruiseFirst)
+		{
+			for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+			{
+				Motors[axis].PULSES_TO_GO = 0;
+				Motors[axis].PULSES_IN_MOVE = 0;
+				if ((Motors[axis].Timer.TIMx != 0) && (Motors[axis].MODE != PulseCounter))
+				{
+					axis_ch1_mode(Motors[axis].Timer.TIMx, 4u, 0);
+					Motors[axis].Timer.TIMx->CR1 &= (uint16_t)~TIM_CR1_CEN;
+				}
+			}
+			movePhase = MOVE_IDLE;
+		}
+		coordSpliceDue = 0;
+		coordMajorFinished = 1u;
+		coordSlavesBusy = 0;
+	}
+
+	/* Store-only slots have majorPulses==0 until Prepare. Do not skip them
+	   (that made every 1 mm G0 a new accel from the command queue). */
+	while (appendCount > 0u)
+	{
+		int cruise;
+
+		slot = &appendSlots[appendHead];
+		cruise = (slot->collinear != 0u) ? 1 : 0;
+		for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+			delta[axis] = slot->endUnits[axis]
+				- (float)Motors[axis].POSITION * Motors[axis].UnitsPerPulse;
+		V = slot->pathV;
+		if (V < 0.1f)
+			V = 0.1f;
+		appendHead = (appendHead + 1u) & (uint32_t)APPEND_Q_MASK;
+		appendCount--;
+		if (PrepareMoveFromDeltas(delta) != PASS)
+			continue;
+		if (cruise)
+		{
+			lutIdx = VEL_LUT_N - 1u;
+			movePhase = MOVE_CRUISE;
+			ContinueCoordinatedMove(V);
+			if (appendCount == 0u)
+				MovePlan.decelStartCount = (MovePlan.majorPulses / 4u) + 1u;
+			else
+				MovePlan.decelStartCount = 0x7fffffffu;
+			if (movePhase != MOVE_IDLE)
+				return 1;
+		}
+		else
+		{
+			startMoveKeepAppend = 1;
+			StartCoordinatedMove(V);
+			if (movePhase != MOVE_IDLE)
+			{
+				MotionLineReport("CORNER");
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
 #else
 int AppendIsrTrySplice(void)
+{
+	return 0;
+}
+
+int AppendStartNextAsNewMove(void)
 {
 	return 0;
 }
@@ -2405,8 +2623,14 @@ void LPTIM2_IRQHandler(void)
 			return;
 	}
 	coordMajorFinished = 1u;
-	if (AppendIsrTrySplice())
-		return; /* next slot precomputed; TIM1 stays at cruise */
+	/* Master pulses for THIS chord are done. Do not retarget in the ISR.
+	   1 kHz applies the next G0 (Prepare + cruise/corner) only now. */
+	if (appendCount > 0u)
+	{
+		TIM1->CR1 &= (uint16_t)~TIM_CR1_CEN;
+		coordSpliceDue = 1u;
+		return;
+	}
 	if (CartWantsHoldCruise())
 	{
 		TIM1->CR1 &= (uint16_t)~TIM_CR1_CEN;
@@ -2666,10 +2890,18 @@ static void calculate_move_timing(float Vpath, int keepLut)
 		lutIdx = VEL_LUT_N - 1u;
 	}
 	moveVCruise = Vpath;
-	moveAccel = Motors[major].AccelerationConstant;
+	if (moveUseJogAccel)
+		moveAccel = Motors[major].JogAccelerationConstant;
+	else
+		moveAccel = Motors[major].AccelerationConstant;
 	if (moveAccel <= 0.0f)
-		moveAccel = 500.0f;
+		moveAccel = moveUseJogAccel ? 250.0f : 500.0f;
 	MovePlan.pathAccel = moveAccel;
+}
+
+void MotionUseJogAccel(int on)
+{
+	moveUseJogAccel = (on != 0) ? 1 : 0;
 }
 
 void StartCoordinatedMove(float Vpath)
@@ -2680,7 +2912,14 @@ void StartCoordinatedMove(float Vpath)
 
 	if (movePhase != MOVE_IDLE)
 		return;
-	AppendQueueFlush(); /* leftover chords must not splice onto this move */
+	if (!startMoveKeepAppend)
+	{
+		CanNoteMoveStart(); /* 743 vs 407 pulse snapshot */
+		/* Do not flush queued G0s here. >>Point during >>Line must stay
+		   behind the remaining line chords (same FIFO as G-code). Abort
+		   (0x08) still flushes. */
+	}
+	startMoveKeepAppend = 0;
 	CalculateMoveTiming(Vpath);
 	if ((MovePlan.majorAxis < 0) || (MovePlan.majorPulses == 0u))
 		return;
@@ -3838,6 +4077,7 @@ void HomingBeginG28(void)
 	CartAbort();
 	if (movePhase != MOVE_IDLE)
 		motion_stop(); /* leftover spliced jog: TIM1/LPTIM2 must be idle */
+	homeHoldGcode = 1; /* parser holds later G-code until HOME DONE */
 	homeAxes = 0;
 	any = 0;
 	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
@@ -3870,7 +4110,11 @@ void HomingBeginG28(void)
 		}
 	}
 	if (homeAxes == 0u)
+	{
+		homeHoldGcode = 0;
 		return;
+	}
+	sendHostMsg("HOME", "BEGIN");
 	homeReq = homeAxes;
 	homeAxis = -1;
 	homeDeceling = 0;
@@ -4017,6 +4261,11 @@ void MotionService_1kHz(void)
 	{
 		HomeTroll_1kHz();
 		return;
+	}
+	if (homeHoldGcode && (movePhase == MOVE_IDLE))
+	{
+		homeHoldGcode = 0;
+		sendHostMsg("HOME", "DONE");
 	}
 	if (movePhase != MOVE_IDLE)
 	{
@@ -4296,6 +4545,7 @@ void InitializeMotorParameters(void)
 		Motors[i].RatesInUPS[JOG_NO_RAMP] = 5.0f;
 		Motors[i].RatesInUPS[JOGGING] = 25.0f;
 		Motors[i].AccelerationConstant = 500.0f;
+		Motors[i].JogAccelerationConstant = 250.0f;
 		Motors[i].HomingDirection = HOME_TOWARD_ZERO;
 		Motors[i].HomePopOffDistanceInUnits = 5.0f;
 		Motors[i].HomeHysteresisInPulses = 10;

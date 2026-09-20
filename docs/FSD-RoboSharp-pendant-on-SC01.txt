@@ -1,0 +1,10 @@
+Pointer
+-------
+Canonical spec lives with the firmware it changes:
+
+  Sco1_Display_Plot_Grok/docs/FSD-RoboSharp-pendant-on-SC01.txt
+
+RoboSharpControl (C# on the PC) is the behavior reference.
+H743/host/RoboSc01 C# was a mistaken PC clone of that pendant.
+The SC01 app is ESP32-S3 on the WT32-SC01 Plus (USB-JTAG), same
+hardware as SC01_SerialDisplay_Plot / Sco1_Display_Plot_Grok.

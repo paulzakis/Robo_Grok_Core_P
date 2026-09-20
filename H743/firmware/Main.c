@@ -218,6 +218,7 @@ int main(void)
 	NVIC_SetPriorityGrouping(3u);
 	pinInitAll();
 	ReadMyCanAddress();
+	CanInit();
 
 	/* Eight fast edges so a dead SysTick is still obvious: GPIO works. */
 	for (i = 0; i < 8u; i++)

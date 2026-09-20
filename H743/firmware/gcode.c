@@ -60,7 +60,11 @@ static void execute_linear_move(int useRapid)
 		}
 	}
 	if (CartInterpIsBusy())
-		return; /* do not mix joint G0 into a Cartesian chord queue */
+	{
+		CartAbort(); /* M211 S0 / joint G0: drop leftover mm interp */
+		if (CartInterpIsBusy())
+			return;
+	}
 
 	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 	{
@@ -80,7 +84,20 @@ static void execute_linear_move(int useRapid)
 		/* Linear mill travel stays >= 0. Rotary joints may be negative (M216). */
 		if ((Motors[i].AxisType != ROTARY) && (target < 0.0f))
 			target = 0.0f;
+		target = AxisClampTargetUnits(i, target);
 		delta[i] = target - cur;
+	}
+
+	{
+		int seg = 0;
+		int appending;
+		if (WorkingCommand.Present & GCODE_PRESENT_Q)
+			seg = (int)(WorkingCommand.Q + 0.5f);
+		appending = MotionIsBusy() ? 1 : 0;
+		MotionLineG0Note(appending, seg,
+			AppendQueueEndUnits(M_Y) + delta[M_Y],
+			AppendQueueEndUnits(M_Z) + delta[M_Z],
+			delta[M_Y], delta[M_Z]);
 	}
 
 	if (WorkingCommand.Present & GCODE_PRESENT_F)
@@ -117,14 +134,39 @@ static void execute_linear_move(int useRapid)
 	if (V <= 0.0f)
 		V = 100.0f;
 
-	if (MotionIsBusy())
 	{
-		AppendQueuePushFromDeltas(delta, V, 0);
+		int nJog;
+		int axis;
+		float mag;
+		nJog = 0;
+		for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+		{
+			mag = delta[axis];
+			if (mag < 0.0f)
+				mag = -mag;
+			if (mag > 0.0001f)
+				nJog++;
+		}
+		MotionUseJogAccel(nJog == 1); /* single-axis jog: half M208 accel/decel */
+	}
+
+	if (MotionIsBusy() || (AppendQueueCount() > 0))
+	{
+		/* Queue G90 numbers only. Do not StartCoordinatedMove (that
+		   flushed leftover >>Line chords and lost a >>Point issued
+		   during the line). Target/Prepare wait until master pulses
+		   of the current chord have been counted (LPTIM2 ARRM). */
+		AppendQueuePushFromDeltas(delta, V, 1);
+		MotionUseJogAccel(0);
 		return;
 	}
 	if (PrepareMoveFromDeltas(delta) != PASS)
+	{
+		MotionUseJogAccel(0);
 		return;
+	}
 	StartCoordinatedMove(V);
+	MotionUseJogAccel(0);
 }
 
 void G_Code_G0(void) { execute_linear_move(1); }

@@ -174,6 +174,7 @@ static void apply_axis_mcode(int code)
 			if (v > M208_ACCEL_MAX_UPS2)
 				v = M208_ACCEL_MAX_UPS2;
 			M->AccelerationConstant = v;
+			M->JogAccelerationConstant = v * 0.5f; /* jog accel/decel is half */
 			break;
 		case 210: /* max axis speed, units/s (not path speed) */
 			store_rate_ups(M, AXIS_MAX, v);

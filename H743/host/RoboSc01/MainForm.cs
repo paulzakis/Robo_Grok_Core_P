@@ -1,0 +1,905 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Windows.Forms;
+
+namespace RoboSc01
+{
+	internal sealed class MainForm : Form
+	{
+		private readonly RobotSerial robot = new RobotSerial();
+		private readonly ArmView3D view = new ArmView3D();
+		private readonly List<NamedPose> sequence = new List<NamedPose>();
+		private readonly string sequencePath;
+		private readonly AppSettings settings;
+		private readonly AxisConfig[] axes;
+
+		private ComboBox portBox;
+		private Button connectButton;
+		private Label identLabel;
+		private JointSlider j1;
+		private JointSlider j2;
+		private JointSlider j3;
+		private JointSlider j4;
+		private JointSlider grip;
+		private JointSlider feed;
+		private NumericUpDown cartX;
+		private NumericUpDown cartY;
+		private NumericUpDown cartZ;
+		private NumericUpDown dwellBox;
+		private RadioButton jointMode;
+		private RadioButton cartMode;
+		private ListBox poseList;
+		private RichTextBox logBox;
+		private Font logFont;
+		private ToolStripStatusLabel statusLink;
+		private ToolStripStatusLabel statusQueue;
+		private Panel teachPage;
+		private SettingsPage settingsPage;
+		private Button movementTabButton;
+		private Button settingsTabButton;
+		private Timer pumpTimer;
+		private Timer playTimer;
+		private int playIndex = -1;
+		private DateTime playSentAt;
+		private bool applyingFeedback;
+		private DateTime lastUserMove;
+		private DateTime lastJointSend;
+
+		private struct NamedPose
+		{
+			public string Name;
+			public ArmKinematics.Pose Pose;
+			public float Feed;
+
+			public override string ToString()
+			{
+				return string.Format(CultureInfo.InvariantCulture,
+					"{0}  J1 {1:0.0}  J2 {2:0.0}  J3 {3:0.0}  J4 {4:0.0}  F{5:0}",
+					Name, Pose.J1Deg, Pose.J2Deg, Pose.J3Deg, Pose.J4Deg, Feed);
+			}
+		}
+
+		public MainForm()
+		{
+			RevisionInfo.Load();
+			Text = RevisionInfo.Caption;
+			Width = 960;
+			Height = 620;
+			MinimumSize = new Size(800, 520);
+			Font = UiStyle.Face;
+			BackColor = Color.FromArgb(236, 239, 244);
+			sequencePath = Path.Combine(
+				Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+				"RoboSc01Poses.txt");
+			settings = AppSettings.Load();
+			axes = AxisConfig.Defaults();
+			AxisConfig.Load(axes);
+
+			BuildUi();
+			robot.LineReceived += OnRobotLine;
+			robot.StatusChanged += OnRobotStatus;
+			robot.PositionReceived += OnRobotPosition;
+			LoadSequence();
+			RefreshPorts();
+			UpdateViewFromSliders();
+
+			pumpTimer = new Timer();
+			pumpTimer.Interval = 80;
+			pumpTimer.Tick += OnPumpTick;
+			pumpTimer.Start();
+
+			playTimer = new Timer();
+			playTimer.Interval = 150;
+			playTimer.Tick += OnPlayTick;
+		}
+
+		protected override void OnFormClosing(FormClosingEventArgs e)
+		{
+			bool userClickedX = (e.CloseReason == CloseReason.UserClosing);
+			if (!userClickedX)
+			{
+				e.Cancel = true;
+				CloseLog.WriteClosing(e.CloseReason, false, true);
+				return;
+			}
+			CloseLog.WriteClosing(e.CloseReason, true, false);
+			base.OnFormClosing(e);
+		}
+
+		private void BuildUi()
+		{
+			Panel top = MakePanel(DockStyle.Top, 40, Color.FromArgb(28, 48, 66));
+			portBox = new ComboBox();
+			portBox.DropDownStyle = ComboBoxStyle.DropDownList;
+			portBox.Font = UiStyle.Face;
+			portBox.Width = 200;
+			portBox.Location = new Point(8, 8);
+			Button refresh = MakeButton("Refresh", 214, 6, 78);
+			refresh.Click += delegate { RefreshPorts(); };
+			connectButton = MakeButton("Connect", 296, 6, 90);
+			connectButton.Click += OnConnectClick;
+			Button ping = MakeButton("Ping", 390, 6, 60);
+			ping.Click += delegate { robot.Ping(); };
+			identLabel = new Label();
+			identLabel.ForeColor = Color.White;
+			identLabel.Font = UiStyle.Face;
+			identLabel.AutoSize = false;
+			identLabel.Location = new Point(456, 10);
+			identLabel.Size = new Size(480, 22);
+			identLabel.Text = "Disconnected — pick Robot743 Com";
+			top.Controls.Add(portBox);
+			top.Controls.Add(refresh);
+			top.Controls.Add(connectButton);
+			top.Controls.Add(ping);
+			top.Controls.Add(identLabel);
+
+			Panel left = MakePanel(DockStyle.Left, 360, Color.FromArgb(245, 247, 250));
+			left.Padding = new Padding(8);
+
+			Label man = Section("Manual joints (deg)");
+			j1 = new JointSlider("J1 Base X", -170.0f, 170.0f, 0.0f);
+			j2 = new JointSlider("J2 Shldr Y", -20.0f, 160.0f, 20.0f);
+			j3 = new JointSlider("J3 Elbow Z", 0.0f, 150.0f, 50.0f);
+			j4 = new JointSlider("J4 Wrist A", -120.0f, 120.0f, 0.0f);
+			grip = new JointSlider("Gripper", 0.0f, 90.0f, 0.0f);
+			feed = new JointSlider("Feed F", 5.0f, 200.0f, 40.0f);
+			HookSlider(j1);
+			HookSlider(j2);
+			HookSlider(j3);
+			HookSlider(j4);
+			grip.ValueChanging += UpdateViewFromSliders;
+			grip.ValueCommitted += UpdateViewFromSliders;
+
+			Panel modeRow = new Panel();
+			modeRow.Height = 28;
+			modeRow.Dock = DockStyle.Top;
+			jointMode = new RadioButton();
+			jointMode.Text = "Joint  M211 S0";
+			jointMode.Checked = true;
+			jointMode.Location = new Point(10, 8);
+			jointMode.AutoSize = true;
+			cartMode = new RadioButton();
+			cartMode.Text = "Cartesian mm  M211 S1";
+			cartMode.Location = new Point(150, 4);
+			cartMode.AutoSize = true;
+			jointMode.CheckedChanged += OnModeChanged;
+			modeRow.Controls.Add(jointMode);
+			modeRow.Controls.Add(cartMode);
+
+			Panel xyz = new Panel();
+			xyz.Height = 32;
+			xyz.Dock = DockStyle.Top;
+			cartX = MakeXyz(xyz, "X", 6);
+			cartY = MakeXyz(xyz, "Y", 96);
+			cartZ = MakeXyz(xyz, "Z", 186);
+			Button goCart = MakeButton("Go XYZ", 276, 4, 72);
+			goCart.Click += OnGoXyz;
+			xyz.Controls.Add(goCart);
+
+			Panel buttons = new Panel();
+			buttons.Height = 96;
+			buttons.Dock = DockStyle.Top;
+			Button g28 = MakeButton("G28", 6, 4, 64);
+			g28.Click += OnHome;
+			Button save = MakeButton("Save", 74, 4, 64);
+			save.Click += OnSavePose;
+			Button del = MakeButton("Del", 142, 4, 52);
+			del.Click += OnDeletePose;
+			Button play = MakeButton("Play", 6, 34, 64);
+			play.Click += OnPlay;
+			Button stop = MakeButton("Stop", 74, 34, 64);
+			stop.Click += OnStopPlay;
+			Button pause = MakeButton("M0", 142, 34, 52);
+			pause.Click += delegate { robot.EnqueueLine("M0"); };
+			Button resume = MakeButton("0x01", 198, 34, 60);
+			resume.Click += delegate { robot.Resume(); };
+			Button abort = MakeButton("ESTOP", 6, 64, 80);
+			abort.BackColor = Color.FromArgb(176, 52, 42);
+			abort.ForeColor = Color.White;
+			abort.FlatStyle = FlatStyle.Flat;
+			abort.Click += OnEstop;
+			Label dwellLab = new Label();
+			dwellLab.Text = "Dwell s";
+			dwellLab.Font = UiStyle.Face;
+			dwellLab.Location = new Point(92, 68);
+			dwellLab.AutoSize = true;
+			dwellBox = new BigNumericUpDown();
+			dwellBox.DecimalPlaces = 1;
+			dwellBox.Minimum = 0.2m;
+			dwellBox.Maximum = 30m;
+			dwellBox.Increment = 0.1m;
+			dwellBox.Value = (decimal)settings.PlayDwellSec;
+			dwellBox.Width = 64;
+			dwellBox.Location = new Point(158, 64);
+			buttons.Controls.Add(g28);
+			buttons.Controls.Add(save);
+			buttons.Controls.Add(del);
+			buttons.Controls.Add(play);
+			buttons.Controls.Add(stop);
+			buttons.Controls.Add(pause);
+			buttons.Controls.Add(resume);
+			buttons.Controls.Add(abort);
+			buttons.Controls.Add(dwellLab);
+			buttons.Controls.Add(dwellBox);
+
+			poseList = new ListBox();
+			poseList.Dock = DockStyle.Fill;
+			poseList.Font = UiStyle.Face;
+			poseList.IntegralHeight = false;
+			poseList.DoubleClick += delegate { ApplySelectedPose(true); };
+
+			left.Controls.Add(poseList);
+			left.Controls.Add(buttons);
+			left.Controls.Add(xyz);
+			left.Controls.Add(modeRow);
+			left.Controls.Add(feed);
+			left.Controls.Add(grip);
+			left.Controls.Add(j4);
+			left.Controls.Add(j3);
+			left.Controls.Add(j2);
+			left.Controls.Add(j1);
+			left.Controls.Add(man);
+
+			Panel bottom = MakePanel(DockStyle.Bottom, 120, Color.FromArgb(18, 22, 28));
+			logFont = UiStyle.Mono;
+			logBox = new RichTextBox();
+			logBox.ReadOnly = true;
+			logBox.DetectUrls = false;
+			logBox.WordWrap = false;
+			logBox.HideSelection = false;
+			logBox.ScrollBars = RichTextBoxScrollBars.Vertical;
+			logBox.Dock = DockStyle.Fill;
+			logBox.BorderStyle = BorderStyle.None;
+			logBox.BackColor = Color.FromArgb(18, 22, 28);
+			logBox.ForeColor = Color.White;
+			logBox.Font = logFont;
+			bottom.Controls.Add(logBox);
+
+			StatusStrip strip = new StatusStrip();
+			strip.Font = UiStyle.Face;
+			statusLink = new ToolStripStatusLabel("Link down");
+			statusQueue = new ToolStripStatusLabel("Q 0");
+			strip.Items.Add(statusLink);
+			strip.Items.Add(new ToolStripStatusLabel("|"));
+			strip.Items.Add(statusQueue);
+			strip.Items.Add(new ToolStripStatusLabel(RevisionInfo.Caption));
+
+			view.Dock = DockStyle.Fill;
+			view.MinimumSize = new Size(180, 160);
+			teachPage = new Panel();
+			teachPage.Dock = DockStyle.Fill;
+			teachPage.Controls.Add(view);
+			teachPage.Controls.Add(left);
+
+			settingsPage = new SettingsPage(axes);
+			settingsPage.Dock = DockStyle.Fill;
+			settingsPage.Visible = false;
+			settingsPage.ApplyClicked += SendAxisSettings;
+
+			Panel tabBar = MakePanel(DockStyle.Top, 36, Color.FromArgb(40, 52, 66));
+			movementTabButton = MakePopupTab("Movement", 6, true);
+			settingsTabButton = MakePopupTab("Settings", 154, false);
+			movementTabButton.Click += delegate { ShowMovementPage(); };
+			settingsTabButton.Click += delegate { ShowSettingsPage(); };
+			tabBar.Controls.Add(movementTabButton);
+			tabBar.Controls.Add(settingsTabButton);
+
+			Panel pages = new Panel();
+			pages.Dock = DockStyle.Fill;
+			pages.Controls.Add(teachPage);
+			pages.Controls.Add(settingsPage);
+
+			Controls.Add(pages);
+			Controls.Add(tabBar);
+			Controls.Add(bottom);
+			Controls.Add(top);
+			Controls.Add(strip);
+			UiStyle.ApplyNudsIn(this);
+			ShowMovementPage();
+		}
+
+		private Button MakePopupTab(string text, int x, bool selected)
+		{
+			Button b = new Button();
+			b.Text = text;
+			b.Location = new Point(x, 4);
+			b.Size = new Size(140, 28);
+			b.Font = UiStyle.FaceBold;
+			b.FlatStyle = FlatStyle.Popup;
+			b.UseVisualStyleBackColor = false;
+			StylePopupTab(b, selected);
+			return b;
+		}
+
+		private static void StylePopupTab(Button b, bool selected)
+		{
+			if (selected)
+			{
+				b.BackColor = Color.FromArgb(236, 240, 248);
+				b.ForeColor = Color.FromArgb(16, 28, 40);
+				b.FlatStyle = FlatStyle.Standard;
+			}
+			else
+			{
+				b.BackColor = Color.FromArgb(72, 92, 114);
+				b.ForeColor = Color.FromArgb(230, 236, 242);
+				b.FlatStyle = FlatStyle.Popup;
+			}
+		}
+
+		private void ShowMovementPage()
+		{
+			settingsPage.StoreToConfig();
+			AxisConfig.Save(axes);
+			settingsPage.Visible = false;
+			teachPage.Visible = true;
+			teachPage.BringToFront();
+			view.Invalidate();
+			StylePopupTab(movementTabButton, true);
+			StylePopupTab(settingsTabButton, false);
+			statusQueue.Text = "Movement";
+		}
+
+		private void ShowSettingsPage()
+		{
+			settingsPage.LoadFromConfig();
+			teachPage.Visible = false;
+			settingsPage.Visible = true;
+			settingsPage.BringToFront();
+			StylePopupTab(movementTabButton, false);
+			StylePopupTab(settingsTabButton, true);
+			statusQueue.Text = "Settings";
+		}
+
+		private void SendAxisSettings()
+		{
+			string[] lines = settingsPage.BuildMcodes();
+			int lineIndex;
+			for (lineIndex = 0; lineIndex < lines.Length; lineIndex++)
+				robot.EnqueueLine(lines[lineIndex]);
+			AxisConfig.Save(axes);
+		}
+
+		private static Panel MakePanel(DockStyle dock, int size, Color color)
+		{
+			Panel p = new Panel();
+			p.Dock = dock;
+			p.BackColor = color;
+			if ((dock == DockStyle.Top) || (dock == DockStyle.Bottom))
+				p.Height = size;
+			else
+				p.Width = size;
+			return p;
+		}
+
+		private static Label Section(string text)
+		{
+			Label l = new Label();
+			l.Text = text;
+			l.Dock = DockStyle.Top;
+			l.Height = 24;
+			l.TextAlign = ContentAlignment.BottomLeft;
+			l.Padding = new Padding(8, 0, 0, 0);
+			l.Height = 22;
+			l.Font = UiStyle.FaceBold;
+			return l;
+		}
+
+		private static Button MakeButton(string text, int x, int y, int w)
+		{
+			Button b = new Button();
+			b.Text = text;
+			b.Location = new Point(x, y);
+			b.Width = w;
+			b.Height = 26;
+			b.Font = UiStyle.Face;
+			b.FlatStyle = FlatStyle.System;
+			return b;
+		}
+
+		private static NumericUpDown MakeXyz(Control parent, string title, int x)
+		{
+			Label l = new Label();
+			l.Text = title;
+			l.Font = UiStyle.FaceBold;
+			l.Location = new Point(x, 10);
+			l.AutoSize = true;
+			NumericUpDown n = new BigNumericUpDown();
+			n.DecimalPlaces = 1;
+			n.Minimum = -600;
+			n.Maximum = 600;
+			n.Increment = 1;
+			n.Width = 64;
+			n.Location = new Point(x + 22, 2);
+			parent.Controls.Add(l);
+			parent.Controls.Add(n);
+			return n;
+		}
+
+		private void HookSlider(JointSlider slider)
+		{
+			slider.ValueChanging += delegate
+			{
+				lastUserMove = DateTime.UtcNow;
+				UpdateViewFromSliders();
+				MaybeSendJoints(false);
+			};
+			slider.ValueCommitted += delegate
+			{
+				lastUserMove = DateTime.UtcNow;
+				UpdateViewFromSliders();
+				MaybeSendJoints(true);
+			};
+		}
+
+		private void RefreshPorts()
+		{
+			string keepName = null;
+			PortChoice keep = portBox.SelectedItem as PortChoice;
+			if (keep != null)
+				keepName = keep.PortName;
+			if (string.IsNullOrEmpty(keepName))
+				keepName = settings.LastPort;
+
+			portBox.Items.Clear();
+			List<PortChoice> ports = PortChoice.List();
+			int i;
+			int pick = 0;
+			int bestScore = 999;
+			for (i = 0; i < ports.Count; i++)
+			{
+				portBox.Items.Add(ports[i]);
+				if (string.Equals(ports[i].PortName, keepName, StringComparison.OrdinalIgnoreCase))
+				{
+					pick = i;
+					bestScore = -1;
+				}
+				else if ((bestScore >= 0) && (PortChoice.Score(ports[i]) < bestScore))
+				{
+					bestScore = PortChoice.Score(ports[i]);
+					pick = i;
+				}
+			}
+			if (portBox.Items.Count > 0)
+				portBox.SelectedIndex = pick;
+		}
+
+		private void OnConnectClick(object sender, EventArgs e)
+		{
+			if (robot.IsOpen)
+			{
+				robot.Close();
+				connectButton.Text = "Connect";
+				identLabel.Text = "Disconnected";
+				statusLink.Text = "Link down";
+				return;
+			}
+			PortChoice choice = portBox.SelectedItem as PortChoice;
+			if (choice == null)
+				return;
+			if (choice.Caption.IndexOf("Robot407", StringComparison.OrdinalIgnoreCase) >= 0)
+			{
+				if (MessageBox.Show(this,
+					"That looks like the F407 monitor VCP. Motion commands belong on Robot743 Com. Connect anyway?",
+					"RoboSc01", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+					return;
+			}
+			try
+			{
+				robot.Open(choice.PortName);
+				connectButton.Text = "Disconnect";
+				settings.LastPort = choice.PortName;
+				settings.Save();
+				statusLink.Text = "Link " + choice.Caption;
+				SendAxisSettings();
+			}
+			catch (Exception ex)
+			{
+				MessageBox.Show(this, ex.Message, "Serial");
+			}
+		}
+
+		private void OnModeChanged(object sender, EventArgs e)
+		{
+			if (!jointMode.Checked)
+				robot.EnqueueLine("M211 S1");
+			else
+				robot.EnqueueLine("M211 S0");
+		}
+
+		private void OnHome(object sender, EventArgs e)
+		{
+			robot.EnqueueLine("M211 S0");
+			robot.EnqueueLine("G28 X0 Y0 Z0");
+			jointMode.Checked = true;
+		}
+
+		private void OnEstop(object sender, EventArgs e)
+		{
+			playTimer.Stop();
+			playIndex = -1;
+			robot.Abort();
+		}
+
+		private ArmKinematics.Pose CurrentPose()
+		{
+			ArmKinematics.Pose p;
+			p.J1Deg = j1.ValueDeg;
+			p.J2Deg = j2.ValueDeg;
+			p.J3Deg = j3.ValueDeg;
+			p.J4Deg = j4.ValueDeg;
+			p.Grip = grip.ValueDeg;
+			return p;
+		}
+
+		private void UpdateViewFromSliders()
+		{
+			if (applyingFeedback)
+				return;
+			ArmKinematics.Pose p = CurrentPose();
+			view.Pose = p;
+			ArmKinematics.StickFigure fig = ArmKinematics.Forward(p);
+			if (!cartX.Focused)
+				cartX.Value = ClampDec((decimal)fig.Wrist.X, cartX);
+			if (!cartY.Focused)
+				cartY.Value = ClampDec((decimal)fig.Wrist.Y, cartY);
+			if (!cartZ.Focused)
+				cartZ.Value = ClampDec((decimal)fig.Wrist.Z, cartZ);
+		}
+
+		private static decimal ClampDec(decimal v, NumericUpDown box)
+		{
+			if (v < box.Minimum)
+				return box.Minimum;
+			if (v > box.Maximum)
+				return box.Maximum;
+			return Math.Round(v, 1);
+		}
+
+		private void MaybeSendJoints(bool force)
+		{
+			if (!robot.IsOpen)
+				return;
+			if (!jointMode.Checked && !force)
+				return;
+			if (!force && (DateTime.UtcNow - lastJointSend).TotalMilliseconds < 150.0)
+				return;
+			lastJointSend = DateTime.UtcNow;
+			SendCurrent();
+		}
+
+		private void SendCurrent()
+		{
+			ArmKinematics.Pose p = CurrentPose();
+			float f = feed.ValueDeg;
+			if (f < 1.0f)
+				f = 1.0f;
+			if (jointMode.Checked)
+			{
+				robot.EnqueueLine(string.Format(CultureInfo.InvariantCulture,
+					"G0 X{0:0.000} Y{1:0.000} Z{2:0.000} A{3:0.000} F{4:0.000}",
+					p.J1Deg, p.J2Deg, p.J3Deg, p.J4Deg, f));
+			}
+			else
+			{
+				robot.EnqueueLine(string.Format(CultureInfo.InvariantCulture,
+					"G0 X{0:0.000} Y{1:0.000} Z{2:0.000} F{3:0.000}",
+					(float)cartX.Value, (float)cartY.Value, (float)cartZ.Value, f));
+			}
+		}
+
+		private void OnGoXyz(object sender, EventArgs e)
+		{
+			cartMode.Checked = true;
+			robot.EnqueueLine("M211 S1");
+			SendCurrent();
+			ArmKinematics.Pose p = CurrentPose();
+			if (ArmKinematics.Inverse((float)cartX.Value, (float)cartY.Value, (float)cartZ.Value, p, out p))
+			{
+				applyingFeedback = true;
+				j1.ValueDeg = p.J1Deg;
+				j2.ValueDeg = p.J2Deg;
+				j3.ValueDeg = p.J3Deg;
+				applyingFeedback = false;
+				view.Pose = CurrentPose();
+			}
+			else
+				Log("IK unreachable");
+		}
+
+		private void OnSavePose(object sender, EventArgs e)
+		{
+			NamedPose item;
+			item.Name = "P" + (sequence.Count + 1).ToString();
+			item.Pose = CurrentPose();
+			item.Feed = feed.ValueDeg;
+			sequence.Add(item);
+			poseList.Items.Add(item);
+			SaveSequence();
+		}
+
+		private void OnDeletePose(object sender, EventArgs e)
+		{
+			int idx = poseList.SelectedIndex;
+			if (idx < 0)
+				return;
+			sequence.RemoveAt(idx);
+			poseList.Items.RemoveAt(idx);
+			SaveSequence();
+		}
+
+		private void ApplySelectedPose(bool send)
+		{
+			int idx = poseList.SelectedIndex;
+			if (idx < 0)
+				return;
+			NamedPose item = sequence[idx];
+			applyingFeedback = true;
+			j1.ValueDeg = item.Pose.J1Deg;
+			j2.ValueDeg = item.Pose.J2Deg;
+			j3.ValueDeg = item.Pose.J3Deg;
+			j4.ValueDeg = item.Pose.J4Deg;
+			grip.ValueDeg = item.Pose.Grip;
+			feed.ValueDeg = item.Feed;
+			applyingFeedback = false;
+			UpdateViewFromSliders();
+			if (send)
+			{
+				jointMode.Checked = true;
+				robot.EnqueueLine("M211 S0");
+				SendCurrent();
+			}
+		}
+
+		private void OnPlay(object sender, EventArgs e)
+		{
+			if (sequence.Count == 0)
+				return;
+			jointMode.Checked = true;
+			robot.EnqueueLine("M211 S0");
+			playIndex = 0;
+			playSentAt = DateTime.MinValue;
+			playTimer.Start();
+		}
+
+		private void OnStopPlay(object sender, EventArgs e)
+		{
+			playTimer.Stop();
+			playIndex = -1;
+		}
+
+		private void OnPlayTick(object sender, EventArgs e)
+		{
+			try
+			{
+				OnPlayTickCore();
+			}
+			catch (Exception ex)
+			{
+				CloseLog.Write("OnPlayTick", ex);
+			}
+		}
+
+		private void OnPlayTickCore()
+		{
+			if ((playIndex < 0) || (playIndex >= sequence.Count))
+			{
+				playTimer.Stop();
+				playIndex = -1;
+				statusQueue.Text = "Play done";
+				return;
+			}
+			if (robot.IsBusy)
+				return;
+			double dwellMs = (double)dwellBox.Value * 1000.0;
+			if ((playSentAt != DateTime.MinValue) &&
+				((DateTime.UtcNow - playSentAt).TotalMilliseconds < dwellMs))
+				return;
+			poseList.SelectedIndex = playIndex;
+			ApplySelectedPose(true);
+			playSentAt = DateTime.UtcNow;
+			playIndex++;
+		}
+
+		private void OnPumpTick(object sender, EventArgs e)
+		{
+			try
+			{
+				robot.Pump();
+				statusQueue.Text = robot.IsOpen
+					? ("Q " + robot.QueuedCount.ToString() + (robot.IsBusy ? " busy" : " idle"))
+					: "Q —";
+				File.WriteAllText(Path.Combine(Path.GetTempPath(), "RoboSc01.heartbeat"),
+					DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+			}
+			catch (Exception ex)
+			{
+				CloseLog.Write("OnPumpTick", ex);
+			}
+		}
+
+		private void SafeInvoke(Action action)
+		{
+			if (IsDisposed)
+				return;
+			try
+			{
+				BeginInvoke(new Action(delegate
+				{
+					try
+					{
+						action();
+					}
+					catch (Exception ex)
+					{
+						CloseLog.Write("UI invoke", ex);
+					}
+				}));
+			}
+			catch (Exception ex)
+			{
+				CloseLog.Write("BeginInvoke", ex);
+			}
+		}
+
+		private void OnRobotLine(string line)
+		{
+			SafeInvoke(delegate { Log(line); });
+		}
+
+		private void OnRobotStatus(string text)
+		{
+			SafeInvoke(delegate
+			{
+				if (text.StartsWith(">Hy:"))
+					identLabel.Text = text;
+				Log(text);
+			});
+		}
+
+		private void OnRobotPosition(ArmKinematics.Pose pose)
+		{
+			SafeInvoke(delegate
+			{
+				if (playIndex >= 0)
+					return;
+				if ((DateTime.UtcNow - lastUserMove).TotalMilliseconds < 900.0)
+					return;
+				applyingFeedback = true;
+				j1.ValueDeg = pose.J1Deg;
+				j2.ValueDeg = pose.J2Deg;
+				j3.ValueDeg = pose.J3Deg;
+				j4.ValueDeg = pose.J4Deg;
+				applyingFeedback = false;
+				view.Pose = CurrentPose();
+			});
+		}
+
+		private void Log(string text)
+		{
+			if (!string.IsNullOrEmpty(text) && text.StartsWith(">PO:", StringComparison.Ordinal))
+				return;
+			LogColored(text, ColorForLogLine(text));
+		}
+
+		private static Color ColorForLogLine(string text)
+		{
+			if (string.IsNullOrEmpty(text))
+				return Color.White;
+			if (text.StartsWith("TX ", StringComparison.OrdinalIgnoreCase)
+				|| text.IndexOf("error", StringComparison.OrdinalIgnoreCase) >= 0
+				|| text.StartsWith("IK ", StringComparison.Ordinal))
+				return Color.FromArgb(255, 96, 96);
+			if (text.StartsWith(">Hy:", StringComparison.Ordinal))
+				return Color.FromArgb(255, 210, 80);
+			if (text.StartsWith(">PO:", StringComparison.Ordinal))
+				return Color.FromArgb(120, 220, 140);
+			if (text.StartsWith("> ", StringComparison.Ordinal)
+				&& (text.Length > 3)
+				&& ((text[2] == 'G') || (text[2] == 'M') || (text[2] == 'T')))
+				return Color.FromArgb(80, 210, 255);
+			if (text.StartsWith("Opened", StringComparison.Ordinal)
+				|| text.StartsWith("Closed", StringComparison.Ordinal)
+				|| text.StartsWith("Link", StringComparison.Ordinal))
+				return Color.FromArgb(170, 180, 190);
+			if (text.StartsWith(">", StringComparison.Ordinal))
+				return Color.FromArgb(160, 230, 255);
+			return Color.FromArgb(230, 230, 230);
+		}
+
+		private void LogColored(string text, Color color)
+		{
+			if (logBox.TextLength > 80000)
+				logBox.Clear();
+			logBox.SelectionStart = logBox.TextLength;
+			logBox.SelectionLength = 0;
+			logBox.SelectionColor = color;
+			logBox.SelectionFont = logFont;
+			logBox.AppendText(text + Environment.NewLine);
+			logBox.SelectionStart = logBox.TextLength;
+			logBox.ScrollToCaret();
+		}
+
+		private void LoadSequence()
+		{
+			if (!File.Exists(sequencePath))
+				return;
+			string[] lines = File.ReadAllLines(sequencePath);
+			int i;
+			for (i = 0; i < lines.Length; i++)
+			{
+				string[] p = lines[i].Split(',');
+				if (p.Length < 6)
+					continue;
+				NamedPose item;
+				item.Name = p[0];
+				item.Pose.J1Deg = ParseF(p[1]);
+				item.Pose.J2Deg = ParseF(p[2]);
+				item.Pose.J3Deg = ParseF(p[3]);
+				item.Pose.J4Deg = ParseF(p[4]);
+				item.Pose.Grip = ParseF(p[5]);
+				item.Feed = (p.Length > 6) ? ParseF(p[6]) : 40.0f;
+				sequence.Add(item);
+				poseList.Items.Add(item);
+			}
+		}
+
+		private void SaveSequence()
+		{
+			StringBuilder sb = new StringBuilder();
+			int i;
+			for (i = 0; i < sequence.Count; i++)
+			{
+				NamedPose item = sequence[i];
+				sb.AppendFormat(CultureInfo.InvariantCulture,
+					"{0},{1:0.000},{2:0.000},{3:0.000},{4:0.000},{5:0.000},{6:0.000}\n",
+					item.Name, item.Pose.J1Deg, item.Pose.J2Deg, item.Pose.J3Deg,
+					item.Pose.J4Deg, item.Pose.Grip, item.Feed);
+			}
+			File.WriteAllText(sequencePath, sb.ToString());
+		}
+
+		private static float ParseF(string s)
+		{
+			float v;
+			float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v);
+			return v;
+		}
+
+		protected override void OnFormClosed(FormClosedEventArgs e)
+		{
+			CloseLog.Write("OnFormClosed reason=" + e.CloseReason.ToString(), null);
+			try
+			{
+				settings.PlayDwellSec = (float)dwellBox.Value;
+				settings.Save();
+				if (settingsPage != null)
+				{
+					settingsPage.StoreToConfig();
+					AxisConfig.Save(axes);
+				}
+			}
+			catch (Exception ex)
+			{
+				CloseLog.Write("OnFormClosed settings", ex);
+			}
+			if (playTimer != null)
+				playTimer.Stop();
+			if (pumpTimer != null)
+				pumpTimer.Stop();
+			try
+			{
+				robot.Dispose();
+			}
+			catch (Exception ex)
+			{
+				CloseLog.Write("OnFormClosed robot.Dispose", ex);
+			}
+			base.OnFormClosed(e);
+		}
+	}
+}

@@ -20,6 +20,7 @@ set CFLAGS=-mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-se
 %GCC% %CFLAGS% -c mcode.c -o _buildcheck/mcode_h.o || exit /b 1
 %GCC% %CFLAGS% -c soap.c -o _buildcheck/soap_h.o || exit /b 1
 %GCC% %CFLAGS% -c motorDrivers.c -o _buildcheck/motorDrivers_h.o || exit /b 1
+%GCC% %CFLAGS% -c canbus.c -o _buildcheck/canbus_h.o || exit /b 1
 %GCC% %CFLAGS% -c kinematics.c -o _buildcheck/kinematics_h.o || exit /b 1
 %GCC% %CFLAGS% -c usb_otg_cdc.c -o _buildcheck/usb_otg_cdc_h.o || exit /b 1
 %GCC% %CFLAGS% -c usb_descriptors.c -o _buildcheck/usb_descriptors_h.o || exit /b 1
@@ -39,7 +40,7 @@ set CFLAGS=-mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-se
 %GCC% %CFLAGS% -c sysmem.c -o _buildcheck/sysmem_h.o || exit /b 1
 %GCC% %CFLAGS% -c bsp/stm32h743/startup_stm32h743xx.c -o _buildcheck/startup_h743.o || exit /b 1
 %GCC% %CFLAGS% -c bsp/stm32h743/system_stm32h743.c -o _buildcheck/system_h743.o || exit /b 1
-%GCC% -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard --specs=nano.specs --specs=nosys.specs -u _printf_float -T bsp/stm32h743/STM32H743VG_flash.lds -Wl,--gc-sections -Wl,-Map=_buildcheck/H743.map _buildcheck/Main_h.o _buildcheck/Taskmanager_h.o _buildcheck/PinOut_h.o _buildcheck/adc_h.o _buildcheck/adc_table_h.o _buildcheck/Serial_h.o _buildcheck/parser_h.o _buildcheck/gcode_h.o _buildcheck/mcode_h.o _buildcheck/soap_h.o _buildcheck/motorDrivers_h.o _buildcheck/kinematics_h.o _buildcheck/usb_otg_cdc_h.o _buildcheck/usb_descriptors_h.o _buildcheck/tusb_h.o _buildcheck/tusb_fifo_h.o _buildcheck/usbd_h.o _buildcheck/usbd_control_h.o _buildcheck/cdc_device_h.o _buildcheck/dcd_dwc2_h.o _buildcheck/display_h.o _buildcheck/displayList_h.o _buildcheck/lcdspi_h.o _buildcheck/st7789_h.o _buildcheck/gui_h.o _buildcheck/colortables_h.o _buildcheck/font16_h.o _buildcheck/sysmem_h.o _buildcheck/startup_h743.o _buildcheck/system_h743.o -lm -o _buildcheck/H743.elf || exit /b 1
+%GCC% -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard --specs=nano.specs --specs=nosys.specs -u _printf_float -T bsp/stm32h743/STM32H743VG_flash.lds -Wl,--gc-sections -Wl,-Map=_buildcheck/H743.map _buildcheck/Main_h.o _buildcheck/Taskmanager_h.o _buildcheck/PinOut_h.o _buildcheck/adc_h.o _buildcheck/adc_table_h.o _buildcheck/Serial_h.o _buildcheck/parser_h.o _buildcheck/gcode_h.o _buildcheck/mcode_h.o _buildcheck/soap_h.o _buildcheck/motorDrivers_h.o _buildcheck/canbus_h.o _buildcheck/kinematics_h.o _buildcheck/usb_otg_cdc_h.o _buildcheck/usb_descriptors_h.o _buildcheck/tusb_h.o _buildcheck/tusb_fifo_h.o _buildcheck/usbd_h.o _buildcheck/usbd_control_h.o _buildcheck/cdc_device_h.o _buildcheck/dcd_dwc2_h.o _buildcheck/display_h.o _buildcheck/displayList_h.o _buildcheck/lcdspi_h.o _buildcheck/st7789_h.o _buildcheck/gui_h.o _buildcheck/colortables_h.o _buildcheck/font16_h.o _buildcheck/sysmem_h.o _buildcheck/startup_h743.o _buildcheck/system_h743.o -lm -o _buildcheck/H743.elf || exit /b 1
 %OBJCOPY% -O binary _buildcheck/H743.elf _buildcheck/H743.bin || exit /b 1
 %SIZE% _buildcheck/H743.elf
 echo H743 CONTROL BUILD OK
@@ -57,6 +58,7 @@ set CFLAGS=-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard -ffunction
 %GCC% %CFLAGS% -c mcode.c -o _buildcheck/mcode.o || exit /b 1
 %GCC% %CFLAGS% -c soap.c -o _buildcheck/soap.o || exit /b 1
 %GCC% %CFLAGS% -c motorDrivers.c -o _buildcheck/motorDrivers.o || exit /b 1
+%GCC% %CFLAGS% -c canbus.c -o _buildcheck/canbus.o || exit /b 1
 %GCC% %CFLAGS% -c kinematics.c -o _buildcheck/kinematics.o || exit /b 1
 %GCC% %CFLAGS% -c usb_otg_cdc.c -o _buildcheck/usb_otg_cdc.o || exit /b 1
 %GCC% %CFLAGS% -c usb_descriptors.c -o _buildcheck/usb_descriptors.o || exit /b 1
@@ -76,7 +78,7 @@ set CFLAGS=-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard -ffunction
 %GCC% %CFLAGS% -c sysmem.c -o _buildcheck/sysmem.o || exit /b 1
 %GCC% %CFLAGS% -c bsp/stm32f407/startup_stm32f407xx.c -o _buildcheck/startup_f407.o || exit /b 1
 %GCC% %CFLAGS% -c bsp/stm32f407/system_stm32f407.c -o _buildcheck/system_f407.o || exit /b 1
-%GCC% -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard --specs=nano.specs --specs=nosys.specs -u _printf_float -T bsp/stm32f407/STM32F407VG_flash.lds -Wl,--gc-sections -Wl,-Map=_buildcheck/F407.map _buildcheck/Main.o _buildcheck/Taskmanager.o _buildcheck/PinOut.o _buildcheck/adc.o _buildcheck/adc_table.o _buildcheck/Serial.o _buildcheck/parser.o _buildcheck/gcode.o _buildcheck/mcode.o _buildcheck/soap.o _buildcheck/motorDrivers.o _buildcheck/kinematics.o _buildcheck/usb_otg_cdc.o _buildcheck/usb_descriptors.o _buildcheck/tusb.o _buildcheck/tusb_fifo.o _buildcheck/usbd.o _buildcheck/usbd_control.o _buildcheck/cdc_device.o _buildcheck/dcd_dwc2.o _buildcheck/display.o _buildcheck/displayList.o _buildcheck/lcdspi.o _buildcheck/st7789.o _buildcheck/gui.o _buildcheck/colortables.o _buildcheck/font16.o _buildcheck/sysmem.o _buildcheck/startup_f407.o _buildcheck/system_f407.o -lm -o _buildcheck/F407.elf || exit /b 1
+%GCC% -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard --specs=nano.specs --specs=nosys.specs -u _printf_float -T bsp/stm32f407/STM32F407VG_flash.lds -Wl,--gc-sections -Wl,-Map=_buildcheck/F407.map _buildcheck/Main.o _buildcheck/Taskmanager.o _buildcheck/PinOut.o _buildcheck/adc.o _buildcheck/adc_table.o _buildcheck/Serial.o _buildcheck/parser.o _buildcheck/gcode.o _buildcheck/mcode.o _buildcheck/soap.o _buildcheck/motorDrivers.o _buildcheck/canbus.o _buildcheck/kinematics.o _buildcheck/usb_otg_cdc.o _buildcheck/usb_descriptors.o _buildcheck/tusb.o _buildcheck/tusb_fifo.o _buildcheck/usbd.o _buildcheck/usbd_control.o _buildcheck/cdc_device.o _buildcheck/dcd_dwc2.o _buildcheck/display.o _buildcheck/displayList.o _buildcheck/lcdspi.o _buildcheck/st7789.o _buildcheck/gui.o _buildcheck/colortables.o _buildcheck/font16.o _buildcheck/sysmem.o _buildcheck/startup_f407.o _buildcheck/system_f407.o -lm -o _buildcheck/F407.elf || exit /b 1
 %OBJCOPY% -O binary _buildcheck/F407.elf _buildcheck/F407.bin || exit /b 1
 %SIZE% _buildcheck/F407.elf
 echo F407 MONITOR BUILD OK

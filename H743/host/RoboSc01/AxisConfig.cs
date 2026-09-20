@@ -1,0 +1,140 @@
+using System;
+using System.Globalization;
+using System.IO;
+using System.Text;
+
+namespace RoboSc01
+{
+	internal sealed class AxisConfig
+	{
+		public char Letter;
+		public string Title;
+		public float PulsesPerUnit = 80.0f;
+		public int DirInvert; /* M94 0=CW 1=CCW */
+		public int Home1Mode = 2; /* M93 0=act LOW 1=act HIGH 2=ignore */
+		public int Home2Mode = 2; /* M98 same */
+		public int DriveMode; /* M212 0=Stepper 1=Servo */
+
+		public static AxisConfig[] Defaults()
+		{
+			return new AxisConfig[]
+			{
+				Make('X', "X  Base"),
+				Make('Y', "Y  Shoulder"),
+				Make('Z', "Z  Elbow"),
+				Make('A', "A  Wrist"),
+				Make('B', "B"),
+				Make('C', "C")
+			};
+		}
+
+		private static AxisConfig Make(char letter, string title)
+		{
+			AxisConfig a = new AxisConfig();
+			a.Letter = letter;
+			a.Title = title;
+			return a;
+		}
+
+		public static string FilePath()
+		{
+			string dir = Path.Combine(
+				Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+				"RoboSc01");
+			Directory.CreateDirectory(dir);
+			return Path.Combine(dir, "axis.txt");
+		}
+
+		public static void Load(AxisConfig[] axes)
+		{
+			string path = FilePath();
+			if (!File.Exists(path))
+				return;
+			string[] lines = File.ReadAllLines(path);
+			int lineIndex;
+			for (lineIndex = 0; lineIndex < lines.Length; lineIndex++)
+			{
+				string line = lines[lineIndex].Trim();
+				int dot = line.IndexOf('.');
+				int eq = line.IndexOf('=');
+				if ((dot <= 0) || (eq <= dot))
+					continue;
+				char letter = line[0];
+				string key = line.Substring(dot + 1, eq - dot - 1);
+				string val = line.Substring(eq + 1);
+				AxisConfig axis = Find(axes, letter);
+				if (axis == null)
+					continue;
+				if (key == "ppu")
+					axis.PulsesPerUnit = ParseF(val, axis.PulsesPerUnit);
+				if (key == "dir")
+					axis.DirInvert = ParseI(val, 0, 1);
+				if (key == "h1")
+					axis.Home1Mode = ParseI(val, 0, 2);
+				if (key == "h2")
+					axis.Home2Mode = ParseI(val, 0, 2);
+				if (key == "drv")
+					axis.DriveMode = ParseI(val, 0, 1);
+			}
+		}
+
+		public static void Save(AxisConfig[] axes)
+		{
+			StringBuilder sb = new StringBuilder();
+			int axisIndex;
+			for (axisIndex = 0; axisIndex < axes.Length; axisIndex++)
+			{
+				AxisConfig a = axes[axisIndex];
+				sb.Append(a.Letter);
+				sb.Append(".ppu=");
+				sb.AppendLine(a.PulsesPerUnit.ToString("0.###", CultureInfo.InvariantCulture));
+				sb.Append(a.Letter);
+				sb.Append(".dir=");
+				sb.AppendLine(a.DirInvert.ToString(CultureInfo.InvariantCulture));
+				sb.Append(a.Letter);
+				sb.Append(".h1=");
+				sb.AppendLine(a.Home1Mode.ToString(CultureInfo.InvariantCulture));
+				sb.Append(a.Letter);
+				sb.Append(".h2=");
+				sb.AppendLine(a.Home2Mode.ToString(CultureInfo.InvariantCulture));
+				sb.Append(a.Letter);
+				sb.Append(".drv=");
+				sb.AppendLine(a.DriveMode.ToString(CultureInfo.InvariantCulture));
+			}
+			File.WriteAllText(FilePath(), sb.ToString());
+		}
+
+		private static AxisConfig Find(AxisConfig[] axes, char letter)
+		{
+			int axisIndex;
+			for (axisIndex = 0; axisIndex < axes.Length; axisIndex++)
+			{
+				if (axes[axisIndex].Letter == letter)
+					return axes[axisIndex];
+			}
+			return null;
+		}
+
+		private static float ParseF(string s, float fallback)
+		{
+			float v;
+			if (!float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+				return fallback;
+			if (v <= 0.0f)
+				return fallback;
+			return v;
+		}
+
+		private static int ParseI(string s, int lo, int hi)
+		{
+			int v;
+			if (!int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out v))
+				return lo;
+			if (v < lo)
+				return lo;
+			if (v > hi)
+				return hi;
+			return v;
+		}
+	}
+}

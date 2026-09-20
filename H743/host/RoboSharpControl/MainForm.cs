@@ -34,11 +34,20 @@ namespace RoboSharpControl
 		private NumericUpDown dwellBox;
 		private RadioButton jointMode;
 		private RadioButton cartMode;
-		private ListBox poseList;
+		private RichTextBox poseBox;
+		private bool poseColoring;
+		private int poseMarkStart;
+		private int poseMarkLen;
 		private RichTextBox gcodeBox;
 		private Button gcodeRunButton;
 		private Button gcodeStopButton;
+		private Button posePlayButton;
 		private bool gcodeColoring;
+		private bool gcodeHostPaused;
+		private bool gcodeWaitHome;
+		private int gcodeHlStart = -1;
+		private int gcodeHlLen;
+		private ToolTip tips;
 		private RichTextBox logBox;
 		private Font logFont;
 		private ToolStripStatusLabel statusLink;
@@ -50,12 +59,17 @@ namespace RoboSharpControl
 		private Timer pumpTimer;
 		private Timer playTimer;
 		private int playIndex = -1;
+		private int posePlayIndex = -1;
+		private readonly List<NamedPose> linePlay = new List<NamedPose>();
+		private int linePlayIndex = -1;
+		private string lastPoseFile;
 		private string[] gcodePlayWords;
 		private int[] gcodePlayRawIndex;
 		private DateTime playSentAt;
 		private bool applyingFeedback;
 		private DateTime lastUserMove;
 		private DateTime lastJointSend;
+		private readonly string segLogPath = Path.Combine(Path.GetTempPath(), "RoboSharpSeg.log");
 
 		private struct NamedPose
 		{
@@ -87,6 +101,7 @@ namespace RoboSharpControl
 				Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
 				"RoboSharpControl.gcode");
 			lastGcodeFile = gcodePath;
+			lastPoseFile = sequencePath;
 			settings = AppSettings.Load();
 			axes = AxisConfig.Defaults();
 			AxisConfig.Load(axes);
@@ -123,30 +138,48 @@ namespace RoboSharpControl
 				return;
 			}
 			SaveWindowBounds();
+			SaveSplitterDistances();
 			SaveGcode();
 			settings.Save();
 			CloseLog.WriteClosing(e.CloseReason, true, false);
 			base.OnFormClosing(e);
 		}
 
+		protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+		{
+			RichTextBox box;
+			if (keyData != Keys.Delete)
+				return base.ProcessCmdKey(ref msg, keyData);
+			box = ActiveControl as RichTextBox;
+			if ((box == null) || box.ReadOnly || !box.Enabled)
+				return base.ProcessCmdKey(ref msg, keyData);
+			if (box.SelectionLength > 0)
+				box.SelectedText = "";
+			else if (box.SelectionStart < box.TextLength)
+			{
+				int start = box.SelectionStart;
+				box.Select(start, 1);
+				box.SelectedText = "";
+				box.SelectionStart = start;
+			}
+			return true;
+		}
+
 		private void ApplySavedBounds()
 		{
-			if (settings.WindowW < MinimumSize.Width)
-				return;
-			if (settings.WindowH < MinimumSize.Height)
-				return;
+			Rectangle work = Screen.PrimaryScreen.WorkingArea;
 			StartPosition = FormStartPosition.Manual;
-			Rectangle box = new Rectangle(settings.WindowX, settings.WindowY,
-				settings.WindowW, settings.WindowH);
-			if (!BoundsOnScreen(box))
+			if ((settings.WindowW >= MinimumSize.Width) &&
+				(settings.WindowH >= MinimumSize.Height) &&
+				(settings.WindowX != int.MinValue))
 			{
-				Rectangle work = Screen.PrimaryScreen.WorkingArea;
-				box.X = work.X + 40;
-				box.Y = work.Y + 40;
+				Rectangle box = new Rectangle(settings.WindowX, settings.WindowY,
+					settings.WindowW, settings.WindowH);
+				if (BoundsOnScreen(box))
+					work = box;
 			}
-			Bounds = box;
-			if (settings.WindowMaximized != 0)
-				WindowState = FormWindowState.Maximized;
+			Bounds = work;
+			WindowState = FormWindowState.Maximized;
 		}
 
 		private void SaveWindowBounds()
@@ -156,7 +189,7 @@ namespace RoboSharpControl
 			settings.WindowY = box.Y;
 			settings.WindowW = box.Width;
 			settings.WindowH = box.Height;
-			settings.WindowMaximized = (WindowState == FormWindowState.Maximized) ? 1 : 0;
+			settings.WindowMaximized = 1;
 		}
 
 		private static bool BoundsOnScreen(Rectangle box)
@@ -173,6 +206,13 @@ namespace RoboSharpControl
 
 		private void BuildUi()
 		{
+			tips = new ToolTip();
+			tips.AutoPopDelay = 12000;
+			tips.InitialDelay = 400;
+			tips.ReshowDelay = 200;
+			tips.OwnerDraw = true;
+			tips.Popup += OnTipPopup;
+			tips.Draw += OnTipDraw;
 			Panel top = MakePanel(DockStyle.Top, 64, Color.FromArgb(28, 48, 66));
 			portBox = new ComboBox();
 			portBox.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -181,10 +221,13 @@ namespace RoboSharpControl
 			portBox.Location = new Point(12, 14);
 			Button refresh = MakeButton("Refresh", 340, 12, 120);
 			refresh.Click += delegate { RefreshPorts(); };
+			Tip(refresh, "Rescan COM ports. Prefer Robot743 / COM20 MEG.");
 			connectButton = MakeButton("Connect", 468, 12, 140);
 			connectButton.Click += OnConnectClick;
+			Tip(connectButton, "Open or close the 743 USB serial port.");
 			Button ping = MakeButton("Ping", 616, 12, 90);
 			ping.Click += delegate { robot.Ping(); };
+			Tip(ping, "Send a ping and show the 743 ident line.");
 			identLabel = new Label();
 			identLabel.ForeColor = Color.White;
 			identLabel.Font = UiStyle.Face;
@@ -243,36 +286,42 @@ namespace RoboSharpControl
 			cartZ = MakeXyz(xyz, "Z", 272);
 			Button goCart = MakeButton("Go XYZ", 330, 6, 78);
 			goCart.Click += OnGoXyz;
+			Tip(goCart, "Cartesian G0 to X Y Z mm (M211 S1). Straight line in world millimetres.");
 			xyz.Controls.Add(goCart);
 
 			Panel buttons = new Panel();
-			buttons.Height = 150;
+			buttons.Height = 198;
 			buttons.Dock = DockStyle.Top;
 			Button g28 = MakeButton("G28", 8, 8, 100);
 			g28.Click += OnHome;
+			Tip(g28, "Home selected axes (G28). Blocks later G-code until finished.");
 			Button erect = MakeButton("ERECT", 380, 8, 120);
 			erect.BackColor = Color.FromArgb(180, 220, 140);
 			erect.Click += delegate { OnGoVertical(); };
+			Tip(erect, "Move to erect pose at 40 deg/s: J1=0, J2=90, J3=0, J4=0 (world).");
 			Button save = MakeButton("Save pose", 116, 8, 140);
 			save.Click += OnSavePose;
+			Tip(save, "Append the current joint angles as a new point line.");
 			Button del = MakeButton("Delete", 264, 8, 110);
+			del.UseMnemonic = false;
 			del.Click += OnDeletePose;
-			Button play = MakeButton("Play", 8, 54, 100);
-			play.Click += OnPlay;
-			Button stop = MakeButton("Stop", 116, 54, 100);
-			stop.Click += OnStopPlay;
-			Button pause = MakeButton("M0 pause", 224, 54, 140);
+			Tip(del, "Delete the selected point line(s) from the editor.");
+			Button pause = MakeButton("M0 pause", 8, 54, 140);
 			pause.Click += delegate { robot.EnqueueLine("M0"); };
-			Button resume = MakeButton("Resume 0x01", 372, 54, 160);
-			resume.Click += delegate { robot.Resume(); };
+			Tip(pause, "M0: pause the 743 program. Use Resume 0x01 to continue.");
+			Button resume = MakeButton("Resume 0x01", 156, 54, 160);
+			resume.Click += OnResumeGcode;
+			Tip(resume, "Resume after M0 (0x01). Continues G-code RUN if it is paused.");
 			Button abort = MakeButton("ESTOP 0x08", 8, 100, 160);
 			abort.BackColor = Color.FromArgb(176, 52, 42);
 			abort.ForeColor = Color.White;
 			abort.FlatStyle = FlatStyle.Flat;
 			abort.Click += OnEstop;
+			Tip(abort, "Emergency stop (0x08). Clears the queue and aborts motion.");
 			Button lineAb = MakeButton("Line A→B", 380, 100, 160);
 			lineAb.BackColor = Color.FromArgb(180, 210, 255);
 			lineAb.Click += OnAppendLineFromPoses;
+			Tip(lineAb, "Append Cartesian G0s plus M0 after each move. Resume 0x01 to continue.");
 			Label dwellLab = new Label();
 			dwellLab.Text = "Dwell s";
 			dwellLab.Font = UiStyle.Face;
@@ -286,12 +335,15 @@ namespace RoboSharpControl
 			dwellBox.Value = (decimal)settings.PlayDwellSec;
 			dwellBox.Width = 90;
 			dwellBox.Location = new Point(280, 104);
+			Button hSeq = MakeButton("H2>H3>H1>ERECT", 8, 148, 520);
+			hSeq.BackColor = Color.FromArgb(180, 220, 140);
+			hSeq.Click += OnHome231Erect;
+			Tip(hSeq, "Home shoulder (Y), then elbow (Z), then base (X). Each G28 finishes before the next. Then ERECT at 40 deg/s.");
+			buttons.Controls.Add(hSeq);
 			buttons.Controls.Add(g28);
 			buttons.Controls.Add(erect);
 			buttons.Controls.Add(save);
 			buttons.Controls.Add(del);
-			buttons.Controls.Add(play);
-			buttons.Controls.Add(stop);
 			buttons.Controls.Add(pause);
 			buttons.Controls.Add(resume);
 			buttons.Controls.Add(abort);
@@ -299,14 +351,83 @@ namespace RoboSharpControl
 			buttons.Controls.Add(dwellLab);
 			buttons.Controls.Add(dwellBox);
 
-			poseList = new ListBox();
-			poseList.Dock = DockStyle.Fill;
-			poseList.Font = UiStyle.Face;
-			poseList.IntegralHeight = false;
-			poseList.SelectionMode = SelectionMode.MultiExtended;
-			poseList.DoubleClick += delegate { ApplySelectedPose(true); };
+			poseBox = new RichTextBox();
+			poseBox.Dock = DockStyle.Fill;
+			poseBox.Font = UiStyle.Mono;
+			poseBox.DetectUrls = false;
+			poseBox.WordWrap = false;
+			poseBox.AcceptsTab = true;
+			poseBox.ShortcutsEnabled = true;
+			poseBox.HideSelection = false;
+			poseBox.ScrollBars = RichTextBoxScrollBars.Both;
+			poseBox.BorderStyle = BorderStyle.None;
+			poseBox.HideSelection = false;
+			poseBox.BackColor = Color.Black;
+			poseBox.ForeColor = Color.FromArgb(230, 230, 230);
+			poseBox.TextChanged += OnPoseTextChanged;
+			poseBox.SelectionChanged += delegate { RememberPoseMark(); };
+			poseBox.MouseUp += delegate { RememberPoseMark(); };
+			poseBox.MouseDoubleClick += delegate { ApplySelectedPose(true); };
 
-			left.Controls.Add(poseList);
+			Panel poseHost = new Panel();
+			poseHost.Dock = DockStyle.Fill;
+			poseHost.BackColor = Color.FromArgb(18, 22, 28);
+			Panel poseBar = new Panel();
+			poseBar.Dock = DockStyle.Top;
+			poseBar.Height = 96;
+			poseBar.BackColor = Color.FromArgb(18, 22, 28);
+			posePlayButton = MakeButton("Play", 6, 4, 80);
+			posePlayButton.BackColor = Color.FromArgb(32, 150, 72);
+			posePlayButton.ForeColor = Color.White;
+			posePlayButton.FlatStyle = FlatStyle.Flat;
+			posePlayButton.Click += OnPlayPoses;
+			Tip(posePlayButton, "Play saved points in order. Each G0 finishes (G4) before the next. Dwell s after each point.");
+			Button poseStop = MakeButton("Stop", 90, 4, 80);
+			poseStop.BackColor = Color.FromArgb(176, 52, 42);
+			poseStop.ForeColor = Color.White;
+			poseStop.FlatStyle = FlatStyle.Flat;
+			poseStop.Click += OnStopPoses;
+			Tip(poseStop, "Stop point-to-point play and abort motion.");
+			Button poseSave = MakeButton("Save", 174, 4, 80);
+			poseSave.ForeColor = Color.White;
+			poseSave.BackColor = Color.FromArgb(50, 70, 96);
+			poseSave.FlatStyle = FlatStyle.Flat;
+			poseSave.Click += OnSavePoseFile;
+			Tip(poseSave, "Save the point editor to a file.");
+			Button poseLoad = MakeButton("Load", 258, 4, 80);
+			poseLoad.ForeColor = Color.White;
+			poseLoad.BackColor = Color.FromArgb(50, 70, 96);
+			poseLoad.FlatStyle = FlatStyle.Flat;
+			poseLoad.Click += OnLoadPoseFile;
+			Tip(poseLoad, "Load a point file into the editor.");
+			Button goPoint = MakeButton(">>Point", 6, 48, 140);
+			goPoint.BackColor = Color.FromArgb(32, 150, 72);
+			goPoint.ForeColor = Color.White;
+			goPoint.FlatStyle = FlatStyle.Flat;
+			goPoint.Click += OnGoPoint;
+			Tip(goPoint, "G90 joint move to the J1–J4 angles on the selected point line.");
+			Button goPtsLine = MakeButton(">>Line", 150, 48, 140);
+			goPtsLine.BackColor = Color.FromArgb(32, 150, 72);
+			goPtsLine.ForeColor = Color.White;
+			goPtsLine.FlatStyle = FlatStyle.Flat;
+			goPtsLine.Click += OnGoPointLine;
+			Tip(goPtsLine, "Point-editor >>Line: click P1, or drag across P1 and P2 (partial lines are enough). Not the G-code >>Line.");
+			Button pToGcode = MakeButton("P>Gcode", 294, 48, 160);
+			pToGcode.BackColor = Color.FromArgb(180, 210, 255);
+			pToGcode.FlatStyle = FlatStyle.Flat;
+			pToGcode.Click += OnPointToGcode;
+			Tip(pToGcode, "Append G90 G0 X Y Z F S1 for this point (Cartesian mm on the G0 line, no M211).");
+			poseBar.Controls.Add(posePlayButton);
+			poseBar.Controls.Add(poseStop);
+			poseBar.Controls.Add(poseSave);
+			poseBar.Controls.Add(poseLoad);
+			poseBar.Controls.Add(goPoint);
+			poseBar.Controls.Add(goPtsLine);
+			poseBar.Controls.Add(pToGcode);
+			poseHost.Controls.Add(poseBox);
+			poseHost.Controls.Add(poseBar);
+
+			left.Controls.Add(poseHost);
 			left.Controls.Add(buttons);
 			left.Controls.Add(xyz);
 			left.Controls.Add(modeRow);
@@ -318,7 +439,7 @@ namespace RoboSharpControl
 			left.Controls.Add(j1);
 			left.Controls.Add(man);
 
-			Panel bottom = MakePanel(DockStyle.Bottom, 240, Color.FromArgb(18, 22, 28));
+			Panel logHost = MakePanel(DockStyle.Bottom, 160, Color.FromArgb(18, 22, 28));
 			logFont = UiStyle.Mono;
 			logBox = new RichTextBox();
 			logBox.ReadOnly = true;
@@ -331,7 +452,7 @@ namespace RoboSharpControl
 			logBox.BackColor = Color.FromArgb(18, 22, 28);
 			logBox.ForeColor = Color.White;
 			logBox.Font = logFont;
-			bottom.Controls.Add(logBox);
+			logHost.Controls.Add(logBox);
 
 			StatusStrip strip = new StatusStrip();
 			strip.Font = UiStyle.Face;
@@ -345,41 +466,62 @@ namespace RoboSharpControl
 			view.Dock = DockStyle.Fill;
 			view.MinimumSize = new Size(280, 200);
 
-			Panel gcodeHost = MakePanel(DockStyle.Left, 400, Color.FromArgb(18, 22, 28));
+			Panel gcodeHost = new Panel();
+			gcodeHost.Dock = DockStyle.Fill;
+			gcodeHost.BackColor = Color.FromArgb(18, 22, 28);
 			Panel gcodeBar = new Panel();
 			gcodeBar.Dock = DockStyle.Top;
-			gcodeBar.Height = 48;
+			gcodeBar.Height = 96;
 			gcodeBar.BackColor = Color.FromArgb(18, 22, 28);
-			gcodeRunButton = MakeButton("Run", 6, 4, 88);
+			gcodeRunButton = MakeButton("Run", 6, 4, 120);
 			gcodeRunButton.BackColor = Color.FromArgb(32, 150, 72);
 			gcodeRunButton.ForeColor = Color.White;
 			gcodeRunButton.FlatStyle = FlatStyle.Flat;
 			gcodeRunButton.Click += OnPlay;
-			gcodeStopButton = MakeButton("Stop", 98, 4, 88);
+			Tip(gcodeRunButton, "Run the G-code editor from the top. Cartesian M211 S1 is a straight line.");
+			gcodeStopButton = MakeButton("Stop", 130, 4, 120);
 			gcodeStopButton.BackColor = Color.FromArgb(176, 52, 42);
 			gcodeStopButton.ForeColor = Color.White;
 			gcodeStopButton.FlatStyle = FlatStyle.Flat;
 			gcodeStopButton.Click += OnStopPlay;
-			Button gcodeSave = MakeButton("Save", 190, 4, 88);
+			Tip(gcodeStopButton, "Stop G-code run and abort motion.");
+			Button gcodePause = MakeButton("Pause", 254, 4, 130);
+			gcodePause.ForeColor = Color.White;
+			gcodePause.BackColor = Color.FromArgb(180, 130, 40);
+			gcodePause.FlatStyle = FlatStyle.Flat;
+			gcodePause.Click += delegate { robot.EnqueueLine("M0"); };
+			Tip(gcodePause, "M0 pause. Resume with Resume 0x01 on the left.");
+			Button gcodeSave = MakeButton("Save", 6, 48, 120);
 			gcodeSave.ForeColor = Color.White;
 			gcodeSave.BackColor = Color.FromArgb(50, 70, 96);
 			gcodeSave.FlatStyle = FlatStyle.Flat;
 			gcodeSave.Click += OnSaveGcodeFile;
-			Button gcodeLoad = MakeButton("Load", 282, 4, 88);
+			Tip(gcodeSave, "Save the G-code editor to a file.");
+			Button gcodeLoad = MakeButton("Load", 130, 48, 120);
 			gcodeLoad.ForeColor = Color.White;
 			gcodeLoad.BackColor = Color.FromArgb(50, 70, 96);
 			gcodeLoad.FlatStyle = FlatStyle.Flat;
 			gcodeLoad.Click += OnLoadGcodeFile;
+			Tip(gcodeLoad, "Load a G-code file into the editor.");
+			Button goLine = MakeButton(">>Line", 254, 48, 130);
+			goLine.BackColor = Color.FromArgb(32, 150, 72);
+			goLine.ForeColor = Color.White;
+			goLine.FlatStyle = FlatStyle.Flat;
+			goLine.Click += OnGoGcodeLine;
+			Tip(goLine, "Send the G-code line at the caret (comments skipped).");
 			gcodeBar.Controls.Add(gcodeRunButton);
 			gcodeBar.Controls.Add(gcodeStopButton);
+			gcodeBar.Controls.Add(gcodePause);
 			gcodeBar.Controls.Add(gcodeSave);
 			gcodeBar.Controls.Add(gcodeLoad);
+			gcodeBar.Controls.Add(goLine);
 			gcodeBox = new RichTextBox();
 			gcodeBox.Dock = DockStyle.Fill;
 			gcodeBox.Font = UiStyle.Mono;
 			gcodeBox.DetectUrls = false;
 			gcodeBox.WordWrap = false;
 			gcodeBox.AcceptsTab = true;
+			gcodeBox.ShortcutsEnabled = true;
 			gcodeBox.HideSelection = false;
 			gcodeBox.ScrollBars = RichTextBoxScrollBars.Both;
 			gcodeBox.BorderStyle = BorderStyle.None;
@@ -389,10 +531,26 @@ namespace RoboSharpControl
 			gcodeHost.Controls.Add(gcodeBox);
 			gcodeHost.Controls.Add(gcodeBar);
 
+			SplitContainer split = new SplitContainer();
+			split.Orientation = Orientation.Vertical;
+			split.SplitterWidth = 8;
+			split.Size = new Size(800, 600);
+			split.SplitterDistance = 400;
+			split.Panel1MinSize = 180;
+			split.Panel2MinSize = 200;
+			split.Dock = DockStyle.Fill;
+			split.BackColor = Color.FromArgb(40, 52, 66);
+			split.Panel1.Controls.Add(gcodeHost);
+			split.Panel2.Controls.Add(view);
+
+			Panel rightHost = new Panel();
+			rightHost.Dock = DockStyle.Fill;
+			rightHost.Controls.Add(split);
+			rightHost.Controls.Add(logHost);
+
 			teachPage = new Panel();
 			teachPage.Dock = DockStyle.Fill;
-			teachPage.Controls.Add(view);
-			teachPage.Controls.Add(gcodeHost);
+			teachPage.Controls.Add(rightHost);
 			teachPage.Controls.Add(left);
 
 			settingsPage = new SettingsPage(axes);
@@ -425,7 +583,6 @@ namespace RoboSharpControl
 
 			Controls.Add(pages);
 			Controls.Add(tabBar);
-			Controls.Add(bottom);
 			Controls.Add(top);
 			Controls.Add(strip);
 			UiStyle.ApplyNudsIn(this);
@@ -531,6 +688,37 @@ namespace RoboSharpControl
 			return b;
 		}
 
+		private void Tip(Control c, string text)
+		{
+			if ((tips == null) || (c == null))
+				return;
+			tips.SetToolTip(c, text);
+		}
+
+		private void OnTipPopup(object sender, PopupEventArgs e)
+		{
+			string text;
+			Size size;
+			if (e.AssociatedControl == null)
+				return;
+			text = tips.GetToolTip(e.AssociatedControl);
+			if (string.IsNullOrEmpty(text))
+				return;
+			size = TextRenderer.MeasureText(text, UiStyle.Face, new Size(520, 0),
+				TextFormatFlags.WordBreak);
+			e.ToolTipSize = new Size(size.Width + 20, size.Height + 14);
+		}
+
+		private void OnTipDraw(object sender, DrawToolTipEventArgs e)
+		{
+			e.DrawBackground();
+			e.DrawBorder();
+			TextRenderer.DrawText(e.Graphics, e.ToolTipText, UiStyle.Face, e.Bounds,
+				Color.FromArgb(16, 28, 40),
+				TextFormatFlags.WordBreak | TextFormatFlags.VerticalCenter |
+				TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+		}
+
 		private static NumericUpDown MakeXyz(Control parent, string title, int x)
 		{
 			Label l = new Label();
@@ -601,8 +789,81 @@ namespace RoboSharpControl
 		private void OnFirstShown(object sender, EventArgs e)
 		{
 			Shown -= OnFirstShown;
+			WindowState = FormWindowState.Maximized;
+			ApplySplitterDistances();
 			RefreshPorts();
 			TryOpenPort(true);
+		}
+
+		private void SaveSplitterDistances()
+		{
+			List<SplitContainer> found = new List<SplitContainer>();
+			List<string> parts = new List<string>();
+			int i;
+			CollectSplitters(this, found);
+			for (i = 0; i < found.Count; i++)
+				parts.Add(found[i].SplitterDistance.ToString(CultureInfo.InvariantCulture));
+			settings.SplitDistances = string.Join(",", parts.ToArray());
+		}
+
+		private void ApplySplitterDistances()
+		{
+			List<SplitContainer> found = new List<SplitContainer>();
+			string[] parts;
+			int i;
+			int distance;
+			CollectSplitters(this, found);
+			if (string.IsNullOrEmpty(settings.SplitDistances))
+				return;
+			parts = settings.SplitDistances.Split(',');
+			for (i = 0; i < found.Count; i++)
+			{
+				if (i >= parts.Length)
+					break;
+				if (!int.TryParse(parts[i].Trim(), NumberStyles.Integer,
+					CultureInfo.InvariantCulture, out distance))
+					continue;
+				ApplyOneSplitter(found[i], distance);
+			}
+		}
+
+		private static void ApplyOneSplitter(SplitContainer split, int distance)
+		{
+			int minPx;
+			int maxPx;
+			if ((split == null) || (split.Width < 50) || (split.Height < 50))
+				return;
+			minPx = split.Panel1MinSize;
+			if (split.Orientation == Orientation.Vertical)
+				maxPx = split.Width - split.SplitterWidth - split.Panel2MinSize;
+			else
+				maxPx = split.Height - split.SplitterWidth - split.Panel2MinSize;
+			if (maxPx < minPx)
+				return;
+			if (distance < minPx)
+				distance = minPx;
+			if (distance > maxPx)
+				distance = maxPx;
+			try
+			{
+				split.SplitterDistance = distance;
+			}
+			catch
+			{
+			}
+		}
+
+		private static void CollectSplitters(Control root, List<SplitContainer> found)
+		{
+			SplitContainer split;
+			int childIndex;
+			if (root == null)
+				return;
+			split = root as SplitContainer;
+			if (split != null)
+				found.Add(split);
+			for (childIndex = 0; childIndex < root.Controls.Count; childIndex++)
+				CollectSplitters(root.Controls[childIndex], found);
 		}
 
 		private void OnConnectClick(object sender, EventArgs e)
@@ -695,6 +956,26 @@ namespace RoboSharpControl
 			Log("HOME " + letter);
 		}
 
+		private void OnHome231Erect(object sender, EventArgs e)
+		{
+			if (!robot.IsOpen)
+			{
+				Log("H2>H3>H1>ERECT: not connected");
+				return;
+			}
+			SendAxisSettings();
+			robot.EnqueueLine("M211 S0");
+			robot.EnqueueLine("G28 S1 Y0");
+			robot.EnqueueLine("G28 S1 Z0");
+			robot.EnqueueLine("G28 S1 X0");
+			jointMode.Checked = true;
+			SetProgrammedToHomeOffset('Y');
+			SetProgrammedToHomeOffset('Z');
+			SetProgrammedToHomeOffset('X');
+			OnGoVertical();
+			Log("H2>H3>H1>ERECT queued");
+		}
+
 		private float HomeOffsetOf(char letter)
 		{
 			int axisIndex;
@@ -780,10 +1061,11 @@ namespace RoboSharpControl
 		private void OnGoVertical()
 		{
 			settingsPage.StoreToConfig();
-			float f = RapidFeed();
+			float f = 40.0f; /* ERECT path speed, deg/s */
 			StringBuilder line = new StringBuilder("G0");
 			int axisIndex;
 			float[] machine = new float[6];
+			robot.EnqueueLine("G90");
 			robot.EnqueueLine("M211 S0");
 			for (axisIndex = 0; axisIndex < axes.Length; axisIndex++)
 			{
@@ -805,7 +1087,7 @@ namespace RoboSharpControl
 			j4.ValueDeg = machine[3];
 			applyingFeedback = false;
 			UpdateViewFromSliders();
-			Log("ERECT");
+			Log("ERECT F40");
 		}
 
 		private float RapidFeed()
@@ -869,6 +1151,7 @@ namespace RoboSharpControl
 
 		private void OnEstop(object sender, EventArgs e)
 		{
+			StopPosePlay(true);
 			StopGcodePlay(true);
 		}
 
@@ -989,11 +1272,14 @@ namespace RoboSharpControl
 		private void OnSavePose(object sender, EventArgs e)
 		{
 			NamedPose item;
+			SyncSequenceFromBox();
 			item.Name = "P" + (sequence.Count + 1).ToString();
 			item.Pose = CurrentPose();
 			item.Feed = feed.ValueDeg;
-			sequence.Add(item);
-			poseList.Items.Add(item);
+			if ((poseBox.TextLength > 0) && !poseBox.Text.EndsWith("\n"))
+				poseBox.AppendText(Environment.NewLine);
+			poseBox.AppendText(FormatPoseLine(item) + Environment.NewLine);
+			SyncSequenceFromBox();
 			SaveSequence();
 		}
 
@@ -1027,13 +1313,54 @@ namespace RoboSharpControl
 			return true;
 		}
 
+		private void RememberPoseMark()
+		{
+			if ((poseBox == null) || poseColoring)
+				return;
+			/* Clicking >>Line steals focus and can collapse SelectionLength to 0.
+			   Keep the last non-empty mark so a two-line drag still counts. */
+			if (!poseBox.Focused && (poseBox.SelectionLength < 1))
+				return;
+			poseMarkStart = poseBox.SelectionStart;
+			poseMarkLen = poseBox.SelectionLength;
+		}
+
 		private int[] SelectedPoseOrder()
 		{
 			List<int> order = new List<int>();
-			int selIndex;
-			for (selIndex = 0; selIndex < poseList.SelectedIndices.Count; selIndex++)
-				order.Add(poseList.SelectedIndices[selIndex]);
-			order.Sort();
+			int startLine;
+			int endLine;
+			int lineIndex;
+			int poseIndex;
+			int markStart;
+			int markLen;
+			string[] raw;
+
+			SyncSequenceFromBox();
+			if (poseBox.TextLength < 1)
+				return order.ToArray();
+			markStart = poseBox.SelectionStart;
+			markLen = poseBox.SelectionLength;
+			if ((markLen < 1) && (poseMarkLen > 0))
+			{
+				markStart = poseMarkStart;
+				markLen = poseMarkLen;
+			}
+			startLine = poseBox.GetLineFromCharIndex(markStart);
+			endLine = poseBox.GetLineFromCharIndex(markStart + markLen);
+			if (endLine < startLine)
+				endLine = startLine;
+			raw = poseBox.Lines;
+			poseIndex = -1;
+			for (lineIndex = 0; lineIndex < raw.Length; lineIndex++)
+			{
+				NamedPose parsed;
+				if (!TryParsePoseLine(raw[lineIndex], out parsed))
+					continue;
+				poseIndex++;
+				if ((lineIndex >= startLine) && (lineIndex <= endLine))
+					order.Add(poseIndex);
+			}
 			return order.ToArray();
 		}
 
@@ -1063,8 +1390,12 @@ namespace RoboSharpControl
 			block.AppendLine("M211 S1");
 			block.AppendLine("G90");
 			block.AppendLine(FormatCartG0(startMm, feedRate));
+			block.AppendLine("M0");
 			block.AppendLine(FormatCartG0(endMm, feedRate));
+			block.AppendLine("M0");
+			block.AppendLine("M211 S0");
 			gcodeBox.AppendText(block.ToString());
+			EnsureM0AfterMoves();
 			gcodeBox.SelectionStart = gcodeBox.TextLength;
 			gcodeBox.ScrollToCaret();
 			SaveGcode();
@@ -1079,22 +1410,105 @@ namespace RoboSharpControl
 				mm.X, mm.Y, mm.Z, feedRate);
 		}
 
+		private static string FormatCartG0S1(ArmKinematics.Point3 mm, float feedRate)
+		{
+			return string.Format(CultureInfo.InvariantCulture,
+				"G0 X{0:0.000} Y{1:0.000} Z{2:0.000} F{3:0.000} S1",
+				mm.X, mm.Y, mm.Z, feedRate);
+		}
+
+		private void OnPointToGcode(object sender, EventArgs e)
+		{
+			int[] picked;
+			NamedPose item;
+			ArmKinematics.StickFigure fig;
+			float feedRate;
+			StringBuilder block;
+			picked = SelectedPoseOrder();
+			if (picked.Length < 1)
+			{
+				Log("P>Gcode: click a point line first");
+				return;
+			}
+			item = sequence[picked[0]];
+			fig = ArmKinematics.Forward(item.Pose);
+			feedRate = item.Feed;
+			if (feedRate < 1.0f)
+				feedRate = feed.ValueDeg;
+			if (feedRate < 1.0f)
+				feedRate = 1.0f;
+			block = new StringBuilder();
+			if ((gcodeBox.TextLength > 0) && !gcodeBox.Text.EndsWith("\n"))
+				block.AppendLine();
+			block.Append("; ");
+			block.Append(item.Name);
+			block.AppendLine(" Cartesian mm (G0 S1, no M211)");
+			block.AppendLine("G90");
+			block.AppendLine(FormatCartG0S1(fig.Wrist, feedRate));
+			block.AppendLine("M0");
+			gcodeBox.AppendText(block.ToString());
+			EnsureM0AfterMoves();
+			gcodeBox.SelectionStart = gcodeBox.TextLength;
+			gcodeBox.ScrollToCaret();
+			SaveGcode();
+			Log("P>Gcode " + item.Name + "  XYZ "
+				+ fig.Wrist.X.ToString("0.0", CultureInfo.InvariantCulture) + " "
+				+ fig.Wrist.Y.ToString("0.0", CultureInfo.InvariantCulture) + " "
+				+ fig.Wrist.Z.ToString("0.0", CultureInfo.InvariantCulture));
+		}
+
 		private void OnDeletePose(object sender, EventArgs e)
 		{
-			int idx = poseList.SelectedIndex;
-			if (idx < 0)
+			int startLine;
+			int endLine;
+			int lineIndex;
+			string[] raw;
+			StringBuilder keep;
+
+			if (poseBox.TextLength < 1)
 				return;
-			sequence.RemoveAt(idx);
-			poseList.Items.RemoveAt(idx);
+			startLine = poseBox.GetLineFromCharIndex(poseBox.SelectionStart);
+			endLine = poseBox.GetLineFromCharIndex(poseBox.SelectionStart + poseBox.SelectionLength);
+			if (endLine < startLine)
+				endLine = startLine;
+			raw = poseBox.Lines;
+			keep = new StringBuilder();
+			for (lineIndex = 0; lineIndex < raw.Length; lineIndex++)
+			{
+				if ((lineIndex >= startLine) && (lineIndex <= endLine))
+					continue;
+				keep.AppendLine(raw[lineIndex]);
+			}
+			poseBox.Text = keep.ToString();
+			SyncSequenceFromBox();
 			SaveSequence();
+		}
+
+		private void OnGoPoint(object sender, EventArgs e)
+		{
+			int[] picked = SelectedPoseOrder();
+			if (picked.Length < 1)
+			{
+				Log(">>Point: click a point line first");
+				return;
+			}
+			ApplySelectedPose(true);
 		}
 
 		private void ApplySelectedPose(bool send)
 		{
-			int idx = poseList.SelectedIndex;
-			if (idx < 0)
+			int[] picked = SelectedPoseOrder();
+			if (picked.Length < 1)
 				return;
-			NamedPose item = sequence[idx];
+			GoToPoseIndex(picked[0], send);
+		}
+
+		private void GoToPoseIndex(int idx, bool send)
+		{
+			NamedPose item;
+			if ((idx < 0) || (idx >= sequence.Count))
+				return;
+			item = sequence[idx];
 			applyingFeedback = true;
 			j1.ValueDeg = item.Pose.J1Deg;
 			j2.ValueDeg = item.Pose.J2Deg;
@@ -1105,27 +1519,265 @@ namespace RoboSharpControl
 			applyingFeedback = false;
 			UpdateViewFromSliders();
 			if (send)
+				SendAbsJointG0(item);
+		}
+
+		private void SendAbsJointG0(NamedPose item)
+		{
+			string line;
+			float f = item.Feed;
+			if (f < 1.0f)
+				f = feed.ValueDeg;
+			if (f < 1.0f)
+				f = 1.0f;
+			jointMode.Checked = true;
+			line = string.Format(CultureInfo.InvariantCulture,
+				"G0 X{0:0.000} Y{1:0.000} Z{2:0.000} A{3:0.000} F{4:0.000}",
+				JointWordFromMachine('X', item.Pose.J1Deg),
+				JointWordFromMachine('Y', item.Pose.J2Deg),
+				JointWordFromMachine('Z', item.Pose.J3Deg),
+				JointWordFromMachine('A', item.Pose.J4Deg), f);
+			/* Same FIFO as G-code RUN: EnqueueLine. Do not Abort or Start
+			   a new coordinated move that would flush a >>Line in progress. */
+			robot.EnqueueLine("G90");
+			robot.EnqueueLine("M211 S0");
+			robot.EnqueueLine(line);
+			Log(">>Point queued " + item.Name + "  Qhost=" +
+				robot.QueuedCount.ToString(CultureInfo.InvariantCulture) + "  J1=" +
+				item.Pose.J1Deg.ToString("0.0", CultureInfo.InvariantCulture) +
+				" J2=" + item.Pose.J2Deg.ToString("0.0", CultureInfo.InvariantCulture) +
+				" J3=" + item.Pose.J3Deg.ToString("0.0", CultureInfo.InvariantCulture) +
+				" J4=" + item.Pose.J4Deg.ToString("0.0", CultureInfo.InvariantCulture));
+		}
+
+		private void OnGoPointLine(object sender, EventArgs e)
+		{
+			int[] picked;
+			int indexA;
+			int indexB;
+			NamedPose poseA;
+			NamedPose poseB;
+			if (!robot.IsOpen)
 			{
-				jointMode.Checked = true;
-				robot.EnqueueLine("M211 S0");
-				SendCurrent();
+				Log(">>Line: not connected");
+				return;
 			}
+			picked = SelectedPoseOrder();
+			indexA = -1;
+			indexB = -1;
+			if (picked.Length >= 2)
+			{
+				indexA = picked[0];
+				indexB = picked[1];
+			}
+			else if ((picked.Length == 1) && ((picked[0] + 1) < sequence.Count))
+			{
+				indexA = picked[0];
+				indexB = picked[0] + 1;
+			}
+			if ((indexA < 0) || (indexB < 0) || (indexA >= sequence.Count) ||
+				(indexB >= sequence.Count))
+			{
+				Log(">>Line: highlight P1 and P2 (two point lines), or click P1 then >>Line");
+				return;
+			}
+			poseA = sequence[indexA];
+			poseB = sequence[indexB];
+			Log(">>Line pick " + poseA.Name + " -> " + poseB.Name
+				+ "  (sel=" + picked.Length.ToString(CultureInfo.InvariantCulture)
+				+ " lines, idx " + indexA.ToString(CultureInfo.InvariantCulture)
+				+ "+" + indexB.ToString(CultureInfo.InvariantCulture) + ")");
+			GoToPoseIndex(indexA, false);
+			StartJointLinePlay(poseA, poseB);
+		}
+
+		private void StartJointLinePlay(NamedPose poseA, NamedPose poseB)
+		{
+			float feedRate = poseA.Feed;
+			ArmKinematics.StickFigure figA = ArmKinematics.Forward(poseA.Pose);
+			ArmKinematics.StickFigure figB = ArmKinematics.Forward(poseB.Pose);
+			float dx = figB.Wrist.X - figA.Wrist.X;
+			float dy = figB.Wrist.Y - figA.Wrist.Y;
+			float dz = figB.Wrist.Z - figA.Wrist.Z;
+			float lenMm = (float)Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+
+			if (feedRate < 1.0f)
+				feedRate = feed.ValueDeg;
+			if (feedRate < 1.0f)
+				feedRate = 40.0f;
+			StopPosePlay(false);
+			StopGcodePlay(false);
+			StopLinePlay(false);
+			jointMode.Checked = true;
+			robot.EnqueueLine("G90");
+			robot.EnqueueLine("M211 S0");
+			robot.EnqueueLine(string.Format(CultureInfo.InvariantCulture,
+				"G0 X{0:0.000} Y{1:0.000} Z{2:0.000} A{3:0.000} F{4:0.000}",
+				JointWordFromMachine('X', poseA.Pose.J1Deg),
+				JointWordFromMachine('Y', poseA.Pose.J2Deg),
+				JointWordFromMachine('Z', poseA.Pose.J3Deg),
+				JointWordFromMachine('A', poseA.Pose.J4Deg), feedRate));
+			/* One Cartesian G0: 743 interpolates 1 mm wrist chords on-board.
+			   Do not send a G0 per millimetre (those were dropped). */
+			robot.EnqueueLine(FormatCartG0S1(figB.Wrist, feedRate));
+			{
+				applyingFeedback = true;
+				j1.ValueDeg = poseB.Pose.J1Deg;
+				j2.ValueDeg = poseB.Pose.J2Deg;
+				j3.ValueDeg = poseB.Pose.J3Deg;
+				j4.ValueDeg = poseB.Pose.J4Deg;
+				applyingFeedback = false;
+				UpdateViewFromSliders();
+			}
+			try
+			{
+				File.WriteAllText(segLogPath,
+					">>Line " + poseA.Name + " -> " + poseB.Name + Environment.NewLine);
+			}
+			catch
+			{
+			}
+			Log(">>Line " + poseA.Name + " -> " + poseB.Name
+				+ "  " + lenMm.ToString("0.0", CultureInfo.InvariantCulture)
+				+ " mm wrist  743 CART 1 mm chords  to X="
+				+ figB.Wrist.X.ToString("0.0", CultureInfo.InvariantCulture)
+				+ " Y=" + figB.Wrist.Y.ToString("0.0", CultureInfo.InvariantCulture)
+				+ " Z=" + figB.Wrist.Z.ToString("0.0", CultureInfo.InvariantCulture));
+		}
+
+		private void OnLinePlayTick()
+		{
+			/* Line G0s are dumped in StartJointLinePlay so the 743 can splice. */
+		}
+
+		private void StopLinePlay(bool abortMotion)
+		{
+			linePlayIndex = -1;
+			linePlay.Clear();
+			if ((playIndex < 0) && (posePlayIndex < 0))
+				playTimer.Stop();
+			if (abortMotion)
+				robot.Abort();
+		}
+
+		private void HighlightPoseIndex(int poseIndex)
+		{
+			string[] raw;
+			int lineIndex;
+			int poseAt;
+			int start;
+			int length;
+			ColorizePoseBox();
+			raw = poseBox.Lines;
+			poseAt = -1;
+			for (lineIndex = 0; lineIndex < raw.Length; lineIndex++)
+			{
+				NamedPose parsed;
+				if (!TryParsePoseLine(raw[lineIndex], out parsed))
+					continue;
+				poseAt++;
+				if (poseAt != poseIndex)
+					continue;
+				start = poseBox.GetFirstCharIndexFromLine(lineIndex);
+				if (start < 0)
+					return;
+				length = raw[lineIndex].Length;
+				if (length < 1)
+					length = 1;
+				poseBox.Select(start, length);
+				poseBox.SelectionBackColor = Color.FromArgb(255, 220, 120);
+				poseBox.ScrollToCaret();
+				return;
+			}
+		}
+
+		private void OnPlayPoses(object sender, EventArgs e)
+		{
+			if ((posePlayIndex >= 0) || (playIndex >= 0) || (linePlayIndex >= 0))
+				return;
+			if (!robot.IsOpen)
+			{
+				Log("Point Play: not connected");
+				return;
+			}
+			SyncSequenceFromBox();
+			if (sequence.Count < 1)
+			{
+				Log("Point Play: no points");
+				return;
+			}
+			if (posePlayButton != null)
+				posePlayButton.Enabled = false;
+			poseBox.ReadOnly = true;
+			posePlayIndex = 0;
+			playSentAt = DateTime.MinValue;
+			playTimer.Start();
+			Log("Point Play " + sequence.Count.ToString(CultureInfo.InvariantCulture) + " points");
+		}
+
+		private void OnStopPoses(object sender, EventArgs e)
+		{
+			StopLinePlay(false);
+			StopPosePlay(true);
+		}
+
+		private void StopPosePlay(bool abortMotion)
+		{
+			posePlayIndex = -1;
+			if (poseBox != null)
+				poseBox.ReadOnly = false;
+			if (posePlayButton != null)
+				posePlayButton.Enabled = true;
+			ColorizePoseBox();
+			if ((playIndex < 0) && (linePlayIndex < 0))
+				playTimer.Stop();
+			if (abortMotion)
+				robot.Abort();
+		}
+
+		private void OnGoGcodeLine(object sender, EventArgs e)
+		{
+			int lineIndex;
+			string word;
+			if (!robot.IsOpen)
+			{
+				Log(">>Line: not connected");
+				return;
+			}
+			if (gcodeBox.Lines.Length < 1)
+				return;
+			lineIndex = gcodeBox.GetLineFromCharIndex(gcodeBox.SelectionStart);
+			if ((lineIndex < 0) || (lineIndex >= gcodeBox.Lines.Length))
+				return;
+			word = StripGcodeComment(gcodeBox.Lines[lineIndex]);
+			if (word.Length < 1)
+			{
+				Log(">>Line: empty / comment");
+				return;
+			}
+			HighlightGcodeRawLine(lineIndex);
+			robot.EnqueueLine(word);
+			Log(">>Line " + word);
 		}
 
 		private void OnPlay(object sender, EventArgs e)
 		{
-			if (playIndex >= 0)
+			if ((playIndex >= 0) || (posePlayIndex >= 0) || (linePlayIndex >= 0))
 				return;
 			if (!robot.IsOpen)
 			{
 				Log("G-code Play: not connected");
 				return;
 			}
+			EnsureM0AfterMoves();
 			if (BuildGcodePlay() == 0)
 			{
 				Log("G-code Play: no commands");
 				return;
 			}
+			robot.Resume(); /* clear a leftover M0 so the first G0 can run */
+			gcodeHostPaused = false;
+			gcodeWaitHome = false;
 			gcodeBox.ReadOnly = true;
 			if (gcodeRunButton != null)
 				gcodeRunButton.Enabled = false;
@@ -1133,26 +1785,80 @@ namespace RoboSharpControl
 			playSentAt = DateTime.MinValue;
 			HighlightGcodeRawLine(gcodePlayRawIndex[0]);
 			playTimer.Start();
-			Log("G-code Run " + gcodePlayWords.Length.ToString(CultureInfo.InvariantCulture) + " lines");
+			Log("G-code Run " + gcodePlayWords.Length.ToString(CultureInfo.InvariantCulture)
+				+ " lines — M0 holds; Resume 0x01 to continue");
 		}
 
 		private void OnStopPlay(object sender, EventArgs e)
 		{
+			StopLinePlay(false);
 			StopGcodePlay(true);
 		}
 
 		private void StopGcodePlay(bool abortMotion)
 		{
-			playTimer.Stop();
 			playIndex = -1;
+			gcodeHostPaused = false;
+			gcodeWaitHome = false;
 			if (gcodeBox != null)
 				gcodeBox.ReadOnly = false;
 			if (gcodeRunButton != null)
 				gcodeRunButton.Enabled = true;
 			ClearGcodeHighlight();
-			ColorizeGcode();
+			if ((posePlayIndex < 0) && (linePlayIndex < 0))
+				playTimer.Stop();
 			if (abortMotion)
 				robot.Abort();
+		}
+
+		private static bool GcodeLineIsMove(string line)
+		{
+			string t;
+			if (string.IsNullOrEmpty(line))
+				return false;
+			t = line.TrimStart();
+			if (t.Length < 2)
+				return false;
+			if ((t[0] != 'G') && (t[0] != 'g'))
+				return false;
+			return (t[1] == '0') || (t[1] == '1');
+		}
+
+		private static bool IsG28Line(string line)
+		{
+			string n;
+			if (string.IsNullOrEmpty(line))
+				return false;
+			n = line.TrimStart();
+			if (n.Length < 3)
+				return false;
+			if ((n[0] != 'G') && (n[0] != 'g'))
+				return false;
+			return n.StartsWith("G28", StringComparison.OrdinalIgnoreCase);
+		}
+
+		private static bool IsM0Line(string line)
+		{
+			string n;
+			if (string.IsNullOrEmpty(line))
+				return false;
+			n = line.TrimStart();
+			if (n.Length < 2)
+				return false;
+			if ((n[0] != 'M') && (n[0] != 'm'))
+				return false;
+			if (n[1] != '0')
+				return false;
+			if ((n.Length > 2) && char.IsDigit(n[2]))
+				return false;
+			return true;
+		}
+
+		private bool NextGcodePlayIsM0(int index)
+		{
+			if ((gcodePlayWords == null) || ((index + 1) >= gcodePlayWords.Length))
+				return false;
+			return IsM0Line(gcodePlayWords[index + 1]);
 		}
 
 		private int BuildGcodePlay()
@@ -1303,6 +2009,8 @@ namespace RoboSharpControl
 				length = 1;
 			gcodeBox.Select(start, length);
 			gcodeBox.SelectionBackColor = Color.FromArgb(255, 220, 120);
+			gcodeHlStart = start;
+			gcodeHlLen = length;
 			gcodeBox.ScrollToCaret();
 		}
 
@@ -1310,10 +2018,16 @@ namespace RoboSharpControl
 		{
 			if (gcodeBox == null)
 				return;
-			int mark = gcodeBox.SelectionStart;
-			gcodeBox.SelectAll();
-			gcodeBox.SelectionBackColor = gcodeBox.BackColor;
-			gcodeBox.Select(mark, 0);
+			if ((gcodeHlStart >= 0) && (gcodeHlStart < gcodeBox.TextLength))
+			{
+				int n = gcodeHlLen;
+				if ((gcodeHlStart + n) > gcodeBox.TextLength)
+					n = gcodeBox.TextLength - gcodeHlStart;
+				gcodeBox.Select(gcodeHlStart, n);
+				gcodeBox.SelectionBackColor = gcodeBox.BackColor;
+			}
+			gcodeHlStart = -1;
+			gcodeHlLen = 0;
 		}
 
 		private void OnPlayTick(object sender, EventArgs e)
@@ -1330,19 +2044,99 @@ namespace RoboSharpControl
 
 		private void OnPlayTickCore()
 		{
+			if (linePlayIndex >= 0)
+			{
+				OnLinePlayTick();
+				return;
+			}
+			if (posePlayIndex >= 0)
+			{
+				OnPosePlayTick();
+				return;
+			}
 			if ((gcodePlayWords == null) || (playIndex < 0) ||
 				(playIndex >= gcodePlayWords.Length))
 			{
-				StopGcodePlay(false);
-				statusQueue.Text = "G-code done";
+				if (playIndex >= 0)
+				{
+					StopGcodePlay(false);
+					statusQueue.Text = "G-code done";
+				}
 				return;
 			}
+			if (gcodeHostPaused || gcodeWaitHome)
+				return;
 			if (robot.IsBusy)
 				return;
 			HighlightGcodeRawLine(gcodePlayRawIndex[playIndex]);
 			robot.EnqueueLine(gcodePlayWords[playIndex]);
 			playSentAt = DateTime.UtcNow;
+			if (IsG28Line(gcodePlayWords[playIndex]))
+			{
+				playIndex++;
+				gcodeWaitHome = true;
+				playTimer.Stop();
+				statusQueue.Text = "G28 — holding G-code";
+				Log("G28 running — later G-code waits for HOME DONE");
+				return;
+			}
+			if (IsM0Line(gcodePlayWords[playIndex]))
+			{
+				playIndex++;
+				PauseHostAtM0();
+				return;
+			}
+			if (GcodeLineIsMove(gcodePlayWords[playIndex]) &&
+				!NextGcodePlayIsM0(playIndex))
+			{
+				robot.EnqueueLine("M0");
+				playIndex++;
+				PauseHostAtM0();
+				return;
+			}
 			playIndex++;
+		}
+
+		private void PauseHostAtM0()
+		{
+			gcodeHostPaused = true;
+			playTimer.Stop();
+			statusQueue.Text = "M0 pause — Resume 0x01";
+			Log("M0 pause — press Resume 0x01");
+		}
+
+		private void OnResumeGcode(object sender, EventArgs e)
+		{
+			robot.Resume();
+			if (!gcodeHostPaused || (playIndex < 0))
+				return;
+			gcodeHostPaused = false;
+			playTimer.Start();
+			Log("Resume G-code");
+		}
+
+		private void OnPosePlayTick()
+		{
+			int dwellMs;
+			if (posePlayIndex >= sequence.Count)
+			{
+				StopPosePlay(false);
+				statusQueue.Text = "Points done";
+				return;
+			}
+			if (robot.IsBusy)
+				return;
+			GoToPoseIndex(posePlayIndex, true);
+			HighlightPoseIndex(posePlayIndex);
+			/* G4 waits for the G0 to finish on the 743, then dwells.
+			   Host ACK is not motion-done; without G4, P2 spliced onto P1. */
+			dwellMs = (int)((double)dwellBox.Value * 1000.0);
+			if (dwellMs < 1)
+				dwellMs = 1;
+			robot.EnqueueLine(string.Format(CultureInfo.InvariantCulture,
+				"G4 P{0}", dwellMs));
+			playSentAt = DateTime.UtcNow;
+			posePlayIndex++;
 		}
 
 		private void OnPumpTick(object sender, EventArgs e)
@@ -1350,7 +2144,15 @@ namespace RoboSharpControl
 			try
 			{
 				robot.Pump();
-				if ((playIndex >= 0) && (gcodePlayWords != null))
+				if (linePlayIndex >= 0)
+					statusQueue.Text = "Line " + linePlayIndex.ToString(CultureInfo.InvariantCulture)
+						+ "/" + linePlay.Count.ToString(CultureInfo.InvariantCulture)
+						+ " Q " + robot.QueuedCount.ToString(CultureInfo.InvariantCulture);
+				else if (posePlayIndex >= 0)
+					statusQueue.Text = "Points " + posePlayIndex.ToString(CultureInfo.InvariantCulture)
+						+ "/" + sequence.Count.ToString(CultureInfo.InvariantCulture)
+						+ " Q " + robot.QueuedCount.ToString(CultureInfo.InvariantCulture);
+				else if ((playIndex >= 0) && (gcodePlayWords != null))
 					statusQueue.Text = "G-code " + playIndex.ToString(CultureInfo.InvariantCulture)
 						+ "/" + gcodePlayWords.Length.ToString(CultureInfo.InvariantCulture)
 						+ " Q " + robot.QueuedCount.ToString(CultureInfo.InvariantCulture);
@@ -1393,7 +2195,22 @@ namespace RoboSharpControl
 
 		private void OnRobotLine(string line)
 		{
-			SafeInvoke(delegate { Log(line); });
+			SafeInvoke(delegate
+			{
+				Log(line);
+				if ((line.IndexOf(">HOME:", StringComparison.OrdinalIgnoreCase) >= 0) &&
+					(line.IndexOf("DONE", StringComparison.OrdinalIgnoreCase) >= 0))
+					OnHomeDoneFromRobot();
+			});
+		}
+
+		private void OnHomeDoneFromRobot()
+		{
+			if (!gcodeWaitHome || (playIndex < 0))
+				return;
+			gcodeWaitHome = false;
+			playTimer.Start();
+			Log("HOME DONE — G-code continues");
 		}
 
 		private void OnRobotStatus(string text)
@@ -1414,7 +2231,7 @@ namespace RoboSharpControl
 				j2.SetLiveDeg(pose.J2Deg);
 				j3.SetLiveDeg(pose.J3Deg);
 				j4.SetLiveDeg(pose.J4Deg);
-				if (playIndex >= 0)
+				if ((playIndex >= 0) || (posePlayIndex >= 0) || (linePlayIndex >= 0))
 					return;
 				if ((DateTime.UtcNow - lastUserMove).TotalMilliseconds < 900.0)
 					return;
@@ -1432,6 +2249,21 @@ namespace RoboSharpControl
 		{
 			if (!string.IsNullOrEmpty(text) && text.StartsWith(">PO:", StringComparison.Ordinal))
 				return;
+			if (!string.IsNullOrEmpty(text)
+				&& (text.StartsWith(">SEG:", StringComparison.Ordinal)
+					|| text.StartsWith(">CART:", StringComparison.Ordinal)
+					|| text.StartsWith(">LN:", StringComparison.Ordinal)
+					|| text.StartsWith(">CAN:", StringComparison.Ordinal)
+					|| text.StartsWith(">>Line", StringComparison.Ordinal)))
+			{
+				try
+				{
+					File.AppendAllText(segLogPath, text + Environment.NewLine);
+				}
+				catch
+				{
+				}
+			}
 			LogColored(text, ColorForLogLine(text));
 		}
 
@@ -1443,6 +2275,11 @@ namespace RoboSharpControl
 				|| text.IndexOf("error", StringComparison.OrdinalIgnoreCase) >= 0
 				|| text.StartsWith("IK ", StringComparison.Ordinal))
 				return Color.FromArgb(255, 96, 96);
+			if (text.StartsWith(">CAN:", StringComparison.Ordinal)
+				|| text.StartsWith(">LN:", StringComparison.Ordinal)
+				|| text.StartsWith(">SEG:", StringComparison.Ordinal)
+				|| text.StartsWith(">CART:", StringComparison.Ordinal))
+				return Color.FromArgb(255, 180, 60);
 			if (text.StartsWith(">Hy:", StringComparison.Ordinal))
 				return Color.FromArgb(255, 210, 80);
 			if (text.StartsWith(">PO:", StringComparison.Ordinal))
@@ -1475,26 +2312,32 @@ namespace RoboSharpControl
 
 		private void LoadSequence()
 		{
-			if (!File.Exists(sequencePath))
+			StringBuilder shown;
+			string[] lines;
+			int lineIndex;
+			if (poseBox == null)
 				return;
-			string[] lines = File.ReadAllLines(sequencePath);
-			int i;
-			for (i = 0; i < lines.Length; i++)
+			if (!File.Exists(sequencePath))
 			{
-				string[] p = lines[i].Split(',');
-				if (p.Length < 6)
-					continue;
-				NamedPose item;
-				item.Name = p[0];
-				item.Pose.J1Deg = ParseF(p[1]);
-				item.Pose.J2Deg = ParseF(p[2]);
-				item.Pose.J3Deg = ParseF(p[3]);
-				item.Pose.J4Deg = ParseF(p[4]);
-				item.Pose.Grip = ParseF(p[5]);
-				item.Feed = (p.Length > 6) ? ParseF(p[6]) : 40.0f;
-				sequence.Add(item);
-				poseList.Items.Add(item);
+				poseBox.Text = "; Saved points. Save pose appends a line. Edit freely."
+					+ Environment.NewLine;
+				ColorizePoseBox();
+				return;
 			}
+			lines = File.ReadAllLines(sequencePath);
+			shown = new StringBuilder();
+			for (lineIndex = 0; lineIndex < lines.Length; lineIndex++)
+			{
+				NamedPose item;
+				string raw = lines[lineIndex];
+				if (TryParsePoseLine(raw, out item))
+					shown.AppendLine(FormatPoseLine(item));
+				else
+					shown.AppendLine(raw);
+			}
+			poseBox.Text = shown.ToString();
+			SyncSequenceFromBox();
+			ColorizePoseBox();
 		}
 
 		private static string DefaultGcode()
@@ -1505,7 +2348,9 @@ namespace RoboSharpControl
 				"M211 S1" + Environment.NewLine +
 				"G90" + Environment.NewLine +
 				"G0 X0 Y250 Z0 F30" + Environment.NewLine +
+				"M0" + Environment.NewLine +
 				"G0 X80 Y250 Z0 F30" + Environment.NewLine +
+				"M0" + Environment.NewLine +
 				"M211 S0" + Environment.NewLine;
 		}
 
@@ -1515,7 +2360,57 @@ namespace RoboSharpControl
 				gcodeBox.Text = File.ReadAllText(gcodePath);
 			else
 				gcodeBox.Text = DefaultGcode();
+			EnsureM0AfterMoves();
 			ColorizeGcode();
+		}
+
+		private void EnsureM0AfterMoves()
+		{
+			string[] raw;
+			StringBuilder sb;
+			int lineIndex;
+			int caret;
+			if (gcodeBox == null)
+				return;
+			raw = gcodeBox.Lines;
+			sb = new StringBuilder();
+			for (lineIndex = 0; lineIndex < raw.Length; lineIndex++)
+			{
+				string stripped;
+				sb.AppendLine(raw[lineIndex]);
+				stripped = StripGcodeComment(raw[lineIndex]);
+				if (!GcodeLineIsMove(stripped))
+					continue;
+				if (NextVisibleGcodeIsM0(raw, lineIndex))
+					continue;
+				sb.AppendLine("M0");
+			}
+			caret = gcodeBox.SelectionStart;
+			gcodeBox.Text = sb.ToString();
+			if (caret > gcodeBox.TextLength)
+				caret = gcodeBox.TextLength;
+			gcodeBox.SelectionStart = caret;
+			ColorizeGcode();
+		}
+
+		private static bool NextVisibleGcodeIsM0(string[] raw, int afterIndex)
+		{
+			int look;
+			string n;
+			for (look = afterIndex + 1; look < raw.Length; look++)
+			{
+				n = StripGcodeComment(raw[look]).TrimStart();
+				if (n.Length < 1)
+					continue;
+				if ((n[0] != 'M') && (n[0] != 'm'))
+					return false;
+				if ((n.Length < 2) || (n[1] != '0'))
+					return false;
+				if ((n.Length > 2) && char.IsDigit(n[2]))
+					return false;
+				return true;
+			}
+			return false;
 		}
 
 		private void SaveGcode()
@@ -1557,19 +2452,189 @@ namespace RoboSharpControl
 			Log("G-code loaded " + dlg.FileName);
 		}
 
+		private void OnSavePoseFile(object sender, EventArgs e)
+		{
+			SaveFileDialog dlg = new SaveFileDialog();
+			dlg.Title = "Save points";
+			dlg.Filter = "Points (*.txt;*.pts)|*.txt;*.pts|All files (*.*)|*.*";
+			dlg.DefaultExt = "txt";
+			dlg.FileName = Path.GetFileName(lastPoseFile);
+			dlg.InitialDirectory = Path.GetDirectoryName(lastPoseFile);
+			if (dlg.ShowDialog(this) != DialogResult.OK)
+				return;
+			SyncSequenceFromBox();
+			File.WriteAllText(dlg.FileName, poseBox.Text);
+			lastPoseFile = dlg.FileName;
+			SaveSequence();
+			Log("Points saved " + dlg.FileName);
+		}
+
+		private void OnLoadPoseFile(object sender, EventArgs e)
+		{
+			OpenFileDialog dlg = new OpenFileDialog();
+			dlg.Title = "Load points";
+			dlg.Filter = "Points (*.txt;*.pts)|*.txt;*.pts|All files (*.*)|*.*";
+			dlg.FileName = Path.GetFileName(lastPoseFile);
+			dlg.InitialDirectory = Path.GetDirectoryName(lastPoseFile);
+			if (dlg.ShowDialog(this) != DialogResult.OK)
+				return;
+			poseBox.Text = File.ReadAllText(dlg.FileName);
+			lastPoseFile = dlg.FileName;
+			SyncSequenceFromBox();
+			ColorizePoseBox();
+			SaveSequence();
+			Log("Points loaded " + dlg.FileName);
+		}
+
 		private void SaveSequence()
 		{
-			StringBuilder sb = new StringBuilder();
-			int i;
-			for (i = 0; i < sequence.Count; i++)
+			if (poseBox == null)
+				return;
+			SyncSequenceFromBox();
+			File.WriteAllText(sequencePath, poseBox.Text);
+		}
+
+		private static string FormatPoseLine(NamedPose item)
+		{
+			return string.Format(CultureInfo.InvariantCulture,
+				"{0}  J1={1:0.000}  J2={2:0.000}  J3={3:0.000}  J4={4:0.000}  G={5:0.000}  F={6:0.000}",
+				item.Name, item.Pose.J1Deg, item.Pose.J2Deg, item.Pose.J3Deg,
+				item.Pose.J4Deg, item.Pose.Grip, item.Feed);
+		}
+
+		private void SyncSequenceFromBox()
+		{
+			string[] raw;
+			int lineIndex;
+			sequence.Clear();
+			if (poseBox == null)
+				return;
+			raw = poseBox.Lines;
+			for (lineIndex = 0; lineIndex < raw.Length; lineIndex++)
 			{
-				NamedPose item = sequence[i];
-				sb.AppendFormat(CultureInfo.InvariantCulture,
-					"{0},{1:0.000},{2:0.000},{3:0.000},{4:0.000},{5:0.000},{6:0.000}\n",
-					item.Name, item.Pose.J1Deg, item.Pose.J2Deg, item.Pose.J3Deg,
-					item.Pose.J4Deg, item.Pose.Grip, item.Feed);
+				NamedPose item;
+				if (!TryParsePoseLine(raw[lineIndex], out item))
+					continue;
+				sequence.Add(item);
 			}
-			File.WriteAllText(sequencePath, sb.ToString());
+		}
+
+		private static bool TryParsePoseLine(string raw, out NamedPose item)
+		{
+			string[] parts;
+			item = default(NamedPose);
+			item.Name = "P";
+			item.Feed = 40.0f;
+			if (string.IsNullOrEmpty(raw))
+				return false;
+			raw = raw.Trim();
+			if (raw.StartsWith(";", StringComparison.Ordinal))
+				return false;
+			if (raw.IndexOf(',') >= 0)
+			{
+				parts = raw.Split(',');
+				if (parts.Length < 6)
+					return false;
+				item.Name = parts[0].Trim();
+				item.Pose.J1Deg = ParseF(parts[1]);
+				item.Pose.J2Deg = ParseF(parts[2]);
+				item.Pose.J3Deg = ParseF(parts[3]);
+				item.Pose.J4Deg = ParseF(parts[4]);
+				item.Pose.Grip = ParseF(parts[5]);
+				if (parts.Length > 6)
+					item.Feed = ParseF(parts[6]);
+				return item.Name.Length > 0;
+			}
+			parts = raw.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+			if (parts.Length < 2)
+				return false;
+			item.Name = parts[0];
+			int tokenIndex;
+			for (tokenIndex = 1; tokenIndex < parts.Length; tokenIndex++)
+			{
+				string token = parts[tokenIndex];
+				int eq = token.IndexOf('=');
+				string key;
+				string val;
+				if (eq <= 0)
+					continue;
+				key = token.Substring(0, eq).Trim().ToUpperInvariant();
+				val = token.Substring(eq + 1).Trim();
+				if (key == "J1")
+					item.Pose.J1Deg = ParseF(val);
+				else if (key == "J2")
+					item.Pose.J2Deg = ParseF(val);
+				else if (key == "J3")
+					item.Pose.J3Deg = ParseF(val);
+				else if (key == "J4")
+					item.Pose.J4Deg = ParseF(val);
+				else if ((key == "G") || (key == "GRIP"))
+					item.Pose.Grip = ParseF(val);
+				else if (key == "F")
+					item.Feed = ParseF(val);
+			}
+			return true;
+		}
+
+		private void OnPoseTextChanged(object sender, EventArgs e)
+		{
+			if (poseColoring)
+				return;
+			ColorizePoseBox();
+		}
+
+		private void ColorizePoseBox()
+		{
+			int caret;
+			int selLen;
+			int pos;
+			string text;
+			if ((poseBox == null) || poseColoring)
+				return;
+			poseColoring = true;
+			caret = poseBox.SelectionStart;
+			selLen = poseBox.SelectionLength;
+			text = poseBox.Text;
+			poseBox.SelectAll();
+			poseBox.SelectionColor = Color.FromArgb(230, 230, 230);
+			poseBox.SelectionBackColor = Color.Black;
+			pos = 0;
+			while (pos < text.Length)
+			{
+				char ch = text[pos];
+				int endAt;
+				Color ink;
+				if (ch == ';')
+				{
+					endAt = text.IndexOf('\n', pos);
+					if (endAt < 0)
+						endAt = text.Length;
+					poseBox.Select(pos, endAt - pos);
+					poseBox.SelectionColor = Color.FromArgb(110, 190, 110);
+					pos = endAt;
+					continue;
+				}
+				if (!GcodeWordStartsHere(text, pos) || !char.IsLetter(ch))
+				{
+					pos++;
+					continue;
+				}
+				endAt = GcodeWordEnd(text, pos);
+				if ((ch == 'P') || (ch == 'p'))
+					ink = Color.FromArgb(80, 210, 255);
+				else if ((ch == 'J') || (ch == 'j') || IsGcodeAxisLetter(ch) ||
+					(ch == 'G') || (ch == 'g') || (ch == 'F') || (ch == 'f'))
+					ink = Color.FromArgb(180, 230, 120);
+				else
+					ink = Color.FromArgb(230, 230, 230);
+				poseBox.Select(pos, endAt - pos);
+				poseBox.SelectionColor = ink;
+				pos = endAt;
+			}
+			if (caret > poseBox.TextLength)
+				caret = poseBox.TextLength;
+			poseBox.Select(caret, selLen);
+			poseColoring = false;
 		}
 
 		private static float ParseF(string s)

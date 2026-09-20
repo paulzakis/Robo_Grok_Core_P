@@ -13,6 +13,7 @@ namespace RoboSharpControl
 		public int WindowW;
 		public int WindowH;
 		public int WindowMaximized;
+		public string SplitDistances = "";
 
 		private static string PathName()
 		{
@@ -57,6 +58,8 @@ namespace RoboSharpControl
 					s.WindowH = ParseI(val, s.WindowH);
 				if (key == "WindowMaximized")
 					s.WindowMaximized = ParseI(val, 0);
+				if (key == "SplitDistances")
+					s.SplitDistances = val;
 			}
 			return s;
 		}
@@ -70,7 +73,8 @@ namespace RoboSharpControl
 				"WindowY=" + WindowY.ToString(CultureInfo.InvariantCulture) + "\r\n" +
 				"WindowW=" + WindowW.ToString(CultureInfo.InvariantCulture) + "\r\n" +
 				"WindowH=" + WindowH.ToString(CultureInfo.InvariantCulture) + "\r\n" +
-				"WindowMaximized=" + WindowMaximized.ToString(CultureInfo.InvariantCulture) + "\r\n");
+				"WindowMaximized=" + WindowMaximized.ToString(CultureInfo.InvariantCulture) + "\r\n" +
+				"SplitDistances=" + SplitDistances + "\r\n");
 		}
 
 		private static int ParseI(string val, int fallback)
