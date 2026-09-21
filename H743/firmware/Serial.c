@@ -209,7 +209,7 @@ void sendError(char *s)
 void sendHostMsg(const char *tag, const char *msg)
 {
 	COMPORT *host;
-	char line[160];
+	char line[240];
 
 	if ((tag == 0) || (msg == 0))
 		return;

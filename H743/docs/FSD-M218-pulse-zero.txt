@@ -1,0 +1,38 @@
+FSD — M218 pulse-counter zero and 743 vs 407 display
+
+Name
+  After a successful G28 on an axis, zero that axis’s pulse counters on both
+  boards. Live diagnostic: 743 pulses-since-home vs 407 hardware timer CNT.
+
+Why
+  POSITION stays at M216 (G90 still adds home offset). A separate since-home
+  count starts at 0, matching the 407 STEP/DIR timer after home. If they
+  diverge, pulses were lost in software or on the wire.
+
+M218
+  M218          — zero all installed axes
+  M218 Y        — zero Y (shoulder) only
+  Also run automatically from home_finish_ok for the axis that homed.
+
+743
+  pulseOrigin = POSITION (M216 pulses). Since-home = POSITION − origin.
+  CAN ID 0x210, data[0] = axis index, tells 407 to zero that timer.
+
+407
+  monitorHi = 0, TIMx->CNT = 0. Continues broadcasting ID 0x200+axis.
+
+Host
+  Panel “Pulse check”: 743Δ  407  err. Red if |err| > 4.
+  Button “M218 zero” sends M218.
+  10 Hz >PC: X=p/m/e Y=… (p=743Δ, m=407, e=p−m)
+
+Pass
+  After G28 Y: Y 743Δ=0 407=0 e=0. After >>Point, 743Δ ≈ 407.
+
+Fail
+  No >PC: lines (CAN down). 407 stays non-zero after home (zero frame lost).
+  |e| growing while moving (missing pulses).
+
+Out of scope
+  Setting POSITION itself to 0 (would break G90 + M216).
+  Changing homing speeds or pop-off.

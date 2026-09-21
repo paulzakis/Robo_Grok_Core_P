@@ -193,7 +193,7 @@ static void apply_axis_mcode(int code)
 		case 215: /* 0=home toward 0, 1=home away from zero */
 			M->HomingDirection = (v >= 0.5f) ? HOME_AWAY_FROM_ZERO : HOME_TOWARD_ZERO;
 			break;
-		case 216: /* home offset: G28 sets POSITION to this; G90 G0/G1 add it */
+		case 216: /* home offset units; pulses stay 0 at switch */
 			M->HomeDestinationInUnits = v;
 			M->HomeDestinationInPulses = (int32_t)(v * M->PulsesPerUnit);
 			break;
@@ -305,7 +305,24 @@ void M_Code_M665(void)
 	sendHostMsg("KIN", note);
 }
 void M_Code_M217(void) { apply_axis_mcode(217); }
-void M_Code_M218(void) { (void)WorkingCommand; }
+void M_Code_M218(void)
+{
+	int axis;
+	int any;
+
+	any = 0;
+	if (WorkingCommand.Present & (GCODE_PRESENT_X | GCODE_PRESENT_Y
+		| GCODE_PRESENT_Z | GCODE_PRESENT_A | GCODE_PRESENT_B | GCODE_PRESENT_C))
+		any = 1;
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+	{
+		if (!Motors[axis].MotorInstalled)
+			continue;
+		if (any && !motorArgPresent(&Motors[axis]))
+			continue;
+		CanPulseZero(axis);
+	}
+}
 void M_Code_M219(void) { (void)WorkingCommand; }
 void M_Code_M220(void) { (void)WorkingCommand; }
 void M_Code_M221(void) { (void)WorkingCommand; }

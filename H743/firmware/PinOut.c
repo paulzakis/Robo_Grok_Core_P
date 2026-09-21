@@ -112,6 +112,11 @@ void pinInitAll(void)
 	pinInit(PIN_CAN_ADDR2_PE4);
 	/* PE3 is Z Home1 on this PCB — not CAN address bit 3. */
 	pinInit(PIN_SAFETY_IN_PE15);
+#if defined(STM32F407xx)
+	/* Axis 5 monitor is TIM1 PE9 STEP / PE11 DIR. Leave PE5/PE6 as inputs. */
+	pinInit(PIN_AXIS5_STEP_PE5);
+	pinInit(PIN_AXIS5_DIR_PE6);
+#endif
 	/* Homes pinInit'd with timers. X Home PD15/PD14. LCD RST: 743 PA15, 407 PA9. */
 }
 

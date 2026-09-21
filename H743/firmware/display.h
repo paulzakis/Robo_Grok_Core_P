@@ -28,5 +28,6 @@ void UpdateScreen(SPI_LCD_HandleTypeDef *LcdHandler, LcdVariableInfo *table);
 void sendDiagLines(void);
 void DisplayIndexIncrement(void);
 void DisplayIndexDecrement(void);
+void DisplayNoteMonZero(int axis); /* 407 LCD snap = 0 after CAN zero */
 
 #endif

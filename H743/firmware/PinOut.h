@@ -213,8 +213,15 @@ typedef union {
 #define PIN_LPTIM2_IN1_PB10 (PIN_PORT_B | PIN_NUM_10 | PIN_AF_LPTIM2) /* Major_Shadow_Counter; short to PE11 */
 #define PIN_LPTIM2_IN2_PD11 (PIN_PORT_D | PIN_NUM_11 | PIN_AF_LPTIM2) /* unused: PD11 is C Home2 */
 
-/* Motion map PCB: X=TIM5 Y=TIM8 Z=TIM3 A=TIM2 B=TIM15 C=TIM4.
-   743 TIM1 PE11 master PWM. 407 B monitor is TIM1 PE9/PE11. */
+/* Motion STEP/DIR — PCB jumpers already in place (not add-on wires).
+   Axis  G   743 CONTROL              407 MONITOR
+   1     X   TIM5  PA0 / PA1          TIM5  PA0 / PA1     1:1
+   2     Y   TIM8  PC6 / PC7          TIM8  PC6 / PC7     1:1
+   3     Z   TIM3  PB4 / PB5          TIM3  PB4 / PB5     1:1
+   4     A   TIM2  PA5 / PB3          TIM2  PA5 / PB3     1:1
+   5     B   TIM15 PE5 / PE6          TIM1  PE9 / PE11    designed
+   6     C   TIM4  PB6 / PB7          TIM4  PB6 / PB7     1:1
+   743 TIM1 PE11 master PWM (PE7 ETR in, PB10 LPTIM2). 407 PE5/PE6 = inputs. */
 #define PIN_TIM1_ETR_PE7      (PIN_PORT_E | PIN_NUM_07 | PIN_AF_TIM1)
 #define PIN_TIM1_ETR_PE7_IN   (PIN_PORT_E | PIN_NUM_07 | INPUT_FLOATING) /* master: do not fight PE11 */
 #define PIN_TIM1_CH1_PE9      (PIN_PORT_E | PIN_NUM_09 | PIN_AF_TIM1) /* 407 B STEP */
@@ -241,8 +248,13 @@ typedef union {
 #define PIN_AXIS4_DIR_PB3   (PIN_PORT_B | PIN_NUM_03 | PIN_INIT_LOW | OUTPUT_PP_50MHZ) /* JTDO */
 #define PIN_AXIS4_HOME1_PD9  (PIN_PORT_D | PIN_NUM_09 | INPUT_PULLUP)
 #define PIN_AXIS4_HOME2_PD10 (PIN_PORT_D | PIN_NUM_10 | INPUT_PULLUP)
+#if defined(STM32H743xx)
 #define PIN_AXIS5_STEP_PE5  (PIN_PORT_E | PIN_NUM_05 | PIN_AF_TIM15) /* B TIM15 count-up only */
 #define PIN_AXIS5_DIR_PE6   (PIN_PORT_E | PIN_NUM_06 | PIN_INIT_LOW | OUTPUT_PP_50MHZ)
+#else
+#define PIN_AXIS5_STEP_PE5  (PIN_PORT_E | PIN_NUM_05 | INPUT_FLOATING) /* 407: not B; B is PE9 */
+#define PIN_AXIS5_DIR_PE6   (PIN_PORT_E | PIN_NUM_06 | INPUT_FLOATING) /* 407: not B; B is PE11 */
+#endif
 #define PIN_AXIS5_HOME1_PC5  (PIN_PORT_C | PIN_NUM_05 | INPUT_PULLUP)
 #define PIN_AXIS5_HOME2_PB2  (PIN_PORT_B | PIN_NUM_02 | INPUT_PULLUP)
 #define PIN_AXIS6_STEP_PB6  (PIN_PORT_B | PIN_NUM_06 | PIN_AF_TIM4) /* C */
@@ -261,7 +273,11 @@ typedef union {
 #endif
 #define PIN_TIM13_CH1_PA6  (PIN_PORT_A | PIN_NUM_06 | PIN_AF_TIM13) /* laser gate */
 #define PIN_TIM14_CH1_PA7  (PIN_PORT_A | PIN_NUM_07 | PIN_AF_TIM14) /* HSS2 PWM */
-#define PIN_HSS1_PE9       (PIN_PORT_E | PIN_NUM_09 | PIN_INIT_LOW | OUTPUT_PP_50MHZ) /* TIM1_CH1 unused */
+#if defined(STM32H743xx)
+#define PIN_HSS1_PE9       (PIN_PORT_E | PIN_NUM_09 | PIN_INIT_LOW | OUTPUT_PP_50MHZ)
+#else
+#define PIN_HSS1_PE9       PIN_UNDEFINED /* 407 PE9 is B STEP TIM1_CH1 */
+#endif
 #define PIN_HSS2_PA7       PIN_TIM14_CH1_PA7 /* HSS2 PWM */
 #define PIN_CAN_ADDR0_PE0  (PIN_PORT_E | PIN_NUM_00 | INPUT_PULLUP)
 #define PIN_CAN_ADDR1_PA8  (PIN_PORT_A | PIN_NUM_08 | INPUT_PULLUP)
@@ -269,7 +285,7 @@ typedef union {
 #define PIN_CAN_ADDR3_PE3  (PIN_PORT_E | PIN_NUM_03 | INPUT_PULLUP)
 #define PIN_SAFETY_IN_PE15 (PIN_PORT_E | PIN_NUM_15 | INPUT_PULLUP)
 #define PIN_CAN1_TX_PD1    (PIN_PORT_D | PIN_NUM_01 | PIN_AF_CAN1)
-#define PIN_CAN1_RX_PD0    (PIN_PORT_D | PIN_NUM_00 | PIN_AF_CAN1)
+#define PIN_CAN1_RX_PD0    (PIN_PORT_D | PIN_NUM_00 | PIN_AF_CAN1 | PIN_PUPPD_PULLUP)
 #define PIN_SPI2_SCK_PD3   (PIN_PORT_D | PIN_NUM_03 | PIN_AF_SPI2)
 #define PIN_SPI2_MOSI_PC3  (PIN_PORT_C | PIN_NUM_03 | PIN_AF_SPI2)
 #define PIN_SPI2_MISO_PC0  (PIN_PORT_C | PIN_NUM_00 | PIN_AF_SPI2)

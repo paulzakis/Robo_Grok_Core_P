@@ -181,16 +181,12 @@ LcdVariableInfo HomeSenseTable[] = {
 	{ (uint32_t)&Motors[3], "A", FUNC_MON_COUNT, COLOR_WHITE, COLOR_YELLOW, 3 },
 	{ (uint32_t)&Motors[4], "B", FUNC_MON_COUNT, COLOR_WHITE, COLOR_YELLOW, 4 },
 	{ (uint32_t)&Motors[5], "C", FUNC_MON_COUNT, COLOR_WHITE, COLOR_CYAN, 5 },
-	{ (uint32_t)&Lptim2Cnt, "LP2_CNT", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
-	{ (uint32_t)&Lptim2Maj, "LP2_Maj", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
-	{ (uint32_t)&DiagMptg, "MajLeft", FUNC_MAJOR_DIAG, COLOR_WHITE, COLOR_MAGENTA, 0 },
-	{ (uint32_t)&ADC_Channel[0].convAvg, "I1 V", FUNC_FLOAT, COLOR_WHITE, COLOR_CYAN, 0 },
-	{ (uint32_t)&ADC_Channel[1].convAvg, "I2 V", FUNC_FLOAT, COLOR_WHITE, COLOR_CYAN, 0 },
-	{ (uint32_t)&ADC_Channel[2].convAvg, "RTD C", FUNC_FLOAT, COLOR_WHITE, COLOR_YELLOW, 0 },
-	{ (uint32_t)&CartMode, "CART", FUNC_INT32, COLOR_WHITE, COLOR_MAGENTA, 0 },
-	{ (uint32_t)&CartTcpX, "TcpX", FUNC_FLOAT, COLOR_WHITE, COLOR_LIME, 0 },
-	{ (uint32_t)&CartTcpY, "TcpY", FUNC_FLOAT, COLOR_WHITE, COLOR_LIME, 0 },
-	{ (uint32_t)&CartTcpZ, "TcpZ", FUNC_FLOAT, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Tim2Smcr, "A_T2SM", FUNC_HEX32, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Tim15Smcr, "B_T15SM", FUNC_HEX32, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Tim4Smcr, "C_T4SM", FUNC_HEX32, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)&Pa5Pin, "PA5", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Pe5Pin, "PE5", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Pb6Pin, "PB6", FUNC_INT32, COLOR_WHITE, COLOR_LIME, 0 },
 	{ 0, "", FUNC_INT, 0, 0, 0 }
 };
 
@@ -221,5 +217,29 @@ LcdVariableInfo MonitorCountTable[] = {
 	{ (uint32_t)&Motors[3], "A", FUNC_MON_COUNT, COLOR_WHITE, COLOR_YELLOW, 3 },
 	{ (uint32_t)&Motors[4], "B", FUNC_MON_COUNT, COLOR_WHITE, COLOR_YELLOW, 4 },
 	{ (uint32_t)&Motors[5], "C", FUNC_MON_COUNT, COLOR_WHITE, COLOR_CYAN, 5 },
+	{ 0, "", FUNC_INT, 0, 0, 0 }
+};
+
+#if defined(STM32F407xx)
+static const char PinNoteB[] = "B TIM1 PE9/PE11 designed";
+static const char PinNotePe56[] = "PE5 PE6 floating inputs";
+#else
+static const char PinNoteB[] = "B TIM15 PE5/PE6 drive";
+static const char PinNotePe56[] = "TIM1 PE11 master PWM";
+#endif
+
+/* Page 9: live STEP/DIR pins from MotorTimerMap (review). */
+LcdVariableInfo PinMapTable[] = {
+	{ (uint32_t)1, "PINS", FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
+	{ (uint32_t)MotionRoleName, "Role", FUNC_ASCII, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)1, "Ax", FUNC_PIN_HDR, COLOR_WHITE, COLOR_YELLOW, 0 },
+	{ (uint32_t)&Motors[0], "X", FUNC_PIN_ROW, COLOR_WHITE, COLOR_LIME, 0 },
+	{ (uint32_t)&Motors[1], "Y", FUNC_PIN_ROW, COLOR_WHITE, COLOR_LIME, 1 },
+	{ (uint32_t)&Motors[2], "Z", FUNC_PIN_ROW, COLOR_WHITE, COLOR_LIME, 2 },
+	{ (uint32_t)&Motors[3], "A", FUNC_PIN_ROW, COLOR_WHITE, COLOR_YELLOW, 3 },
+	{ (uint32_t)&Motors[4], "B", FUNC_PIN_ROW, COLOR_WHITE, COLOR_YELLOW, 4 },
+	{ (uint32_t)&Motors[5], "C", FUNC_PIN_ROW, COLOR_WHITE, COLOR_CYAN, 5 },
+	{ (uint32_t)PinNoteB, "NoteB", FUNC_ASCII, COLOR_WHITE, COLOR_MAGENTA, 0 },
+	{ (uint32_t)PinNotePe56, "Note56", FUNC_ASCII, COLOR_WHITE, COLOR_MAGENTA, 0 },
 	{ 0, "", FUNC_INT, 0, 0, 0 }
 };

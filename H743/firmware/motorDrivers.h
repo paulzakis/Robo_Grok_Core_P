@@ -17,7 +17,8 @@
 
 /* CPU role. CONTROL = this project's motion generator (default).
    MONITOR = 743 STEP/DIR 1:1 onto TIM CH1/CH2. Extclk-1 falling CH1.
-   407 X = TIM1 PE9/PE11 (not TIM9). Y..C = TIM8/3/2/5/4. */
+   407 B = TIM1 PE9/PE11. X TIM5, Y TIM8, Z TIM3, A TIM2, C TIM4.
+   PE5/PE6 are inputs on 407 (743 B TIM15). */
 #define MOTION_ROLE_CONTROL  0
 #define MOTION_ROLE_MONITOR  1
 #ifndef MOTION_ROLE
@@ -449,7 +450,11 @@ float ClampToMachineLimitsInPulsesPerSec(float);
 float ClampToAxisLimitsInUPS(MotorStructure *, float);
 void UpdateAxisLimitAndRates(MotorStructure *);
 void UpdateAxisTravelLimits(MotorStructure *);
-float AxisClampTargetUnits(int axis, float target); /* M91 from home offset */
+float AxisClampTargetUnits(int axis, float target);
+float AxisWorkShift(int axis); /* SumOfAllMotorOffsets */
+float AxisWorkUnits(int axis); /* pulses/PPU + Sum */
+void AxisSelectWorkSys(int g54to59); /* G53=0, G54=1 … */
+int AxisFixtureIndex(void);
 void EnableAllMotionMotors(void);
 void DisableAllMotionMotors(void);
 void cleanupAfterAbortFinishes(void);
@@ -471,6 +476,7 @@ void BindMotorTimers(void);
 int MotionIsMonitor(void); /* 1 = MOTION_ROLE_MONITOR */
 extern const char MotionRoleName[];
 int32_t MonitorReadCount(int axis); /* 32-bit STEP/DIR count */
+void MonitorZeroCount(int axis); /* 407: CNT and overflow hi = 0 */
 int MonitorTimerNumber(int axis); /* 1,2,3,4,5,8 */
 void SetAxisTimerRole(MotorStructure *M, axisTimerRole_t role);
 int32_t ReadAxisMonitorCount(MotorStructure *M);
@@ -478,6 +484,7 @@ passFail_t PrepareMoveFromDeltas(const float deltaUnits[MAX_NUMBER_OF_MOTORS]);
 void CalculateMoveTiming(float Vpath);
 void ApplyMovePeriodDither(void);
 void InitMotionTimers(void);
+void Axis456GpioPulseTest(void); /* 743: 100 GPIO pulses on PA5/PE5/PB6 */
 #define TIM1_SYNC_MASTER  0
 #define TIM1_SYNC_SLAVE   1
 extern int Tim1IsSlave; /* 0 = PE11 drives net, 1 = PE11 Hi-Z, PE7 ETR */
@@ -487,7 +494,11 @@ extern uint32_t Lptim2Maj; /* unwrapped TIM1_CH2 edges / K (major steps) */
 extern uint32_t Axis1DirPin; /* X DIR PE6, refreshed 1 kHz */
 extern uint32_t Tim2Raw;   /* TIM2->CNT hardware pulse count */
 extern uint32_t Tim2Smcr;
+extern uint32_t Tim15Smcr;
+extern uint32_t Tim4Smcr;
 extern uint32_t Pa5Pin;    /* GPIOA IDR PA5 Axis 4 A STEP */
+extern uint32_t Pe5Pin;    /* GPIOE IDR PE5 Axis 5 B STEP */
+extern uint32_t Pb6Pin;    /* GPIOB IDR PB6 Axis 6 C STEP */
 extern uint32_t Tim4Cnt;   /* TIM4->CNT, intra-step PWM count not pulse count */
 extern uint32_t DiagMptg;
 extern int32_t MoveTargetPos[MAX_NUMBER_OF_MOTORS];

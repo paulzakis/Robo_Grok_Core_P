@@ -56,6 +56,10 @@ namespace RoboSharpControl
 		private SettingsPage settingsPage;
 		private Button movementTabButton;
 		private Button settingsTabButton;
+		private Label[] pulse743;
+		private Label[] pulse407;
+		private Label[] pulseErr;
+		private Label pulseFoot;
 		private Timer pumpTimer;
 		private Timer playTimer;
 		private int playIndex = -1;
@@ -427,17 +431,32 @@ namespace RoboSharpControl
 			poseHost.Controls.Add(poseBox);
 			poseHost.Controls.Add(poseBar);
 
-			left.Controls.Add(poseHost);
-			left.Controls.Add(buttons);
-			left.Controls.Add(xyz);
-			left.Controls.Add(modeRow);
-			left.Controls.Add(feed);
-			left.Controls.Add(grip);
-			left.Controls.Add(j4);
-			left.Controls.Add(j3);
-			left.Controls.Add(j2);
-			left.Controls.Add(j1);
-			left.Controls.Add(man);
+			Panel pulseHost = BuildPulsePanel();
+			Panel sliderHost = new Panel();
+			sliderHost.Dock = DockStyle.Fill;
+			sliderHost.BackColor = left.BackColor;
+			sliderHost.Controls.Add(buttons);
+			sliderHost.Controls.Add(xyz);
+			sliderHost.Controls.Add(modeRow);
+			sliderHost.Controls.Add(feed);
+			sliderHost.Controls.Add(grip);
+			sliderHost.Controls.Add(j4);
+			sliderHost.Controls.Add(j3);
+			sliderHost.Controls.Add(j2);
+			sliderHost.Controls.Add(j1);
+			sliderHost.Controls.Add(man);
+			SplitContainer leftSplit = new SplitContainer();
+			leftSplit.Orientation = Orientation.Horizontal;
+			leftSplit.Size = new Size(640, 900);
+			leftSplit.SplitterWidth = 8;
+			leftSplit.Panel1MinSize = 180;
+			leftSplit.Panel2MinSize = 160;
+			leftSplit.SplitterDistance = 560;
+			leftSplit.Dock = DockStyle.Fill;
+			leftSplit.BackColor = Color.FromArgb(40, 52, 66);
+			leftSplit.Panel1.Controls.Add(sliderHost);
+			leftSplit.Panel2.Controls.Add(pulseHost);
+			left.Controls.Add(leftSplit);
 
 			Panel logHost = MakePanel(DockStyle.Bottom, 160, Color.FromArgb(18, 22, 28));
 			logFont = UiStyle.Mono;
@@ -531,6 +550,18 @@ namespace RoboSharpControl
 			gcodeHost.Controls.Add(gcodeBox);
 			gcodeHost.Controls.Add(gcodeBar);
 
+			SplitContainer editors = new SplitContainer();
+			editors.Orientation = Orientation.Horizontal;
+			editors.Size = new Size(800, 600);
+			editors.SplitterWidth = 8;
+			editors.Panel1MinSize = 80;
+			editors.Panel2MinSize = 80;
+			editors.SplitterDistance = 280;
+			editors.Dock = DockStyle.Fill;
+			editors.BackColor = Color.FromArgb(40, 52, 66);
+			editors.Panel1.Controls.Add(gcodeHost);
+			editors.Panel2.Controls.Add(poseHost);
+
 			SplitContainer split = new SplitContainer();
 			split.Orientation = Orientation.Vertical;
 			split.SplitterWidth = 8;
@@ -540,7 +571,7 @@ namespace RoboSharpControl
 			split.Panel2MinSize = 200;
 			split.Dock = DockStyle.Fill;
 			split.BackColor = Color.FromArgb(40, 52, 66);
-			split.Panel1.Controls.Add(gcodeHost);
+			split.Panel1.Controls.Add(editors);
 			split.Panel2.Controls.Add(view);
 
 			Panel rightHost = new Panel();
@@ -640,6 +671,150 @@ namespace RoboSharpControl
 			StylePopupTab(movementTabButton, false);
 			StylePopupTab(settingsTabButton, true);
 			statusQueue.Text = "Settings";
+		}
+
+		private Panel BuildPulsePanel()
+		{
+			Panel pulseHost = new Panel();
+			Panel topBar = new Panel();
+			Label title;
+			Button zero;
+			TableLayoutPanel grid;
+			int row;
+			int col;
+			string[] heads = new string[] { "axis", "743 pulses", "407 CNT", "err" };
+			string[] names = new string[] { "X J1", "Y J2", "Z J3", "A J4", "B J5", "C J6" };
+
+			pulseHost.Dock = DockStyle.Fill;
+			pulseHost.BackColor = Color.FromArgb(28, 36, 48);
+			pulseHost.Padding = new Padding(8, 6, 8, 6);
+			topBar.Dock = DockStyle.Top;
+			topBar.Height = 48;
+			title = new Label();
+			title.Text = "Live pulse check  (743 vs 407)  — 0 after G28 idle or M218";
+			title.ForeColor = Color.FromArgb(200, 210, 220);
+			title.Font = UiStyle.FaceBold;
+			title.AutoSize = false;
+			title.Location = new Point(4, 8);
+			title.Size = new Size(430, 32);
+			zero = MakeButton("M218", 440, 4, 100);
+			zero.Click += delegate { robot.EnqueueLine("M218"); };
+			Tip(zero, "Zero 743 pulse count and 407 timer on all axes. Also runs 100 ms after TIM1 idle following G28.");
+			topBar.Controls.Add(title);
+			topBar.Controls.Add(zero);
+			pulseFoot = new Label();
+			pulseFoot.Dock = DockStyle.Bottom;
+			pulseFoot.Height = 32;
+			pulseFoot.ForeColor = Color.FromArgb(180, 200, 160);
+			pulseFoot.Font = UiStyle.Mono;
+			pulseFoot.TextAlign = ContentAlignment.MiddleLeft;
+			pulseFoot.Text = "waiting for >PC:";
+			grid = new TableLayoutPanel();
+			grid.Dock = DockStyle.Fill;
+			grid.ColumnCount = 4;
+			grid.RowCount = 7;
+			grid.BackColor = Color.FromArgb(28, 36, 48);
+			for (col = 0; col < 4; col++)
+				grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25.0f));
+			grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24.0f));
+			for (row = 0; row < 6; row++)
+				grid.RowStyles.Add(new RowStyle(SizeType.Percent, 16.6f));
+			for (col = 0; col < 4; col++)
+			{
+				Label head = PulseCell(heads[col], Color.FromArgb(160, 180, 200), UiStyle.Face);
+				grid.Controls.Add(head, col, 0);
+			}
+			pulse743 = new Label[6];
+			pulse407 = new Label[6];
+			pulseErr = new Label[6];
+			for (row = 0; row < 6; row++)
+			{
+				Label name = PulseCell(names[row], Color.FromArgb(200, 210, 220), UiStyle.FaceBold);
+				pulse743[row] = PulseCell("—", Color.White, UiStyle.Mono);
+				pulse407[row] = PulseCell("—", Color.White, UiStyle.Mono);
+				pulseErr[row] = PulseCell("—", Color.FromArgb(120, 220, 140), UiStyle.FaceBold);
+				grid.Controls.Add(name, 0, row + 1);
+				grid.Controls.Add(pulse743[row], 1, row + 1);
+				grid.Controls.Add(pulse407[row], 2, row + 1);
+				grid.Controls.Add(pulseErr[row], 3, row + 1);
+			}
+			pulseHost.Controls.Add(grid);
+			pulseHost.Controls.Add(pulseFoot);
+			pulseHost.Controls.Add(topBar);
+			return pulseHost;
+		}
+
+		private static Label PulseCell(string text, Color color, Font font)
+		{
+			Label lab = new Label();
+			lab.Text = text;
+			lab.ForeColor = color;
+			lab.Font = font;
+			lab.Dock = DockStyle.Fill;
+			lab.TextAlign = ContentAlignment.MiddleLeft;
+			lab.AutoSize = false;
+			return lab;
+		}
+
+		private void ApplyPulseLine(string line)
+		{
+			char[] letters = new char[] { 'X', 'Y', 'Z', 'A', 'B', 'C' };
+			int axis;
+			if (pulse743 == null)
+				return;
+			for (axis = 0; axis < 6; axis++)
+			{
+				string key = letters[axis].ToString() + "=";
+				int at = line.IndexOf(key, StringComparison.Ordinal);
+				int slash1;
+				int slash2;
+				int end;
+				string body;
+				string[] parts;
+				long p743;
+				long p407;
+				long err;
+				if (at < 0)
+					continue;
+				at += key.Length;
+				end = line.IndexOf(' ', at);
+				if (end < 0)
+					end = line.Length;
+				body = line.Substring(at, end - at);
+				slash1 = body.IndexOf('/');
+				slash2 = body.LastIndexOf('/');
+				if ((slash1 < 1) || (slash2 <= slash1))
+					continue;
+				parts = body.Split('/');
+				if (parts.Length < 3)
+					continue;
+				if (!long.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out p743))
+					continue;
+				if (!long.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out p407))
+					continue;
+				if (!long.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out err))
+					continue;
+				pulse743[axis].Text = p743.ToString(CultureInfo.InvariantCulture);
+				pulse407[axis].Text = p407.ToString(CultureInfo.InvariantCulture);
+				pulseErr[axis].Text = err.ToString(CultureInfo.InvariantCulture);
+				if ((err > 4) || (err < -4))
+					pulseErr[axis].ForeColor = Color.FromArgb(255, 90, 90);
+				else
+					pulseErr[axis].ForeColor = Color.FromArgb(120, 220, 140);
+			}
+			if (pulseFoot != null)
+				pulseFoot.Text = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture)
+					+ "  " + line;
+			try
+			{
+				File.WriteAllText(Path.Combine(Path.GetTempPath(), "RoboSharpPulse.txt"),
+					line + Environment.NewLine);
+			}
+			catch
+			{
+			}
+			if ((pulseFoot != null) && (line.IndexOf("ZERO", StringComparison.OrdinalIgnoreCase) >= 0))
+				pulseFoot.Text = line;
 		}
 
 		private void SendAxisSettings()
@@ -987,11 +1162,11 @@ namespace RoboSharpControl
 			return 0.0f;
 		}
 
-		/* Sliders / FK are machine degrees (switch = M216). G90 word is
-		   home-relative; the 743 adds M216 to get the machine target. */
-		private float JointWordFromMachine(char letter, float machineDeg)
+		/* Sliders / >PO: are work units: pulses/PPU + M216 + G54.
+		   G90 word is that same frame (743 subtracts M216+G54 to get pulses). */
+		private float JointWordFromMachine(char letter, float workDeg)
 		{
-			return machineDeg - HomeOffsetOf(letter);
+			return workDeg;
 		}
 
 		private void SetProgrammedToHomeOffset(char letter)
@@ -2143,6 +2318,18 @@ namespace RoboSharpControl
 		{
 			try
 			{
+				string jogPath = Path.Combine(Path.GetTempPath(), "RoboSharpJog.txt");
+				if (File.Exists(jogPath))
+				{
+					string jog = File.ReadAllText(jogPath);
+					File.Delete(jogPath);
+					string[] jogLines = jog.Split(new char[] { '\r', '\n' },
+						StringSplitOptions.RemoveEmptyEntries);
+					int jogIndex;
+					for (jogIndex = 0; jogIndex < jogLines.Length; jogIndex++)
+						robot.EnqueueLine(jogLines[jogIndex].Trim());
+					Log("jog-file " + jog.Replace("\r", " ").Replace("\n", " "));
+				}
 				robot.Pump();
 				if (linePlayIndex >= 0)
 					statusQueue.Text = "Line " + linePlayIndex.ToString(CultureInfo.InvariantCulture)
@@ -2197,6 +2384,16 @@ namespace RoboSharpControl
 		{
 			SafeInvoke(delegate
 			{
+				if (!string.IsNullOrEmpty(line) && line.StartsWith(">PC:", StringComparison.Ordinal))
+				{
+					ApplyPulseLine(line);
+					if (line.IndexOf("ZERO", StringComparison.OrdinalIgnoreCase) < 0
+						&& line.IndexOf("TXFAIL", StringComparison.OrdinalIgnoreCase) < 0)
+						return;
+				}
+				if (!string.IsNullOrEmpty(line) && line.IndexOf("COMPARE", StringComparison.Ordinal) >= 0
+					&& (pulseFoot != null))
+					pulseFoot.Text = line;
 				Log(line);
 				if ((line.IndexOf(">HOME:", StringComparison.OrdinalIgnoreCase) >= 0) &&
 					(line.IndexOf("DONE", StringComparison.OrdinalIgnoreCase) >= 0))

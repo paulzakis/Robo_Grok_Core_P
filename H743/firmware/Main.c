@@ -11,6 +11,7 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 #include "Main.h"
+#include "usb_otg_cdc.h"
 
 uint32_t SliceCnt;
 uint32_t tickCount;
@@ -278,6 +279,9 @@ int main(void)
 			break;
 		case 8:
 			UpdateScreen(&LCDSpi1, JointDegTable);
+			break;
+		case 9:
+			UpdateScreen(&LCDSpi1, PinMapTable);
 			break;
 		default:
 			UpdateScreen(&LCDSpi1, LcdVarsTable);

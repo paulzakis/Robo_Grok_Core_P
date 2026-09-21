@@ -75,13 +75,13 @@ static void execute_linear_move(int useRapid)
 			continue;
 		if ((WorkingCommand.Present & axisPresentBit[i]) == 0u)
 			continue;
-		cur = AppendQueueEndUnits(i); /* live POSITION, or end of queued move */
+		cur = AppendQueueEndUnits(i); /* machine units: pulses/PPU, 0 at home */
 		target = axis_word(i);
 		if (_IncrementalMove)
-			target = cur + target; /* G91: delta from planned end */
+			target = cur + target; /* G91: delta in units */
 		else
-			target = target + Motors[i].HomeDestinationInUnits; /* G90: M216 after G28 */
-		/* Linear mill travel stays >= 0. Rotary joints may be negative (M216). */
+			target = target - AxisWorkShift(i); /* G90 work → machine */
+		/* Linear mill travel stays >= 0. Rotary machine may be negative. */
 		if ((Motors[i].AxisType != ROTARY) && (target < 0.0f))
 			target = 0.0f;
 		target = AxisClampTargetUnits(i, target);
@@ -243,23 +243,38 @@ void G_Code_G20(void) { (void)WorkingCommand; }
 void G_Code_G21(void) { (void)WorkingCommand; }
 void G_Code_G28(void)
 {
-	/* Coarse-home canned cycle (HomeSense only). Axis letters select
-	   which axes; G28 X0 homes X. Each axis that finishes: POSITION = M216
-	   (0 if unset). Later G90 joint G0/G1 add that same M216 to the word.
-	   G28 S1 is accepted and means the same. Blocks via MotionIsBusy.
-	   Home returns G0/G1 default to joint angles. */
+	/* Coarse-home canned cycle. Each axis that finishes: pulses = 0,
+	   407 CNT = 0, units = M216 + G54. G90 word is those units. */
 	CartSetMode(0);
 	HomingBeginG28();
 }
 void G_Code_G29(void) { (void)WorkingCommand; }
 void G_Code_G38(void) { (void)WorkingCommand; }
-void G_Code_G53(void) { (void)WorkingCommand; }
-void G_Code_G54(void) { (void)WorkingCommand; }
-void G_Code_G55(void) { (void)WorkingCommand; }
-void G_Code_G56(void) { (void)WorkingCommand; }
-void G_Code_G57(void) { (void)WorkingCommand; }
-void G_Code_G58(void) { (void)WorkingCommand; }
-void G_Code_G59(void) { (void)WorkingCommand; }
+static void capture_fixture_args(void)
+{
+	int axis;
+	int idx;
+	MotorStructure *M;
+
+	idx = AxisFixtureIndex();
+	if ((idx < 0) || (idx >= NUM_FIXTURE_OFFSETS))
+		return;
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+	{
+		M = &Motors[axis];
+		if (!motorArgPresent(M))
+			continue;
+		M->FixtureOffsets[idx] = getMotorArgInNativeUnits(M);
+	}
+}
+
+void G_Code_G53(void) { AxisSelectWorkSys(53); }
+void G_Code_G54(void) { AxisSelectWorkSys(54); capture_fixture_args(); }
+void G_Code_G55(void) { AxisSelectWorkSys(55); capture_fixture_args(); }
+void G_Code_G56(void) { AxisSelectWorkSys(56); capture_fixture_args(); }
+void G_Code_G57(void) { AxisSelectWorkSys(57); capture_fixture_args(); }
+void G_Code_G58(void) { AxisSelectWorkSys(58); capture_fixture_args(); }
+void G_Code_G59(void) { AxisSelectWorkSys(59); capture_fixture_args(); }
 void G_Code_G70(void) { (void)WorkingCommand; }
 void G_Code_G71(void) { (void)WorkingCommand; }
 void G_Code_G73(void) { (void)WorkingCommand; }

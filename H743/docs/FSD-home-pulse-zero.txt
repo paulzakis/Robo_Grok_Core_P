@@ -1,0 +1,27 @@
+FSD — Home zeros pulse counters; units = pulses/PPU + M216 + G54
+
+Name
+  After a successful G28, 743 POSITION (pulses) and 407 CNT are 0.
+  Hydra23X10: SumOfAllMotorOffsets = G92 + G54 fixture + head [+ tool on Z]
+  + M216 home offset. Units = pulses/PPU + Sum. G90 pulses = (word − Sum)*PPU.
+  After G28, pulses = 0 (unlike Hydra which loaded HomeDestinationInPulses).
+
+Inputs
+  M216 home offset (units). G54–G59 work offset (default 0). G90 word is
+  units in that frame.
+
+Outputs
+  Pulses at the switch = 0. Units at the switch = M216 + G54.
+  Example: 100 PPU, M216 = −10, G54 = 0 → pulses 0, units −10.
+  G90 G0 to −10 is a zero-length move. Pulse check 743Δ and 407 are 0.
+
+Pass
+  Home Y: LCD PULSE 0, UNITS = M216. >PO: Y equals M216. 407 Y = 0.
+  G0 Y{M216} does not move.
+
+Fail
+  Pulses loaded to M216*PPU (old). G90 adds M216 again on top of that.
+
+Out of scope
+  G10 L2 setting G54 values (arrays exist, stay 0 until later).
+  Changing Cartesian millimetre G0 S1.

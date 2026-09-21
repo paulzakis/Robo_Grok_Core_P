@@ -16,7 +16,19 @@
 
 #define CAN_AXIS_N  ((int)MAX_NUMBER_OF_MOTORS)
 
-static volatile int32_t monCount[CAN_AXIS_N];
+volatile int32_t X_407_PulseCount;
+volatile int32_t Y_407_PulseCount;
+volatile int32_t Z_407_PulseCount;
+volatile int32_t A_407_PulseCount;
+volatile int32_t B_407_PulseCount;
+volatile int32_t C_407_PulseCount;
+
+static volatile int32_t *const pulse407Shadow[CAN_AXIS_N] = {
+	&X_407_PulseCount, &Y_407_PulseCount, &Z_407_PulseCount,
+	&A_407_PulseCount, &B_407_PulseCount, &C_407_PulseCount
+};
+
+static volatile int32_t monCount[CAN_AXIS_N]; /* alias via shadow; keep for compare */
 static volatile uint32_t monCountMs[CAN_AXIS_N];
 static int32_t monCountPrev[CAN_AXIS_N];
 static uint8_t monFrozenTicks[CAN_AXIS_N];
@@ -25,6 +37,14 @@ static int32_t moveStartMon[CAN_AXIS_N];
 static uint8_t moveStartValid;
 static uint8_t canReady;
 static uint32_t canVerifyAtMs;
+static int32_t pulseOrigin[CAN_AXIS_N]; /* POSITION at last M218 / G28 */
+static uint8_t zeroPendingMask;
+static uint8_t zeroTries[CAN_AXIS_N];
+static uint32_t zeroSentAtMs[CAN_AXIS_N];
+static uint32_t rxAtMs[CAN_AXIS_N];
+static uint32_t rxCountFrames;
+static uint32_t rxAnyFrames;
+static uint32_t lastRxId;
 
 static const char axisLetter[CAN_AXIS_N] = { 'X', 'Y', 'Z', 'A', 'B', 'C' };
 
@@ -60,7 +80,15 @@ int32_t CanMonCount(int axis)
 {
 	if ((axis < 0) || (axis >= CAN_AXIS_N))
 		return 0;
-	return monCount[axis];
+	return *pulse407Shadow[axis];
+}
+
+static void shadow_set(int axis, int32_t count)
+{
+	if ((axis < 0) || (axis >= CAN_AXIS_N))
+		return;
+	*pulse407Shadow[axis] = count;
+	monCount[axis] = count;
 }
 
 #if defined(STM32H743xx)
@@ -103,6 +131,15 @@ static void fdcan_init(void)
 
 	pinInit(PIN_CAN1_RX_PD0);
 	pinInit(PIN_CAN1_TX_PD1);
+	FDCAN1->CCCR &= ~FDCAN_CCCR_CSR;
+	{
+		uint32_t spin;
+		for (spin = 0; spin < 100000u; spin++)
+		{
+			if ((FDCAN1->CCCR & FDCAN_CCCR_CSA) == 0u)
+				break;
+		}
+	}
 
 	FDCAN1->CCCR |= FDCAN_CCCR_INIT;
 	if (!fdcan_wait_init(1u))
@@ -114,17 +151,21 @@ static void fdcan_init(void)
 		| (0u << FDCAN_NBTP_NBRP_Pos)
 		| (12u << FDCAN_NBTP_NTSEG1_Pos)
 		| (1u << FDCAN_NBTP_NTSEG2_Pos);
-	FDCAN1->GFC = (2u << 4) | (2u << 2); /* reject non-matching std/ext */
-	FDCAN1->SIDFC = (8u << 16) | CAN_FLSSA;
+	/* Unmatched standard IDs → FIFO0. Reject was dropping 407 count frames. */
+	FDCAN1->GFC = (0u << 4) | (2u << 2);
+	/* SA fields are bits [15:2]: write word index << 2. */
+	FDCAN1->SIDFC = (8u << 16) | (CAN_FLSSA << 2);
 	FDCAN1->XIDFC = 0;
-	FDCAN1->RXF0C = (CAN_RX_N << 16) | CAN_F0SA;
+	FDCAN1->RXF0C = (CAN_RX_N << 16) | (CAN_F0SA << 2);
 	FDCAN1->RXESC = 0; /* 8-byte data */
 	FDCAN1->TXESC = 0;
-	FDCAN1->TXBC = (CAN_TX_N << 24) | CAN_TBSA;
+	/* 1 dedicated TX buffer at word CAN_TBSA. NDTB is bits [21:16], not
+	   bit 0 — that left NDTB=0 so 0x207 zero never left the 743. */
+	FDCAN1->TXBC = (1u << FDCAN_TXBC_NDTB_Pos) | (CAN_TBSA << FDCAN_TXBC_TBSA_Pos);
 	FDCAN1->TXEFC = 0;
 	for (word = 0; word < 128u; word++)
 		CAN_RAM[word] = 0;
-	fdcan_put_std_filter(0, CAN_ID_CNT_BASE, 0x7F8u);
+	fdcan_put_std_filter(0, CAN_ID_CNT_BASE, 0x7F8u); /* 0x200..0x207 */
 	FDCAN1->CCCR &= ~FDCAN_CCCR_CCE;
 	FDCAN1->CCCR &= ~FDCAN_CCCR_INIT;
 	if (!fdcan_wait_init(0u))
@@ -153,6 +194,8 @@ static void fdcan_rx_poll(void)
 		base = CAN_F0SA + (gi * 4u);
 		w0 = CAN_RAM[base];
 		id = (w0 >> 18) & 0x7FFu;
+		lastRxId = id;
+		rxAnyFrames++;
 		w2 = CAN_RAM[base + 2u];
 		w3 = CAN_RAM[base + 3u];
 		data[0] = (uint8_t)w2;
@@ -166,12 +209,55 @@ static void fdcan_rx_poll(void)
 		FDCAN1->RXF0A = gi;
 		if ((id >= CAN_ID_CNT_BASE) && (id < (CAN_ID_CNT_BASE + (uint32_t)CAN_AXIS_N)))
 		{
+			int32_t count;
+
 			axis = (int)(id - CAN_ID_CNT_BASE);
-			monCount[axis] = load_le_i32(&data[0]);
+			count = load_le_i32(&data[0]);
+			/* M94 inverts the DIR pin; 407 CNT follows the pin. A (TIM2)
+			   is inverted in 407 hardware so do not flip it again. */
+			if ((axis != (int)M_A) &&
+				(Motors[axis].Direction.InvertDefault == YES))
+				count = -count;
+			shadow_set(axis, count);
 			monCountMs[axis] = load_le_i32(&data[4]);
+			rxAtMs[axis] = milliseconds;
+			rxCountFrames++;
 		}
 		fill = (FDCAN1->RXF0S & FDCAN_RXF0S_F0FL) >> FDCAN_RXF0S_F0FL_Pos;
 	}
+}
+
+static void fdcan_tx_std(uint32_t id, const uint8_t data[8])
+{
+	uint32_t base;
+	uint32_t w2;
+	uint32_t w3;
+	uint32_t spin;
+
+	if (!canReady)
+		return;
+	for (spin = 0; spin < 200000u; spin++)
+	{
+		if ((FDCAN1->TXBRP & 1u) == 0u)
+			break;
+	}
+	if ((FDCAN1->TXBRP & 1u) != 0u)
+		return;
+	base = CAN_TBSA;
+	CAN_RAM[base] = (id & 0x7FFu) << 18; /* STDID [28:18] */
+	CAN_RAM[base + 1u] = (8u << 16); /* classic DLC=8 */
+	w2 = (uint32_t)data[0]
+		| ((uint32_t)data[1] << 8)
+		| ((uint32_t)data[2] << 16)
+		| ((uint32_t)data[3] << 24);
+	w3 = (uint32_t)data[4]
+		| ((uint32_t)data[5] << 8)
+		| ((uint32_t)data[6] << 16)
+		| ((uint32_t)data[7] << 24);
+	CAN_RAM[base + 2u] = w2;
+	CAN_RAM[base + 3u] = w3;
+	__DSB();
+	FDCAN1->TXBAR = 1u;
 }
 
 #elif defined(STM32F407xx)
@@ -214,14 +300,28 @@ static void bxcan_init(void)
 		| CAN_MCR_NART | CAN_MCR_RFLM | CAN_MCR_TXFP);
 	CAN1->MCR |= CAN_MCR_ABOM;
 	pclk = f407_can_pclk();
-	/* 16 tq, 500 kbit/s */
-	brp = pclk / (500000u * 16u);
-	if (brp < 1u)
-		brp = 1u;
-	CAN1->BTR = ((brp - 1u) & 0x3FFu)
-		| (12u << 16) /* TS1 = 13 tq */
-		| (1u << 20)  /* TS2 = 2 tq */
-		| (1u << 24); /* SJW = 2 */
+	/* APB1 is 42 MHz. 16 tq cannot hit 500 kbit/s (42e6/16 is not
+	   500 k * integer) and landed at 525 kbit/s — 743 HSE/16 is 500 k,
+	   so 407 TX got ACK errors and 743 rx stayed 0. 14 tq * BRP 6 = 84
+	   clocks/bit = 500 kbit/s, sample 12/14 ≈ 743's 14/16. */
+	if (pclk == 42000000u)
+	{
+		CAN1->BTR = ((6u - 1u) & 0x3FFu)
+			| ((11u - 1u) << 16) /* TS1 = 11 */
+			| ((2u - 1u) << 20)  /* TS2 = 2 */
+			| ((1u - 1u) << 24); /* SJW = 1 */
+	}
+	else
+	{
+		/* Fallback: 6 tq like Hydra (1+3+2), BRP = pclk / 3e6. */
+		brp = pclk / (500000u * 6u);
+		if (brp < 1u)
+			brp = 1u;
+		CAN1->BTR = ((brp - 1u) & 0x3FFu)
+			| ((3u - 1u) << 16)
+			| ((2u - 1u) << 20)
+			| ((1u - 1u) << 24);
+	}
 	CAN1->FMR |= CAN_FMR_FINIT;
 	CAN1->FA1R &= ~1u;
 	CAN1->FS1R |= 1u; /* 32-bit */
@@ -229,7 +329,7 @@ static void bxcan_init(void)
 	CAN1->FFA1R &= ~1u; /* FIFO0 */
 	CAN1->sFilterRegister[0].FR1 = (CAN_ID_CNT_BASE << 21);
 	CAN1->sFilterRegister[0].FR2 = (0x7F8u << 21);
-	CAN1->FA1R |= 1u;
+	CAN1->FA1R |= 1u; /* 0x200..0x207 includes ZERO 0x207 */
 	CAN1->FMR &= ~CAN_FMR_FINIT;
 	CAN1->MCR &= ~CAN_MCR_INRQ;
 	for (spin = 0; spin < 1000000u; spin++)
@@ -249,6 +349,18 @@ static void bxcan_tx_std(uint32_t id, const uint8_t data[8])
 
 	if (!canReady)
 		return;
+	{
+		uint32_t spin;
+
+		/* Wait for a mailbox. Dropping A/B/C made 743 report 407=0 while
+		   the 407 LCD was counting. */
+		for (spin = 0; spin < 200000u; spin++)
+		{
+			tsr = CAN1->TSR;
+			if ((tsr & (CAN_TSR_TME0 | CAN_TSR_TME1 | CAN_TSR_TME2)) != 0u)
+				break;
+		}
+	}
 	tsr = CAN1->TSR;
 	if ((tsr & CAN_TSR_TME0) != 0u)
 		mb = 0;
@@ -300,8 +412,26 @@ static void bxcan_rx_poll(void)
 		if ((id >= CAN_ID_CNT_BASE) && (id < (CAN_ID_CNT_BASE + (uint32_t)CAN_AXIS_N)))
 		{
 			axis = (int)(id - CAN_ID_CNT_BASE);
-			monCount[axis] = load_le_i32(&data[0]);
+			shadow_set(axis, load_le_i32(&data[0]));
 			monCountMs[axis] = load_le_i32(&data[4]);
+		}
+		if ((id == CAN_ID_ZERO) && (data[1] == 0xA5u))
+		{
+			char znote[32];
+
+			axis = (int)data[0];
+			if (axis == 0xFF)
+			{
+				for (axis = 0; axis < CAN_AXIS_N; axis++)
+					MonitorZeroCount(axis);
+				sendHostMsg("407", "ZERO all");
+			}
+			else if ((axis >= 0) && (axis < CAN_AXIS_N))
+			{
+				MonitorZeroCount(axis);
+				snprintf(znote, sizeof(znote), "ZERO %c", axisLetter[axis]);
+				sendHostMsg("407", znote);
+			}
 		}
 	}
 }
@@ -314,16 +444,21 @@ void CanInit(void)
 
 	for (axis = 0; axis < CAN_AXIS_N; axis++)
 	{
-		monCount[axis] = 0;
+		shadow_set(axis, 0);
 		monCountMs[axis] = 0;
 		monCountPrev[axis] = 0;
 		monFrozenTicks[axis] = 0;
 		moveStartPos[axis] = 0;
 		moveStartMon[axis] = 0;
+		pulseOrigin[axis] = 0;
+		zeroTries[axis] = 0;
+		zeroSentAtMs[axis] = 0;
+		rxAtMs[axis] = 0;
 	}
 	moveStartValid = 0;
 	canReady = 0;
 	canVerifyAtMs = 0;
+	zeroPendingMask = 0;
 #if defined(STM32H743xx)
 	fdcan_init();
 #elif defined(STM32F407xx)
@@ -337,6 +472,48 @@ void CanService_1kHz(void)
 {
 #if defined(STM32H743xx)
 	fdcan_rx_poll();
+	{
+		int axis;
+		uint8_t data[8];
+		int i;
+		char note[64];
+
+		for (axis = 0; axis < CAN_AXIS_N; axis++)
+		{
+			if ((zeroPendingMask & (uint8_t)(1u << axis)) == 0u)
+				continue;
+			/* Wait for a 407 count frame after the zero TX. Local
+			   shadow_set(0) used to clear this on the first 1 kHz tick. */
+			if ((rxAtMs[axis] >= zeroSentAtMs[axis])
+				&& (abs_i32(monCount[axis]) <= 4))
+			{
+				zeroPendingMask &= (uint8_t)~(1u << axis);
+				continue;
+			}
+			if (((milliseconds - zeroSentAtMs[axis]) >= 50u)
+				&& (zeroTries[axis] < 20u))
+			{
+				zeroTries[axis]++;
+				zeroSentAtMs[axis] = milliseconds;
+				for (i = 0; i < 8; i++)
+					data[i] = 0;
+				data[0] = (uint8_t)axis;
+				data[1] = 0xA5u;
+				fdcan_tx_std(CAN_ID_ZERO, data);
+			}
+			else if ((zeroTries[axis] >= 20u)
+				&& ((milliseconds - zeroSentAtMs[axis]) >= 200u))
+			{
+				zeroPendingMask &= (uint8_t)~(1u << axis);
+				snprintf(note, sizeof(note),
+					"TXFAIL %c 407=%ld psr=0x%lX tsb=0x%lX",
+					axisLetter[axis], (long)monCount[axis],
+					(unsigned long)FDCAN1->PSR,
+					(unsigned long)FDCAN1->TXBTO);
+				sendHostMsg("PC", note);
+			}
+		}
+	}
 #elif defined(STM32F407xx)
 	bxcan_rx_poll();
 #endif
@@ -348,7 +525,7 @@ void CanService_1kHz(void)
 	}
 }
 
-void CanBroadcast_100Hz(void)
+void CanBroadcast_10Hz(void)
 {
 #if defined(STM32F407xx)
 	int axis;
@@ -359,16 +536,78 @@ void CanBroadcast_100Hz(void)
 		return;
 	if (!canReady)
 		return;
+	if (milliseconds < 2000u)
+		return; /* let 743 FDCAN leave INIT and ACK */
 	for (axis = 0; axis < CAN_AXIS_N; axis++)
 	{
 		count = MonitorReadCount(axis);
-		monCount[axis] = count;
+		shadow_set(axis, count);
 		store_le_i32(&data[0], count);
 		store_le_i32(&data[4], (int32_t)milliseconds);
 		bxcan_tx_std(CAN_ID_CNT_BASE + (uint32_t)axis, data);
 	}
+	{
+		static uint8_t bcastNote;
+		char note[120];
+
+		bcastNote++;
+		if (bcastNote >= 10u)
+		{
+			bcastNote = 0;
+			snprintf(note, sizeof(note),
+				"TX X=%ld Y=%ld Z=%ld A=%ld B=%ld C=%ld esr=0x%lX",
+				(long)MonitorReadCount(0), (long)MonitorReadCount(1),
+				(long)MonitorReadCount(2), (long)MonitorReadCount(3),
+				(long)MonitorReadCount(4), (long)MonitorReadCount(5),
+				(unsigned long)CAN1->ESR);
+			sendHostMsg("407", note);
+		}
+	}
 #else
 	(void)0;
+#endif
+}
+
+void CanPulseZero(int axis)
+{
+	uint8_t data[8];
+	int i;
+	char note[48];
+
+	if (axis < 0)
+	{
+		for (i = 0; i < CAN_AXIS_N; i++)
+		{
+			if (Motors[i].MotorInstalled)
+				CanPulseZero(i);
+		}
+		return;
+	}
+	if (axis >= CAN_AXIS_N)
+		return;
+	pulseOrigin[axis] = Motors[axis].POSITION;
+	/* Do not shadow_set(0) here: that made 1 kHz think 407 was already 0
+	   and it stopped retrying while CNT was still the home-seek count. */
+	zeroPendingMask |= (uint8_t)(1u << axis);
+	zeroTries[axis] = 1;
+	zeroSentAtMs[axis] = milliseconds;
+#if defined(STM32H743xx)
+	for (i = 0; i < 8; i++)
+		data[i] = 0;
+	data[0] = (uint8_t)axis;
+	data[1] = 0xA5u;
+	fdcan_tx_std(CAN_ID_ZERO, data);
+	snprintf(note, sizeof(note), "ZERO %c origin=%ld psr=0x%lX tsb=0x%lX",
+		axisLetter[axis], (long)pulseOrigin[axis],
+		(unsigned long)FDCAN1->PSR,
+		(unsigned long)FDCAN1->TXBTO);
+	sendHostMsg("PC", note);
+#elif defined(STM32F407xx)
+	MonitorZeroCount(axis);
+	(void)data;
+	snprintf(note, sizeof(note), "ZERO %c origin=%ld",
+		axisLetter[axis], (long)pulseOrigin[axis]);
+	sendHostMsg("PC", note);
 #endif
 }
 
@@ -393,7 +632,7 @@ void CanVerifyAfterMove(void)
 		return;
 	if (!moveStartValid)
 		return;
-	canVerifyAtMs = milliseconds + 20u; /* wait for last 407 100 Hz frames */
+	canVerifyAtMs = milliseconds + 150u; /* last 407 10 Hz count frame */
 }
 
 static void can_report_move(void)
@@ -437,39 +676,68 @@ void CanVerify_10Hz(void)
 {
 	int axis;
 	int32_t now;
-	char note[80];
+	int32_t since;
+	int32_t err;
+	int n;
+	char note[200];
 
 	if (MotionIsMonitor())
 		return;
-	if (!MotionDriveIsBusy())
+	if (MotionDriveIsBusy())
+	{
+		for (axis = 0; axis < CAN_AXIS_N; axis++)
+		{
+			if (Motors[axis].PULSES_TO_GO <= 0)
+			{
+				monFrozenTicks[axis] = 0;
+				continue;
+			}
+			now = monCount[axis];
+			if (now == monCountPrev[axis])
+			{
+				if (monFrozenTicks[axis] < 250u)
+					monFrozenTicks[axis]++;
+				if (monFrozenTicks[axis] == 3u)
+				{
+					snprintf(note, sizeof(note),
+						"STALL %c 407=%ld togo=%ld",
+						axisLetter[axis], (long)now,
+						(long)Motors[axis].PULSES_TO_GO);
+					sendHostMsg("CAN", note);
+				}
+			}
+			else
+				monFrozenTicks[axis] = 0;
+			monCountPrev[axis] = now;
+		}
+	}
+	else
 	{
 		for (axis = 0; axis < CAN_AXIS_N; axis++)
 			monFrozenTicks[axis] = 0;
-		return;
 	}
+	n = 0;
+	note[0] = 0;
 	for (axis = 0; axis < CAN_AXIS_N; axis++)
 	{
-		if (Motors[axis].PULSES_TO_GO <= 0)
-		{
-			monFrozenTicks[axis] = 0;
-			continue;
-		}
-		now = monCount[axis];
-		if (now == monCountPrev[axis])
-		{
-			if (monFrozenTicks[axis] < 250u)
-				monFrozenTicks[axis]++;
-			if (monFrozenTicks[axis] == 3u)
-			{
-				snprintf(note, sizeof(note),
-					"STALL %c 407=%ld togo=%ld",
-					axisLetter[axis], (long)now,
-					(long)Motors[axis].PULSES_TO_GO);
-				sendHostMsg("CAN", note);
-			}
-		}
-		else
-			monFrozenTicks[axis] = 0;
-		monCountPrev[axis] = now;
+		since = Motors[axis].POSITION;
+		err = since - CanMonCount(axis);
+		n += snprintf(note + n, sizeof(note) - (uint32_t)n,
+			"%s%c=%ld/%ld/%ld",
+			(n > 0) ? " " : "",
+			axisLetter[axis],
+			(long)since, (long)CanMonCount(axis), (long)err);
+		if (n >= (int)sizeof(note) - 8)
+			break;
 	}
+#if defined(STM32H743xx)
+	n += snprintf(note + n, sizeof(note) - (uint32_t)n,
+		" rx=%lu any=%lu last=0x%lX psr=0x%lX",
+		(unsigned long)rxCountFrames, (unsigned long)rxAnyFrames,
+		(unsigned long)lastRxId, (unsigned long)FDCAN1->PSR);
+#else
+	n += snprintf(note + n, sizeof(note) - (uint32_t)n, " rx=%lu",
+		(unsigned long)rxCountFrames);
+#endif
+	sendHostMsg("PC", note);
 }

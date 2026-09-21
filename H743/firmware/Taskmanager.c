@@ -139,7 +139,7 @@ void ReportLivePosition(void)
 		if (!forceAll && (Motors[i].POSITION == Motors[i].LastReportedPosition))
 			continue;
 		Motors[i].LastReportedPosition = Motors[i].POSITION;
-		u = (float)Motors[i].POSITION * Motors[i].UnitsPerPulse;
+		u = AxisWorkUnits(i); /* pulses/PPU + M216 + G54 */
 		neg = 0;
 		if (u < 0.0f)
 		{
@@ -195,7 +195,7 @@ const PFUNC F100HZ[NUM_100HZ] =
 {
 	Spare, /* slot 0: next slower table — never called */
 	UsbCdc_Service, /* TinyUSB + ComHw_PushRx into Com[0].RxBuffer */
-	CanBroadcast_100Hz, /* 407: timer counts to 743 */
+	Spare, /* CAN count broadcast moved to 10 Hz */
 	Spare, /* Set420Out_ReadCntrlFreq */
 	Spare, /* Latch420maOutPut */
 	Spare, /* ProcessCanTxMessage / amplifier_measure_frequency */
@@ -210,8 +210,8 @@ const PFUNC F10HZ[NUM_10HZ] =
 	Spare, /* CheckUserSwitches */
 	Spare, /* SendProcessProgrammingBuffer */
 	Spare, /* Tunning_Process_Troll */
-	CanVerify_10Hz, /* 743: 407 count frozen while pulses remain */
-	Spare, /* MegStateControl */
+	CanBroadcast_10Hz, /* 407: timer counts, 10/s */
+	CanVerify_10Hz, /* 743: live 743 vs 407 pulse report */
 	Spare, /* SendDiagnosticBuffer */
 };
 

@@ -1,8 +1,8 @@
 ROBO_GROK_CORE — PIN FUNCTION MAP
 STM32H743VGT6  LQFP100
 ================================================================================
-Source of truth: firmware/PinOut.h and firmware/motorDrivers.c MotorTimerMap[].
-G-code X=1 Y=4 Z=3 A=2 B=5 C=6 (Y/A swapped onto physical axes 4/2). CAN / SPI2 / laser / spindle / tach defined, not pinInited.
+Source of truth: firmware/PinOut.h and firmware/motorDrivers.c MotorTimerMapControl / MotorTimerMapMonitor.
+LIVE G-code X Y Z A B C = physical axes 1..6. CAN / SPI2 / laser / spindle / tach defined, not all pinInited.
 
 Each Motors[] axis has Timer { Role, TIMx, Ch1, Ch2, Home1, Home2 }.
   AXIS_TIMER_DRIVE    CH1 STEP (timer PWM); CH2 DIR is GPIO on the CH2 pin.
@@ -34,27 +34,28 @@ Silicon notes:
 
   TRGO -> ITR0: TIM15, TIM8, TIM3, TIM2, TIM5, TIM4.
 
-  Leave TIM1 compare OFF (those pins are GPIO homes / HSS, not TIM1 outputs):
-  PE9  CH1    HSS1 GPIO
-  PE8  CH1N   Axis 6 C Home2
-  PE10 CH2N   Axis 6 C Home1
-  PE14 CH4    Axis 3 Z Home2
+  743: leave TIM1 CH1/CH1N/CH2N/CH4 off (homes / HSS). PE9 is HSS1 GPIO.
+  407: TIM1 CH1 PE9 and CH2 PE11 ARE axis 5 B monitor (designed jumpers).
+  PE8  CH1N   Axis 6 C Home2 (743)
+  PE10 CH2N   Axis 6 C Home1 (743)
+  PE14 CH4    Axis 3 Z Home2 (spec; firmware Z Home2 is PC9)
 
 
 --------------------------------------------------------------------------------
 2. SIX AXES + hardware shadow counters
 --------------------------------------------------------------------------------
-  G-code X=1 Y=4 Z=3 A=2 B=5 C=6.
+  LIVE firmware G-code X Y Z A B C = physical axes 1..6 (MotorTimerMap).
 
   Block                  Timer     STEP / clock     DIR / other      AF     Role
-  Axis 1 X               TIM15     PE5              PE6              AF4    COUNT-UP ONLY
-  Axis 2 A               TIM8      PC6              PC7              AF3    16-bit up/down
+  Axis 1 X               TIM5      PA0              PA1              AF2    32-bit up/down
+  Axis 2 Y               TIM8      PC6              PC7              AF3    16-bit up/down
   Axis 3 Z               TIM3      PB4              PB5              AF2    16-bit up/down   PB4 NJTRST
-  Axis 4 Y               TIM2      PA5              PB3              AF1    32-bit up/down   PB3 JTDO
-  Axis 5 B               TIM5      PA0              PA1              AF2    32-bit up/down
+  Axis 4 A               TIM2      PA5              PB3              AF1    32-bit up/down   PB3 JTDO
+  Axis 5 B 743           TIM15     PE5              PE6              AF4    COUNT-UP ONLY
+  Axis 5 B 407           TIM1      PE9              PE11             AF1    designed monitor
   Axis 6 C               TIM4      PB6              PB7              AF2    16-bit up/down
   HARD_ShadowCounter     LPTIM1    PD12 IN1         PE1 IN2          AF1    16-bit HW count
-  Major_Shadow_Counter   LPTIM2    PB10 IN1         —                AF3    counts TIM1 PWM
+  Major_Shadow_Counter   LPTIM2    PB10 IN1         —                AF3    counts TIM1 PWM (743)
 
   LPTIM1 HARD_ShadowCounter: PD12 (IN1) + PE1 (IN2) drive the counter.
   Jumper STEP (and DIR if needed) of the axis to monitor onto PD12 / PE1.
@@ -68,27 +69,26 @@ Silicon notes:
 
   MOTION_ROLE in motorDrivers.h. Default CONTROL. MONITOR = second H743.
 
-  Control  (TIM1 master PWM, TIM15 drives X)
+  Control 743  (TIM1 PE11 master PWM. B drive is TIM15 PE5/PE6.)
   Axis  G   Timer   STEP     DIR
-  1     X   TIM15   PE5      PE6
-  2     A   TIM8    PC6      PC7
+  1     X   TIM5    PA0      PA1
+  2     Y   TIM8    PC6      PC7
   3     Z   TIM3    PB4      PB5
-  4     Y   TIM2    PA5      PB3
-  5     B   TIM5    PA0      PA1
+  4     A   TIM2    PA5      PB3
+  5     B   TIM15   PE5      PE6
   6     C   TIM4    PB6      PB7
 
-  Monitor  (no TIM1 master. 743 STEP/DIR tied 1:1 to 407 TIM CH1/CH2.
-            Extclk-1 on CH1 falling; CH2 is TI2 DIR, CR1 DIR follows the pin.
-            Encoder modes net to 0 on STEP/DIR — do not use them.)
-  Axis  G   Timer   STEP     DIR      1:1 743 <-> 407
-  1     X   TIM1    PE9      PE11     407 and H743 monitor (not TIM9)
-  2     A   TIM8    PC6      PC7      yes
-  3     Z   TIM3    PB4      PB5      yes
-  4     Y   TIM2    PA5      PB3      yes
-  5     B   TIM5    PA0      PA1      yes
-  6     C   TIM4    PB6      PB7      yes
+  Monitor 407  (PCB jumpers already in place. Extclk-1 falling CH1.
+                DIR is GPIO in; CR1 DIR follows the pin.)
+  Axis  G   Timer   STEP     DIR      vs 743
+  1     X   TIM5    PA0      PA1      1:1
+  2     Y   TIM8    PC6      PC7      1:1
+  3     Z   TIM3    PB4      PB5      1:1
+  4     A   TIM2    PA5      PB3      1:1
+  5     B   TIM1    PE9      PE11     designed: 743 PE5/PE6 already jumpered here
+  6     C   TIM4    PB6      PB7      1:1
 
-  407 Monitor X: TIM1 PE9 STEP / PE11 DIR (from 743 PE9/PE11). Not TIM9.
+  407 PE5 and PE6 are floating inputs (not B). Do not drive them.
 
   Dual build: H743 CONTROL (ST-Link SN 4) + F407 MONITOR
   (ST-Link SN E1007200D0D2139393740544). build.bat / flash.bat do both.
@@ -122,7 +122,7 @@ Silicon notes:
   Spindle 0-10 V    TIM17 CH1   PB9    AF1     spec
   Laser fire gate   TIM13 CH1   PA6    AF9     spec
   HSS2 PWM          TIM14 CH1   PA7    AF9     spec
-  HSS1 GPIO         --          PE9    GPIO    spec   TIM1_CH1 unused
+  HSS1 GPIO         --          PE9    GPIO    743 only (407 PE9 is B STEP TIM1_CH1)
   HSS2 GPIO         --          --     --      spec   PE10 is Axis 6 Home1
 
   HSS2 PWM is TIM14 on PA7, not TIM13. Do not put USART3 TX on PB8.
@@ -176,12 +176,12 @@ Silicon notes:
 8. PIN-BY-PIN
 --------------------------------------------------------------------------------
   Pin    Function                              AF / mode          Live?
-  PA0    Axis 5 B STEP  TIM5_CH1               AF2                LIVE
-  PA1    Axis 5 B DIR   GPIO                   GPIO out           LIVE
+  PA0    Axis 1 X STEP  TIM5_CH1               AF2                LIVE
+  PA1    Axis 1 X DIR   GPIO                   GPIO out / 407 in  LIVE
   PA2    ADC HSS1 current                      analog             LIVE
   PA3    ADC HSS2 current                      analog             LIVE
   PA4    ADC 1k RTD                            analog             LIVE
-  PA5    Axis 4 Y STEP  TIM2_CH1               AF1                LIVE
+  PA5    Axis 4 A STEP  TIM2_CH1               AF1                LIVE
   PA6    Laser gate   TIM13_CH1                AF9                spec
   PA7    HSS2 PWM     TIM14_CH1                AF9                spec
   PA8    CanAddress1                           GPIO in PU         LIVE
@@ -194,7 +194,7 @@ Silicon notes:
   PA15   743 LCD RST (JTDI GPIO) / 407 unused  GPIO out           LIVE  (743)
 
   PB2    Axis 5 B Home2                        GPIO in            LIVE
-  PB3    Axis 4 Y DIR   GPIO                   GPIO out           LIVE  (JTDO)
+  PB3    Axis 4 A DIR   GPIO                   GPIO out / 407 in  LIVE  (JTDO)
   PB4    Axis 3 Z STEP  TIM3_CH1               AF2                LIVE  (NJTRST)
   PB5    Axis 3 Z DIR   GPIO                   GPIO out           LIVE
   PB6    Axis 6 C STEP  TIM4_CH1               AF2                LIVE
@@ -212,8 +212,8 @@ Silicon notes:
   PC2    SPI2 RST                              GPIO out           spec
   PC3    SPI2 MOSI                             AF5                spec
   PC5    Axis 5 B Home1                        GPIO in            LIVE
-  PC6    Axis 2 A STEP  TIM8_CH1               AF3                LIVE
-  PC7    Axis 2 A DIR   GPIO                   GPIO out           LIVE
+  PC6    Axis 2 Y STEP  TIM8_CH1               AF3                LIVE
+  PC7    Axis 2 Y DIR   GPIO                   GPIO out / 407 in  LIVE
   PC10   SPI3 LCD SCK                          AF6                LIVE
   PC11   SPI3 LCD RS                           GPIO out           LIVE
   PC12   SPI3 LCD MOSI                         AF6                LIVE
@@ -241,13 +241,13 @@ Silicon notes:
   PE2    SPI3 LCD CS                           GPIO out           LIVE
   PE3    CanAddress3                           GPIO in PU         LIVE
   PE4    CanAddress2                           GPIO in PU         LIVE
-  PE5    Axis 1 X STEP  TIM15_CH1              AF4                LIVE
-  PE6    Axis 1 X DIR   GPIO                   GPIO out           LIVE
+  PE5    743 B STEP TIM15_CH1 / 407 input      AF4 / in           LIVE
+  PE6    743 B DIR GPIO / 407 input            GPIO / in          LIVE
   PE7    TIM1_ETR                              AF1                LIVE
   PE8    Axis 6 C Home2                        GPIO in            LIVE
-  PE9    HSS1 GPIO                             GPIO out           spec
+  PE9    743 HSS1 GPIO / 407 B STEP TIM1_CH1   GPIO / AF1         LIVE
   PE10   Axis 6 C Home1                        GPIO in            LIVE
-  PE11   TIM1_CH2  master PWM                  AF1                LIVE  (short to PB10)
+  PE11   743 TIM1_CH2 master PWM / 407 B DIR   AF1 / GPIO in      LIVE  (743 short to PB10)
   PE12   CO2_Water_OK                          --                 --
   PE13   unassigned                            --                 --
   PE14   Axis 3 Z Home2                        GPIO in            LIVE
@@ -286,8 +286,9 @@ Silicon notes:
 --------------------------------------------------------------------------------
 10. CONSTRAINTS
 --------------------------------------------------------------------------------
-  Do not enable TIM1 CH1 (PE9), CH1N (PE8), CH2N (PE10), or CH4 (PE14).
-  Do not drive PE7. Only one TIM1 master on the PE11-PE7-PB10 net.
+  743: do not enable TIM1 CH1 (PE9 HSS1), CH1N (PE8), CH2N (PE10), or CH4 (PE14).
+  407: TIM1 CH1 PE9 and CH2 PE11 are B monitor (designed). PE5/PE6 stay inputs.
+  Do not drive PE7 on 743. Only one TIM1 master on the PE11-PE7-PB10 net (743).
   SPI3 AFCNTR = 0 so PA15 stays LCD RST, not SPI NSS.
   Release JTAG; keep SWD on PA13/PA14.
   Axis 1 TIM15 count-up only. G-code X=1 Y=4 Z=3 A=2 B=5 C=6.

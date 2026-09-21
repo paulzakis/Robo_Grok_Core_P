@@ -62,9 +62,7 @@ static float wrap_deg(float a)
 
 static float joint_deg(int ax)
 {
-	if (Motors[ax].UnitsPerPulse <= 0.0f)
-		return 0.0f;
-	return (float)Motors[ax].POSITION * Motors[ax].UnitsPerPulse;
+	return AxisWorkUnits(ax); /* pulses/PPU + M216 + G54 */
 }
 
 static void fk_deg(float j1d, float j2d, float j3d, float *x, float *y, float *z)

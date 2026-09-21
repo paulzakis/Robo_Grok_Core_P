@@ -31,7 +31,11 @@ static int8_t monDirDownLast[MAX_NUMBER_OF_MOTORS]; /* -1 = not latched */
 uint32_t Axis1DirPin = 0;
 uint32_t Tim2Raw = 0;
 uint32_t Tim2Smcr = 0;
+uint32_t Tim15Smcr = 0;
+uint32_t Tim4Smcr = 0;
 uint32_t Pa5Pin = 0;
+uint32_t Pe5Pin = 0;
+uint32_t Pb6Pin = 0;
 uint32_t Tim4Cnt = 0;
 uint32_t DiagMptg = 0;
 int32_t MoveTargetPos[MAX_NUMBER_OF_MOTORS];
@@ -111,13 +115,70 @@ void UpdateAxisTravelLimits(MotorStructure *M)
 	UpdateAxisLimitAndRates(M);
 }
 
-/* After G28, switch is HomeDestination (M216). Hunt is M91 (Rot deg).
-   TOWARD_ZERO hunt is -, work is [hoff, hoff+travel].
-   AWAY_FROM_ZERO hunt is +, work is [hoff-travel, hoff]. */
+/* Hydra23X10 SumOfAllMotorOffsets: G92 + G54 fixture + head [+ tool on Z].
+   Home offset (M216) is included so with pulses=0, units = M216 + G54 + …
+   work units = pulses/PPU + Sum; G90 pulses = (word − Sum) * PPU. */
+static int currentFixtureIndex = 1; /* G54 */
+static int currentHeadIndex;
+static int currentToolIndex;
+static float toolLength;
+
+float SumOfAllMotorOffsets(MotorStructure *M)
+{
+	float sum;
+
+	if (M == 0)
+		return 0.0f;
+	sum = M->G92Offset
+		+ M->FixtureOffsets[currentFixtureIndex]
+		+ M->HeadOffsets[currentHeadIndex]
+		+ M->HomeDestinationInUnits;
+	if (M->Axis == M_Z)
+		sum += toolLength;
+	(void)currentToolIndex;
+	return sum;
+}
+
+float AxisWorkShift(int axis)
+{
+	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
+		return 0.0f;
+	return SumOfAllMotorOffsets(&Motors[axis]);
+}
+
+float AxisWorkUnits(int axis)
+{
+	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
+		return 0.0f;
+	if (Motors[axis].UnitsPerPulse <= 0.0f)
+		return AxisWorkShift(axis);
+	return (float)Motors[axis].POSITION * Motors[axis].UnitsPerPulse
+		+ AxisWorkShift(axis);
+}
+
+void AxisSelectWorkSys(int g54to59)
+{
+	int idx;
+
+	if (g54to59 >= 53)
+		idx = g54to59 - 53; /* G53=0, G54=1 … G59=6 */
+	else
+		idx = g54to59;
+	if (idx < 0)
+		idx = 0;
+	if (idx >= NUM_FIXTURE_OFFSETS)
+		idx = NUM_FIXTURE_OFFSETS - 1;
+	currentFixtureIndex = idx;
+}
+
+int AxisFixtureIndex(void)
+{
+	return currentFixtureIndex;
+}
+
 float AxisClampTargetUnits(int axis, float target)
 {
 	float travel;
-	float homeOff;
 	float lo;
 	float hi;
 
@@ -126,16 +187,15 @@ float AxisClampTargetUnits(int axis, float target)
 	travel = Motors[axis].MaximumTravelInUnits;
 	if (travel < 1.0f)
 		return target;
-	homeOff = Motors[axis].HomeDestinationInUnits;
 	if (Motors[axis].HomingDirection == HOME_AWAY_FROM_ZERO)
 	{
-		lo = homeOff - travel;
-		hi = homeOff;
+		lo = -travel;
+		hi = 0.0f;
 	}
 	else
 	{
-		lo = homeOff;
-		hi = homeOff + travel;
+		lo = 0.0f;
+		hi = travel;
 	}
 	if (target < lo)
 		target = lo;
@@ -211,12 +271,7 @@ void ClearAllMotorHeadOffsets(void)
 		ClearMotorHeadOffsets(&Motors[i]);
 }
 
-float SumOfAllMotorOffsets(MotorStructure *M)
-{
-	if (M == 0)
-		return 0.0f;
-	return M->G92Offset;
-}
+
 
 void ResetAllMotionOffsetIndices(void) { }
 void DisableMotionTimers(void)
@@ -321,6 +376,30 @@ int32_t MonitorReadCount(int axis)
 	return (hi * 65536) + (int32_t)cnt;
 }
 
+void MonitorZeroCount(int axis)
+{
+	TIM_TypeDef *t;
+
+	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
+		return;
+	t = Motors[axis].Timer.TIMx;
+	__disable_irq();
+	monitorHi[axis] = 0;
+	pulseCntLast[axis] = 0;
+	monDirDownLast[axis] = -1;
+	if (t != 0)
+	{
+		t->CNT = 0;
+		t->SR = 0;
+	}
+	if (MotionIsMonitor())
+	{
+		Motors[axis].POSITION = 0;
+		DisplayNoteMonZero(axis);
+	}
+	__enable_irq();
+}
+
 static int axis_from_timer(TIM_TypeDef *t)
 {
 	int i;
@@ -415,8 +494,10 @@ typedef struct {
 	axisMode_t mode;
 } MotorTimerMapEntry;
 
-/* CONTROL 743: TIM1 PE11 master. X TIM5, Y TIM8, A TIM2, B TIM15 (count-up only).
-   MONITOR 407: X TIM5 PA0/PA1, B TIM1 PE9/PE11. Y/Z/A/C 1:1 STEP/DIR with 743. */
+/* CONTROL 743: TIM1 PE11 master. X TIM5, Y TIM8, Z TIM3, A TIM2,
+   B TIM15 PE5/PE6, C TIM4.
+   MONITOR 407: same 1:1 except B = TIM1 PE9/PE11 (PCB jumpers already
+   from 743 PE5/PE6). 407 PE5/PE6 are inputs. */
 static const MotorTimerMapEntry MotorTimerMapControl[MAX_NUMBER_OF_MOTORS] = {
 	{ TIM5,  PIN_AXIS1_STEP_PA0, PIN_AXIS1_DIR_PA1, PIN_AXIS1_HOME1_PD15, PIN_AXIS1_HOME2_PD14, 0, MtrDriver }, /* X axis 1 */
 	{ TIM8,  PIN_AXIS2_STEP_PC6, PIN_AXIS2_DIR_PC7, PIN_AXIS2_HOME1_PC8,  PIN_AXIS2_HOME2_PD2,  0, MtrDriver }, /* Y axis 2 */
@@ -431,7 +512,7 @@ static const MotorTimerMapEntry MotorTimerMapMonitor[MAX_NUMBER_OF_MOTORS] = {
 	{ TIM8, PIN_AXIS2_STEP_PC6, PIN_AXIS2_DIR_IN_PC7, PIN_AXIS2_HOME1_PC8,  PIN_AXIS2_HOME2_PD2,  0, PulseCounter }, /* Y TIM8 CH1/CH2 = PC6/PC7 */
 	{ TIM3, PIN_AXIS3_STEP_PB4, PIN_AXIS3_DIR_IN_PB5, PIN_AXIS3_HOME1_PE3,  PIN_AXIS3_HOME2_PC9,  0, PulseCounter }, /* Z */
 	{ TIM2, PIN_AXIS4_STEP_PA5, PIN_AXIS4_DIR_IN_PB3, PIN_AXIS4_HOME1_PD9,  PIN_AXIS4_HOME2_PD10, 0, PulseCounter }, /* A TIM2 CH1/CH2 = PA5/PB3 */
-	{ TIM1, PIN_MON_B_STEP,     PIN_MON_B_DIR,       PIN_AXIS5_HOME1_PC5,  PIN_AXIS5_HOME2_PB2,  0, PulseCounter }, /* B */
+	{ TIM1, PIN_MON_B_STEP,     PIN_MON_B_DIR,       PIN_AXIS5_HOME1_PC5,  PIN_AXIS5_HOME2_PB2,  0, PulseCounter }, /* B TIM1 PE9/PE11 */
 	{ TIM4, PIN_AXIS6_STEP_PB6, PIN_AXIS6_DIR_IN_PB7, PIN_AXIS6_HOME1_PD13, PIN_AXIS6_HOME2_PD11, 0, PulseCounter }, /* C */
 };
 
@@ -1029,6 +1110,9 @@ static int homeAxis;
 static uint32_t homeReq;
 static uint32_t lptim2AccountOrigin;
 static uint32_t homeAxisTickOrigin[MAX_NUMBER_OF_MOTORS];
+static uint32_t homeZeroMask;   /* axes that finished G28, waiting idle then CAN zero */
+static uint32_t homeZeroAtMs;
+static int homeZeroPhase; /* 0 none, 1 wait 100ms idle, 2 wait 2s, then compare */
 
 /* H743: TIM2/3/4/5/8/15 ITR0 = TIM1_TRGO. */
 static const uint8_t axisUsesItr0[MAX_NUMBER_OF_MOTORS] = { 1, 1, 1, 1, 1, 1 };
@@ -1418,21 +1502,20 @@ static void init_step_dir_encoder_axis(int i)
 	monitor_enable_overflow_irq(i, t);
 }
 
-/* DIR pin true (high) = count up, false (low) = count down.
-   407 TIM1 (X), TIM2 (Y on axis 4), TIM3 (Z) pin sense inverted vs A/B/C. */
+/* DIR pin high = count up, except A (TIM2): 407 counted down when 743
+   POSITION went up. */
 static int monitor_dir_down(const MotorStructure *M)
 {
 	uint32_t high;
+	int down;
 
 	if ((M == 0) || (M->Timer.Ch2 == PIN_UNDEFINED))
 		return 0;
 	high = pinRead(M->Timer.Ch2);
-#if defined(STM32F407xx)
-	if ((M->Timer.TIMx == TIM1) || (M->Timer.TIMx == TIM2) ||
-		(M->Timer.TIMx == TIM3))
-		return (high != 0u) ? 1 : 0;
-#endif
-	return (high == 0u) ? 1 : 0;
+	down = (high == 0u) ? 1 : 0;
+	if (M->Timer.TIMx == TIM2)
+		down = down ? 0 : 1; /* A axis 4 */
+	return down;
 }
 
 /* Extclk-1 counts one STEP edge. CR1 DIR follows the DIR GPIO (not TI2).
@@ -1463,6 +1546,8 @@ static void pulse_counter_apply_dir(void)
 			if ((cr1 & TIM_CR1_DIR) != 0u)
 				t->CR1 = cr1 & ~(uint32_t)TIM_CR1_DIR;
 		}
+		if ((t->CR1 & TIM_CR1_CEN) == 0u)
+			t->CR1 |= TIM_CR1_CEN; /* keep 407 counters running */
 	}
 }
 
@@ -1570,7 +1655,10 @@ static void init_drive_axis(int i)
 	if (tim_needs_moe(t))
 		t->BDTR = TIM_BDTR_MOE | TIM_BDTR_AOE;
 	if (axisUsesItr0[i])
-		t->SMCR = 7u; /* SMS=111 ext clk 1, TS=ITR0. Not H7 TIM_SMCR_SMS (includes SMS_3). */
+		t->SMCR = 7u; /* SMS=111 extclk1, TS=ITR0 = TIM1_TRGO (TIM2/3/4/5/8/15). */
+#if defined(STM32H743xx)
+	t->TISEL = 0;
+#endif
 	t->EGR = TIM_EGR_UG;
 	t->SR = 0;
 }
@@ -1740,7 +1828,7 @@ void AxisZeroPosition(int axis)
 	axis_load_logical_position(axis, 0, 0.0f);
 }
 
-/* After G28 success: POSITION is M216 angle (units * PPU), not zero. */
+/* After G28 success: pulse counter = 0. Units = 0 + M216 + G54. */
 static void axis_apply_home_destination(int axis)
 {
 	MotorStructure *M;
@@ -1748,8 +1836,7 @@ static void axis_apply_home_destination(int axis)
 	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
 		return;
 	M = &Motors[axis];
-	axis_load_logical_position(axis, M->HomeDestinationInPulses,
-		M->HomeDestinationInUnits);
+	axis_load_logical_position(axis, 0, M->HomeDestinationInUnits);
 }
 
 #if defined(STM32H743xx)
@@ -1922,6 +2009,75 @@ void SetTim1SyncRole(int slave)
 	TIM1->CNT = 0;
 	TIM1->CR1 = TIM_CR1_ARPE; /* CEN only in StartCoordinatedMove */
 }
+
+#if defined(STM32H743xx)
+static void delay_10us(void)
+{
+	/* ~4 cycles per decrement. 400 MHz / 400000 = 1000 loops ≈ 10 us. */
+	volatile uint32_t n = SystemCoreClock / 400000u;
+
+	while (n > 0u)
+		n--;
+}
+
+void Axis456GpioPulseTest(void)
+{
+	uint32_t pulse;
+	uint32_t wait;
+	char note[80];
+	pinType stepA = (PIN_PORT_A | PIN_NUM_05 | PIN_INIT_LOW | OUTPUT_PP_50MHZ);
+	pinType stepB = (PIN_PORT_E | PIN_NUM_05 | PIN_INIT_LOW | OUTPUT_PP_50MHZ);
+	pinType stepC = (PIN_PORT_B | PIN_NUM_06 | PIN_INIT_LOW | OUTPUT_PP_50MHZ);
+
+	sendHostMsg("PC", "GPIOTEST start PA5 PE5 PB6 x100");
+
+	TIM2->CCER &= (uint16_t)~TIM_CCER_CC1E;
+	TIM15->CCER &= (uint16_t)~TIM_CCER_CC1E;
+	TIM4->CCER &= (uint16_t)~TIM_CCER_CC1E;
+
+	pinInit(stepA);
+	pinInit(stepB);
+	pinInit(stepC);
+	pinSet(PIN_AXIS4_DIR_PB3);
+	pinSet(PIN_AXIS5_DIR_PE6);
+	pinSet(PIN_AXIS6_DIR_PB7);
+	for (wait = 0; wait < 200u; wait++)
+		delay_10us(); /* 2 ms so 407 samples DIR high */
+
+	for (pulse = 0; pulse < 100u; pulse++)
+	{
+		pinSet(stepA);
+		pinSet(stepB);
+		pinSet(stepC);
+		delay_10us();
+		pinClear(stepA);
+		pinClear(stepB);
+		pinClear(stepC);
+		delay_10us();
+		pinToggleOutput(HEARTBEAT_PIN);
+	}
+
+	pinInit(PIN_AXIS4_STEP_PA5);
+	pinInit(PIN_AXIS5_STEP_PE5);
+	pinInit(PIN_AXIS6_STEP_PB6);
+	TIM2->CCER |= TIM_CCER_CC1E;
+	TIM15->CCER |= TIM_CCER_CC1E;
+	if (tim_needs_moe(TIM15))
+		TIM15->BDTR = TIM_BDTR_MOE | TIM_BDTR_AOE;
+	TIM4->CCER |= TIM_CCER_CC1E;
+
+	for (wait = 0; wait < 2000u; wait++)
+		delay_10us(); /* 20 ms for 407 10 Hz CAN */
+	snprintf(note, sizeof(note), "GPIOTEST 100 A=%ld B=%ld C=%ld",
+		(long)CanMonCount(M_A), (long)CanMonCount(M_B),
+		(long)CanMonCount(M_C));
+	sendHostMsg("PC", note);
+}
+#else
+void Axis456GpioPulseTest(void)
+{
+}
+#endif
 
 void InitMotionTimers(void)
 {
@@ -2775,6 +2931,8 @@ static void load_slave_for_move(int i)
 		return;
 	}
 	set_dir_gpio(M);
+	if (axisUsesItr0[i])
+		M->Timer.TIMx->SMCR = 7u; /* TIM1_TRGO ITR0, every move */
 	ticks = M->CurrentMasterTicks;
 	if (ticks == 0u)
 		ticks = M->MasterTicksPerStep;
@@ -3330,8 +3488,13 @@ static void home_finish_ok(int axis)
 	homeSettleOn &= ~(1u << axis);
 	if (!home_any_busy() && (movePhase != MOVE_IDLE))
 		motion_stop(); /* leftover TIM1 from rehome; PULSES_IN_MOVE already 0 */
-	/* Clear targets, then load M216 so the next G0 is from the switch. */
+	/* Pulses = 0 on 743 now. Do NOT CAN-zero 407 yet: TIM1 may still
+	   be stopping (motion_stop below) and those STEPs would land on 407. */
 	axis_apply_home_destination(axis);
+	homeZeroMask |= (1u << axis);
+	homeZeroPhase = 1;
+	homeZeroAtMs = 0; /* start 100 ms settle on first idle tick */
+	sendHostMsg("HOME", "DBG freeze, wait TIM1 idle before 407 zero");
 	Motors[axis].HasBeenHomed = TRUE;
 	Motors[axis].HomingFailed = FALSE;
 	Motors[axis].SearchingForHomeSensor = FALSE;
@@ -4122,6 +4285,9 @@ void HomingBeginG28(void)
 	homeSawTrip = 0;
 	homeRehomeSawOpen = 0;
 	homeSettleOn = 0;
+	homeZeroMask = 0;
+	homeZeroPhase = 0;
+	homeZeroAtMs = 0;
 	for (i = 0; i < (int)MAX_NUMBER_OF_MOTORS; i++)
 	{
 		homeMoveArmed[i] = 0;
@@ -4227,7 +4393,15 @@ void MotionService_1kHz(void)
 		}
 		Tim2Raw = TIM2->CNT;
 		Tim2Smcr = TIM2->SMCR;
+#if defined(STM32H743xx)
+		Tim15Smcr = TIM15->SMCR;
+#else
+		Tim15Smcr = 0;
+#endif
+		Tim4Smcr = TIM4->SMCR;
 		Pa5Pin = pinRead(PIN_AXIS4_STEP_PA5);
+		Pe5Pin = pinRead(PIN_AXIS5_STEP_PE5);
+		Pb6Pin = pinRead(PIN_AXIS6_STEP_PB6);
 	}
 #if defined(STM32H743xx)
 	{
@@ -4262,10 +4436,61 @@ void MotionService_1kHz(void)
 		HomeTroll_1kHz();
 		return;
 	}
-	if (homeHoldGcode && (movePhase == MOVE_IDLE))
+	if (homeHoldGcode && (movePhase == MOVE_IDLE) && (homeZeroMask == 0u))
 	{
 		homeHoldGcode = 0;
 		sendHostMsg("HOME", "DONE");
+	}
+	if ((homeZeroMask != 0u) && (movePhase == MOVE_IDLE) && !home_any_busy())
+	{
+		int ax;
+		char note[96];
+
+		if (homeZeroPhase == 1)
+		{
+			if (homeZeroAtMs == 0u)
+			{
+				homeZeroAtMs = milliseconds + 100u;
+				sendHostMsg("HOME", "DBG TIM1 idle, zero in 100ms");
+			}
+			else if ((int32_t)(milliseconds - homeZeroAtMs) >= 0)
+			{
+				for (ax = 0; ax < (int)MAX_NUMBER_OF_MOTORS; ax++)
+				{
+					if ((homeZeroMask & (1u << ax)) == 0u)
+						continue;
+					axis_apply_home_destination(ax); /* pulses 0 again */
+					CanPulseZero(ax);
+				}
+				sendHostMsg("HOME", "DBG counters zeroed after idle");
+				homeZeroPhase = 2;
+				homeZeroAtMs = milliseconds + 2000u;
+			}
+		}
+		else if (homeZeroPhase == 2)
+		{
+			if ((int32_t)(milliseconds - homeZeroAtMs) >= 0)
+			{
+				for (ax = 0; ax < (int)MAX_NUMBER_OF_MOTORS; ax++)
+				{
+					if ((homeZeroMask & (1u << ax)) == 0u)
+						continue;
+					snprintf(note, sizeof(note),
+						"COMPARE %c t+2s 743=%ld 407=%ld",
+						Motors[ax].AxisLabel,
+						(long)Motors[ax].POSITION,
+						(long)CanMonCount(ax));
+					sendHostMsg("HOME", note);
+				}
+				homeZeroMask = 0;
+				homeZeroPhase = 0;
+				if (homeHoldGcode)
+				{
+					homeHoldGcode = 0;
+					sendHostMsg("HOME", "DONE");
+				}
+			}
+		}
 	}
 	if (movePhase != MOVE_IDLE)
 	{
