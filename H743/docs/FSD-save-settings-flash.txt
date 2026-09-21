@@ -1,0 +1,27 @@
+FSD — Save Settings to flash (Hydra M762)
+
+Name
+  RoboSharp "Save to Flash" writes axis/kinematics M-codes into 743 soap
+  flash so they run at power-up. Same path as Hydra: M762 P666 S0 erase,
+  then M762 P666 S1;*line append. Only lines that start with * run at boot.
+
+Inputs
+  Settings page values (same set as Apply to 743 / BuildMcodes):
+  M92 PPU, M94 DIR, M91 travel, M203 vel, M208 accel, M216 home offset,
+  M210/M205/M223 rates, M212 drive, M93/M98 home, M665 kinematics.
+  File: Load/Save Settings from File (axis.txt format).
+  Flash: confirm Yes, then M762 soap.
+
+Outputs
+  743 bank-2 sector 3 soap collection. LCD SOAP_L count rises.
+  axis.txt still saved on the PC.
+
+Pass
+  After Save to Flash and a power cycle, 743 has M92/M94/M216/etc. without
+  Apply to 743. Apply to 743 still writes RAM only.
+
+Fail
+  No confirm, closed COM, or M762 P password not 666: flash unchanged.
+
+Out of scope
+  407 soap, reading soap back into the Settings grid (M761 dump).

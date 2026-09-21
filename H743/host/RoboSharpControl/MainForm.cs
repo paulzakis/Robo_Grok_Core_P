@@ -67,6 +67,7 @@ namespace RoboSharpControl
 		private readonly List<NamedPose> linePlay = new List<NamedPose>();
 		private int linePlayIndex = -1;
 		private string lastPoseFile;
+		private string lastSettingsFile;
 		private string[] gcodePlayWords;
 		private int[] gcodePlayRawIndex;
 		private DateTime playSentAt;
@@ -237,7 +238,8 @@ namespace RoboSharpControl
 			identLabel.Font = UiStyle.Face;
 			identLabel.AutoSize = false;
 			identLabel.Location = new Point(716, 16);
-			identLabel.Size = new Size(640, 32);
+			identLabel.Size = new Size(480, 32);
+			identLabel.AutoEllipsis = true;
 			identLabel.Text = "Disconnected — pick Robot743 Com";
 			top.Controls.Add(portBox);
 			top.Controls.Add(refresh);
@@ -588,6 +590,10 @@ namespace RoboSharpControl
 			settingsPage.Dock = DockStyle.Fill;
 			settingsPage.Visible = false;
 			settingsPage.ApplyClicked += SendAxisSettings;
+			settingsPage.SaveToFlashClicked += SaveAxisSettingsToFlash;
+			settingsPage.DumpFlashClicked += DumpFlashToLog;
+			settingsPage.LoadFromFileClicked += delegate { OnLoadSettingsFile(null, EventArgs.Empty); };
+			settingsPage.SaveToFileClicked += delegate { OnSaveSettingsFile(null, EventArgs.Empty); };
 			settingsPage.HomeAxisClicked += OnHomeAxis;
 			settingsPage.RapidHomeClicked += OnRapidHome;
 			settingsPage.JogAxisClicked += OnJogAxis;
@@ -612,10 +618,24 @@ namespace RoboSharpControl
 			pages.Controls.Add(teachPage);
 			pages.Controls.Add(settingsPage);
 
+			MenuStrip menu = new MenuStrip();
+			menu.Dock = DockStyle.Top;
+			menu.GripStyle = ToolStripGripStyle.Hidden;
+			menu.Padding = new Padding(6, 2, 0, 2);
+			ToolStripMenuItem fileMenu = new ToolStripMenuItem("&File");
+			fileMenu.DropDownItems.Add("&Load Settings from File...", null, OnLoadSettingsFile);
+			fileMenu.DropDownItems.Add("&Save Settings to File...", null, OnSaveSettingsFile);
+			fileMenu.DropDownItems.Add(new ToolStripSeparator());
+			fileMenu.DropDownItems.Add("&Apply Settings to 743 (RAM)", null, delegate { SendAxisSettings(); });
+			fileMenu.DropDownItems.Add("Flash &Motion Settings", null, delegate { ShowSettingsPage(); SaveAxisSettingsToFlash(); });
+			fileMenu.DropDownItems.Add("Flash>>&Log (read soap)", null, delegate { DumpFlashToLog(); });
+			menu.Items.Add(fileMenu);
+			MainMenuStrip = menu;
 			Controls.Add(pages);
 			Controls.Add(tabBar);
 			Controls.Add(top);
 			Controls.Add(strip);
+			Controls.Add(menu);
 			UiStyle.ApplyNudsIn(this);
 			ShowMovementPage();
 		}
@@ -824,6 +844,97 @@ namespace RoboSharpControl
 			for (lineIndex = 0; lineIndex < lines.Length; lineIndex++)
 				robot.EnqueueLine(lines[lineIndex]);
 			AxisConfig.Save(axes);
+		}
+
+		private void SaveAxisSettingsToFlash()
+		{
+			string[] lines;
+			int lineIndex;
+			DialogResult answer;
+
+			if (!robot.IsOpen)
+			{
+				statusQueue.Text = "Open COM14 first";
+				return;
+			}
+			answer = MessageBox.Show(
+				"Write settings to 743 flash? They will load at power-up.",
+				"Save to Flash",
+				MessageBoxButtons.YesNo,
+				MessageBoxIcon.Question);
+			if (answer != DialogResult.Yes)
+				return;
+			SendAxisSettings();
+			Log("SOAP TX: M762 P666 S0  (erase collection)");
+			robot.EnqueueLine("M762 P666 S0");
+			Log("SOAP TX: ;RoboSharpControl settings");
+			robot.EnqueueLine("M762 P666 S1;RoboSharpControl settings");
+			lines = settingsPage.BuildMcodes();
+			for (lineIndex = 0; lineIndex < lines.Length; lineIndex++)
+			{
+				Log("SOAP TX: *" + lines[lineIndex]);
+				robot.EnqueueLine("M762 P666 S1;*" + lines[lineIndex]);
+			}
+			Log("SOAP TX: " + lines.Length.ToString(CultureInfo.InvariantCulture) + " star records queued");
+			statusQueue.Text = "Flash Motion Settings queued (M762 soap)";
+		}
+
+		private void DumpFlashToLog()
+		{
+			if (!robot.IsOpen)
+			{
+				statusQueue.Text = "Open COM14 first";
+				return;
+			}
+			Log("SOAP RX: M761 dump ---");
+			robot.EnqueueLine("M761");
+			statusQueue.Text = "Flash>>Log (M761)";
+		}
+
+		private void OnLoadSettingsFile(object sender, EventArgs e)
+		{
+			OpenFileDialog dlg = new OpenFileDialog();
+			dlg.Filter = "Settings (*.txt)|*.txt|All files (*.*)|*.*";
+			dlg.Title = "Load Settings from File";
+			if (!string.IsNullOrEmpty(lastSettingsFile))
+				dlg.FileName = lastSettingsFile;
+			else
+				dlg.InitialDirectory = Path.GetDirectoryName(AxisConfig.FilePath());
+			if (dlg.ShowDialog(this) != DialogResult.OK)
+				return;
+			if (MessageBox.Show(this,
+				"Load settings from this file into the Settings page?",
+				"Load Settings from File",
+				MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+				return;
+			lastSettingsFile = dlg.FileName;
+			settingsPage.SettingsFilePath = lastSettingsFile;
+			AxisConfig.Load(axes, dlg.FileName);
+			settingsPage.LoadFromConfig();
+			ShowSettingsPage();
+			statusQueue.Text = "Loaded " + Path.GetFileName(dlg.FileName);
+		}
+
+		private void OnSaveSettingsFile(object sender, EventArgs e)
+		{
+			SaveFileDialog dlg = new SaveFileDialog();
+			dlg.Filter = "Settings (*.txt)|*.txt|All files (*.*)|*.*";
+			dlg.Title = "Save Settings to File";
+			dlg.DefaultExt = "txt";
+			if (!string.IsNullOrEmpty(lastSettingsFile))
+				dlg.FileName = lastSettingsFile;
+			else
+			{
+				dlg.InitialDirectory = Path.GetDirectoryName(AxisConfig.FilePath());
+				dlg.FileName = "axis.txt";
+			}
+			if (dlg.ShowDialog(this) != DialogResult.OK)
+				return;
+			settingsPage.StoreToConfig();
+			lastSettingsFile = dlg.FileName;
+			settingsPage.SettingsFilePath = lastSettingsFile;
+			AxisConfig.Save(axes, dlg.FileName);
+			statusQueue.Text = "Saved " + Path.GetFileName(dlg.FileName);
 		}
 
 		private static Panel MakePanel(DockStyle dock, int size, Color color)
@@ -2472,6 +2583,10 @@ namespace RoboSharpControl
 				|| text.IndexOf("error", StringComparison.OrdinalIgnoreCase) >= 0
 				|| text.StartsWith("IK ", StringComparison.Ordinal))
 				return Color.FromArgb(255, 96, 96);
+			if (text.StartsWith("SOAP TX:", StringComparison.Ordinal)
+				|| text.StartsWith(">SOAP:", StringComparison.Ordinal)
+				|| text.StartsWith("SOAP RX:", StringComparison.Ordinal))
+				return Color.FromArgb(180, 220, 90);
 			if (text.StartsWith(">CAN:", StringComparison.Ordinal)
 				|| text.StartsWith(">LN:", StringComparison.Ordinal)
 				|| text.StartsWith(">SEG:", StringComparison.Ordinal)

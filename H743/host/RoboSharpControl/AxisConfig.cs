@@ -54,7 +54,12 @@ namespace RoboSharpControl
 
 		public static void Load(AxisConfig[] axes)
 		{
-			string path = FilePath();
+			Load(axes, FilePath());
+			KinConfig.Load();
+		}
+
+		public static void Load(AxisConfig[] axes, string path)
+		{
 			if (!File.Exists(path))
 				return;
 			string[] lines = File.ReadAllLines(path);
@@ -93,9 +98,16 @@ namespace RoboSharpControl
 				if (key == "trav")
 					axis.TravelDeg = ParseF(val, axis.TravelDeg, true);
 			}
+			KinConfig.LoadFromLines(lines);
 		}
 
 		public static void Save(AxisConfig[] axes)
+		{
+			Save(axes, FilePath());
+			KinConfig.Save();
+		}
+
+		public static void Save(AxisConfig[] axes, string path)
 		{
 			StringBuilder sb = new StringBuilder();
 			int axisIndex;
@@ -133,7 +145,18 @@ namespace RoboSharpControl
 				sb.Append(".trav=");
 				sb.AppendLine(a.TravelDeg.ToString("0.###", CultureInfo.InvariantCulture));
 			}
-			File.WriteAllText(FilePath(), sb.ToString());
+			KinConfig k = KinConfig.Current;
+			sb.Append("erect=");
+			sb.AppendLine(k.ErectLengthMm.ToString("0.###", CultureInfo.InvariantCulture));
+			sb.Append("shoulderZ=");
+			sb.AppendLine(k.ShoulderZMm.ToString("0.###", CultureInfo.InvariantCulture));
+			sb.Append("upperArm=");
+			sb.AppendLine(k.UpperArmMm.ToString("0.###", CultureInfo.InvariantCulture));
+			sb.Append("forearm=");
+			sb.AppendLine(k.ForearmMm.ToString("0.###", CultureInfo.InvariantCulture));
+			sb.Append("wrist=");
+			sb.AppendLine(k.WristMm.ToString("0.###", CultureInfo.InvariantCulture));
+			File.WriteAllText(path, sb.ToString());
 		}
 
 		private static AxisConfig Find(AxisConfig[] axes, char letter)
@@ -192,15 +215,21 @@ namespace RoboSharpControl
 		public static void Load()
 		{
 			string path = FilePath();
-			KinConfig k = Current;
 			if (!File.Exists(path))
 			{
-				ArmKinematics.ApplyLengths(k.ErectLengthMm, k.ShoulderZMm,
-					k.UpperArmMm, k.ForearmMm, k.WristMm);
+				ArmKinematics.ApplyLengths(Current.ErectLengthMm, Current.ShoulderZMm,
+					Current.UpperArmMm, Current.ForearmMm, Current.WristMm);
 				return;
 			}
-			string[] lines = File.ReadAllLines(path);
+			LoadFromLines(File.ReadAllLines(path));
+		}
+
+		public static void LoadFromLines(string[] lines)
+		{
+			KinConfig k = Current;
 			int lineIndex;
+			if (lines == null)
+				return;
 			for (lineIndex = 0; lineIndex < lines.Length; lineIndex++)
 			{
 				string line = lines[lineIndex];

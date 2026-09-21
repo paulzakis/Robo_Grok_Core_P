@@ -25,10 +25,16 @@ namespace RoboSharpControl
 		private NumericUpDown kinWristBox;
 		private Panel axisHost;
 		private Panel speedsHost;
+		private Panel fileBar;
+		private TextBox filePathBox;
 		private Button axisTabButton;
 		private Button speedsTabButton;
 
 		public event Action ApplyClicked;
+		public event Action SaveToFlashClicked;
+		public event Action DumpFlashClicked;
+		public event Action LoadFromFileClicked;
+		public event Action SaveToFileClicked;
 		public event Action<char> HomeAxisClicked;
 		public event Action<char> RapidHomeClicked;
 		public event Action<char, int> JogAxisClicked;
@@ -36,6 +42,21 @@ namespace RoboSharpControl
 		public event Action GoVerticalClicked;
 
 		public float JogStepDeg = 1.0f;
+
+		public string SettingsFilePath
+		{
+			get
+			{
+				if (filePathBox == null)
+					return AxisConfig.FilePath();
+				return filePathBox.Text;
+			}
+			set
+			{
+				if (filePathBox != null)
+					filePathBox.Text = value ?? "";
+			}
+		}
 
 		public SettingsPage(AxisConfig[] axisList)
 		{
@@ -175,16 +196,27 @@ namespace RoboSharpControl
 
 		private void Build()
 		{
-			Panel bottom = new Panel();
-			bottom.Dock = DockStyle.Bottom;
-			bottom.Height = 88;
-			bottom.Padding = new Padding(12, 8, 12, 8);
-			Button apply = new Button();
-			apply.Text = "Apply to 743";
-			apply.Font = UiStyle.Face;
-			apply.Width = 200;
-			apply.Height = 44;
-			apply.Location = new Point(12, 8);
+			fileBar = new Panel();
+			fileBar.Dock = DockStyle.Fill;
+			fileBar.BackColor = Color.FromArgb(32, 44, 58);
+			FlowLayoutPanel fileFlow = new FlowLayoutPanel();
+			fileFlow.Dock = DockStyle.None;
+			fileFlow.Padding = new Padding(8, 6, 8, 6);
+			fileFlow.WrapContents = false;
+			Button loadFile = MakeAction("Load Settings from File", Color.FromArgb(70, 110, 160));
+			loadFile.Click += delegate
+			{
+				if (LoadFromFileClicked != null)
+					LoadFromFileClicked();
+			};
+			Button saveFile = MakeAction("Save Settings to File", Color.FromArgb(70, 110, 160));
+			saveFile.Click += delegate
+			{
+				StoreToConfig();
+				if (SaveToFileClicked != null)
+					SaveToFileClicked();
+			};
+			Button apply = MakeAction("Apply to 743", Color.FromArgb(50, 130, 90));
 			apply.Click += delegate
 			{
 				StoreToConfig();
@@ -192,6 +224,47 @@ namespace RoboSharpControl
 				if (ApplyClicked != null)
 					ApplyClicked();
 			};
+			Button flash = MakeAction("Flash Motion Settings", Color.FromArgb(180, 110, 40));
+			flash.Click += delegate
+			{
+				StoreToConfig();
+				AxisConfig.Save(axes);
+				if (SaveToFlashClicked != null)
+					SaveToFlashClicked();
+			};
+			Button dump = MakeAction("Flash>>Log", Color.FromArgb(90, 90, 160));
+			dump.Width = 140;
+			dump.Click += delegate
+			{
+				if (DumpFlashClicked != null)
+					DumpFlashClicked();
+			};
+			fileFlow.AutoSize = true;
+			fileFlow.Dock = DockStyle.None;
+			fileFlow.Controls.Add(loadFile);
+			fileFlow.Controls.Add(saveFile);
+			fileFlow.Controls.Add(apply);
+			fileFlow.Controls.Add(flash);
+			fileFlow.Controls.Add(dump);
+			filePathBox = new TextBox();
+			filePathBox.Font = UiStyle.Face;
+			filePathBox.Dock = DockStyle.Fill;
+			filePathBox.Margin = new Padding(8, 12, 12, 12);
+			filePathBox.Text = AxisConfig.FilePath();
+			TableLayoutPanel fileRow = new TableLayoutPanel();
+			fileRow.Dock = DockStyle.Fill;
+			fileRow.ColumnCount = 2;
+			fileRow.RowCount = 1;
+			fileRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+			fileRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+			fileRow.Controls.Add(fileFlow, 0, 0);
+			fileRow.Controls.Add(filePathBox, 1, 0);
+			fileBar.Controls.Add(fileRow);
+
+			Panel bottom = new Panel();
+			bottom.Dock = DockStyle.Fill;
+			bottom.Height = 88;
+			bottom.Padding = new Padding(12, 8, 12, 8);
 			Label hint = new Label();
 			hint.Text = "MODE: Stepper=STEP+DIR, SERVO=PWM.  DIR: CW/CCW.  Home: Low/High/None.";
 			hint.Font = UiStyle.Face;
@@ -202,7 +275,7 @@ namespace RoboSharpControl
 			stepLab.Text = "Jog";
 			stepLab.Font = UiStyle.Face;
 			stepLab.AutoSize = true;
-			stepLab.Location = new Point(224, 18);
+			stepLab.Location = new Point(430, 18);
 			ComboBox stepBox = new ComboBox();
 			stepBox.DropDownStyle = ComboBoxStyle.DropDownList;
 			stepBox.Font = UiStyle.Face;
@@ -212,7 +285,7 @@ namespace RoboSharpControl
 			stepBox.Items.Add("45");
 			stepBox.SelectedIndex = 1;
 			stepBox.Width = 80;
-			stepBox.Location = new Point(280, 12);
+			stepBox.Location = new Point(470, 12);
 			stepBox.SelectedIndexChanged += delegate
 			{
 				if (stepBox.SelectedIndex == 0)
@@ -232,7 +305,7 @@ namespace RoboSharpControl
 			goHomeAll.ForeColor = Color.Black;
 			goHomeAll.FlatStyle = FlatStyle.Flat;
 			goHomeAll.Size = new Size(170, 40);
-			goHomeAll.Location = new Point(380, 8);
+			goHomeAll.Location = new Point(560, 8);
 			goHomeAll.Click += delegate
 			{
 				if (GoHomeAllClicked != null)
@@ -245,14 +318,13 @@ namespace RoboSharpControl
 			goVertical.ForeColor = Color.Black;
 			goVertical.FlatStyle = FlatStyle.Flat;
 			goVertical.Size = new Size(110, 40);
-			goVertical.Location = new Point(560, 8);
+			goVertical.Location = new Point(740, 8);
 			goVertical.Click += delegate
 			{
 				if (GoVerticalClicked != null)
 					GoVerticalClicked();
 			};
-			hint.Location = new Point(760, 12);
-			bottom.Controls.Add(apply);
+			hint.Location = new Point(860, 12);
 			bottom.Controls.Add(stepLab);
 			bottom.Controls.Add(stepBox);
 			bottom.Controls.Add(goHomeAll);
@@ -260,7 +332,7 @@ namespace RoboSharpControl
 			bottom.Controls.Add(hint);
 
 			Panel subBar = new Panel();
-			subBar.Dock = DockStyle.Top;
+			subBar.Dock = DockStyle.Fill;
 			subBar.Height = 52;
 			subBar.BackColor = Color.FromArgb(40, 52, 66);
 			axisTabButton = MakeSubTab("AXIS", 8, true);
@@ -441,10 +513,36 @@ namespace RoboSharpControl
 			body.Dock = DockStyle.Fill;
 			body.Controls.Add(axisHost);
 			body.Controls.Add(speedsHost);
-			Controls.Add(body);
-			Controls.Add(subBar);
-			Controls.Add(bottom);
+			TableLayoutPanel root = new TableLayoutPanel();
+			root.Dock = DockStyle.Fill;
+			root.ColumnCount = 1;
+			root.RowCount = 4;
+			root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56f));
+			root.RowStyles.Add(new RowStyle(SizeType.Absolute, 52f));
+			root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+			root.RowStyles.Add(new RowStyle(SizeType.Absolute, 88f));
+			root.Controls.Add(fileBar, 0, 0);
+			root.Controls.Add(subBar, 0, 1);
+			root.Controls.Add(body, 0, 2);
+			root.Controls.Add(bottom, 0, 3);
+			subBar.Dock = DockStyle.Fill;
+			bottom.Dock = DockStyle.Fill;
+			Controls.Add(root);
 			ShowAxisSheet();
+		}
+
+		private static Button MakeAction(string text, Color back)
+		{
+			Button b = new Button();
+			b.Text = text;
+			b.Font = UiStyle.FaceBold;
+			b.Width = 232;
+			b.Height = 40;
+			b.Margin = new Padding(4, 2, 4, 2);
+			b.FlatStyle = FlatStyle.Flat;
+			b.BackColor = back;
+			b.ForeColor = Color.White;
+			return b;
 		}
 
 		private void BuildSpeedsGrid(Panel host)
