@@ -1,0 +1,22 @@
+Robo_Grok_Core H743 SOP
+=======================
+
+Canonical: ~/.grok/rules/sop.md
+Repo copy: Robo_Grok_Core/docs/SOP.txt
+
+Publish
+-------
+RevisionHistory.h defines:
+
+  #define PublishFilePath "C:\\Users\\karl6\\Documents\\UploadFiles\\"
+
+After a successful compile (H743/firmware/build.bat), copy:
+
+  H743.bin → C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_H743_rev{MajorStep}.Bin
+  F407.bin → C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_F407_rev{MajorStep}.Bin
+
+Example at MajorStep 0.008:
+
+  C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_H743_rev0.008.Bin
+  C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_F407_rev0.008.Bin
+
