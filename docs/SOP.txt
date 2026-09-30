@@ -87,6 +87,11 @@ Example at MajorStep 0.008:
   C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_H743_rev0.008.Bin
   C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_F407_rev0.008.Bin
 
+When a product has bootloader and APP configurations, compile both and publish:
+
+  BL_{Name}_V{n.nnn}.BIN
+  AP_{Name}_V{n.nnn}.BIN
+
 End of session
 --------------
 - Build (and flash, if this repo flashes) before calling the sitting done.
