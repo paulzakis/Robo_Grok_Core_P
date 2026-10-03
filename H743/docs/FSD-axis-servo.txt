@@ -1,0 +1,43 @@
+FSD — Axis function M212 (stepper or servo)
+
+Name
+  M212 selects each axis as a stepper (pulse and direction) or a hobby servo.
+  RoboSharp Settings MODE already sends this M-code (0 = Stepper, 1 = SERVO).
+
+Inputs
+  M212 with axis words X Y Z A B C. A missing word leaves that axis unchanged.
+  0 = stepper. 1 (any word >= 0.5) = servo.
+  A later G0/G1 word for a servo axis is the slider angle in work-frame
+  degrees, the same number RoboSharp already sends.
+
+Outputs
+  Stepper: STEP stays the timer CH1 pulse, DIR stays a GPIO. Unchanged.
+  Servo, control MCU only:
+    DIR pin is that axis timer CH2, 50 Hz, high pulse 500 µs to 2500 µs.
+    STEP pin is held low.
+    Work angle -135° = 500 µs, 0° = 1500 µs, +135° = 2500 µs, clamped.
+    Stepper travel does not clip that angle. B and C are linear axes and
+    still accept a negative servo angle.
+    The pulse updates when the G0/G1 is accepted, including while another
+    axis is still stepping. >PO: reports that angle.
+  Reply: >SRV: X=0 Y=1 Z=0 A=0 B=0 C=0
+  If a move or G28 is running, the mode is stored and the timer changes
+  when motion next goes idle. The reply then ends with "busy".
+  G28 does not hunt a servo axis. If every named axis is a servo, the
+  firmware sends >HOME: DONE so the host is not left waiting.
+
+Pass
+  Idle M212 Y1 replies >SRV: with Y=1. DIR (PC7) is a 50 Hz pulse.
+  Command 0° is about 1500 µs, -135° about 500 µs, +135° about 2500 µs.
+  A stepper axis still moves on pulse and direction after that.
+  M212 Y0 restores Y to pulse and direction.
+
+Fail
+  Servo axis still emits steps. A stepper move stops the servo pulse.
+  -135 / 0 / +135 are not 500 / 1500 / 2500 µs. G28 of a servo axis
+  pulses STEP.
+
+Out of scope
+  Monitor (F407) pulse counting of a servo. Gripper slider. GUI changes.
+  Servo homing onto a switch. Cartesian timing when a joint is a servo
+  (that joint takes the chord-end angle immediately and does not step).

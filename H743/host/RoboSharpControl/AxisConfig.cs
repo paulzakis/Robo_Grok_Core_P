@@ -28,8 +28,8 @@ namespace RoboSharpControl
 				Make('Y', "Y  Shoulder"),
 				Make('Z', "Z  Elbow"),
 				Make('A', "A  Wrist"),
-				Make('B', "B"),
-				Make('C', "C")
+				Make('B', "B  J5"),
+				Make('C', "C  J6")
 			};
 		}
 

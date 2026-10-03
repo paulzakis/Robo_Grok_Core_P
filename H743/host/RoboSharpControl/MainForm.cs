@@ -26,6 +26,8 @@ namespace RoboSharpControl
 		private JointSlider j2;
 		private JointSlider j3;
 		private JointSlider j4;
+		private JointSlider j5;
+		private JointSlider j6;
 		private JointSlider grip;
 		private JointSlider feed;
 		private NumericUpDown cartX;
@@ -54,13 +56,18 @@ namespace RoboSharpControl
 		private ToolStripStatusLabel statusQueue;
 		private Panel teachPage;
 		private SettingsPage settingsPage;
+		private CameraPage cameraPage;
 		private Button movementTabButton;
 		private Button settingsTabButton;
+		private Button cameraTabButton;
+		private bool sweepOnStart;
 		private Label[] pulse743;
 		private Label[] pulse407;
 		private Label[] pulseErr;
+		private Label[] pulsePwm;
 		private Label pulseFoot;
 		private Timer pumpTimer;
+		private System.Threading.Timer pumpThread;
 		private Timer playTimer;
 		private int playIndex = -1;
 		private int posePlayIndex = -1;
@@ -90,8 +97,9 @@ namespace RoboSharpControl
 			}
 		}
 
-		public MainForm()
+		public MainForm(string[] args)
 		{
+			sweepOnStart = HasSweepArg(args);
 			RevisionInfo.Load();
 			Text = RevisionInfo.Caption;
 			Width = 1600;
@@ -127,6 +135,8 @@ namespace RoboSharpControl
 			pumpTimer.Interval = 80;
 			pumpTimer.Tick += OnPumpTick;
 			pumpTimer.Start();
+			/* DirectShow can stop the UI timer. This thread keeps the link and the heartbeat. */
+			pumpThread = new System.Threading.Timer(OnPumpThread, null, 80, 80);
 
 			playTimer = new Timer();
 			playTimer.Interval = 150;
@@ -146,6 +156,8 @@ namespace RoboSharpControl
 			SaveSplitterDistances();
 			SaveGcode();
 			settings.Save();
+			if (cameraPage != null)
+				cameraPage.StopVideo();
 			CloseLog.WriteClosing(e.CloseReason, true, false);
 			base.OnFormClosing(e);
 		}
@@ -255,16 +267,22 @@ namespace RoboSharpControl
 			j2 = new JointSlider("J2 Shldr Y", -180.0f, 180.0f, 20.0f, true);
 			j3 = new JointSlider("J3 Elbow Z", -180.0f, 180.0f, 50.0f, true);
 			j4 = new JointSlider("J4 Wrist A", -180.0f, 180.0f, 0.0f, true);
+			j5 = new JointSlider("J5 B", -180.0f, 180.0f, 0.0f, true);
+			j6 = new JointSlider("J6 C", -180.0f, 180.0f, 0.0f, true);
 			grip = new JointSlider("Gripper", 0.0f, 90.0f, 0.0f);
 			feed = new JointSlider("Feed F", 5.0f, 200.0f, 40.0f);
 			HookSlider(j1, 'X');
 			HookSlider(j2, 'Y');
 			HookSlider(j3, 'Z');
 			HookSlider(j4, 'A');
+			HookSlider(j5, 'B');
+			HookSlider(j6, 'C');
 			j1.HomeClicked += delegate { OnHomeAxis('X'); };
 			j2.HomeClicked += delegate { OnHomeAxis('Y'); };
 			j3.HomeClicked += delegate { OnHomeAxis('Z'); };
 			j4.HomeClicked += delegate { OnHomeAxis('A'); };
+			j5.HomeClicked += delegate { OnHomeAxis('B'); };
+			j6.HomeClicked += delegate { OnHomeAxis('C'); };
 			grip.ValueChanging += UpdateViewFromSliders;
 			grip.ValueCommitted += UpdateViewFromSliders;
 
@@ -437,16 +455,26 @@ namespace RoboSharpControl
 			Panel sliderHost = new Panel();
 			sliderHost.Dock = DockStyle.Fill;
 			sliderHost.BackColor = left.BackColor;
-			sliderHost.Controls.Add(buttons);
-			sliderHost.Controls.Add(xyz);
-			sliderHost.Controls.Add(modeRow);
-			sliderHost.Controls.Add(feed);
-			sliderHost.Controls.Add(grip);
-			sliderHost.Controls.Add(j4);
-			sliderHost.Controls.Add(j3);
-			sliderHost.Controls.Add(j2);
-			sliderHost.Controls.Add(j1);
-			sliderHost.Controls.Add(man);
+			FlowLayoutPanel jointColumn = new FlowLayoutPanel();
+			jointColumn.Dock = DockStyle.Fill;
+			jointColumn.FlowDirection = FlowDirection.TopDown;
+			jointColumn.WrapContents = false;
+			jointColumn.AutoScroll = true;
+			jointColumn.BackColor = left.BackColor;
+			AddJointRow(jointColumn, man);
+			AddJointRow(jointColumn, j1);
+			AddJointRow(jointColumn, j2);
+			AddJointRow(jointColumn, j3);
+			AddJointRow(jointColumn, j4);
+			AddJointRow(jointColumn, j5);
+			AddJointRow(jointColumn, j6);
+			AddJointRow(jointColumn, grip);
+			AddJointRow(jointColumn, feed);
+			AddJointRow(jointColumn, modeRow);
+			AddJointRow(jointColumn, xyz);
+			AddJointRow(jointColumn, buttons);
+			jointColumn.Resize += delegate { FitJointRows(jointColumn); };
+			sliderHost.Controls.Add(jointColumn);
 			SplitContainer leftSplit = new SplitContainer();
 			leftSplit.Orientation = Orientation.Horizontal;
 			leftSplit.Size = new Size(640, 900);
@@ -590,6 +618,7 @@ namespace RoboSharpControl
 			settingsPage.Dock = DockStyle.Fill;
 			settingsPage.Visible = false;
 			settingsPage.ApplyClicked += SendAxisSettings;
+			settingsPage.DriveModeChanged += SendDriveMode;
 			settingsPage.SaveToFlashClicked += SaveAxisSettingsToFlash;
 			settingsPage.DumpFlashClicked += DumpFlashToLog;
 			settingsPage.LoadFromFileClicked += delegate { OnLoadSettingsFile(null, EventArgs.Empty); };
@@ -608,15 +637,25 @@ namespace RoboSharpControl
 			Panel tabBar = MakePanel(DockStyle.Top, 56, Color.FromArgb(40, 52, 66));
 			movementTabButton = MakePopupTab("Movement", 8, true);
 			settingsTabButton = MakePopupTab("Settings", 236, false);
+			cameraTabButton = MakePopupTab("Camera", 464, false);
 			movementTabButton.Click += delegate { ShowMovementPage(); };
 			settingsTabButton.Click += delegate { ShowSettingsPage(); };
+			cameraTabButton.Click += delegate { ShowCameraPage(); };
 			tabBar.Controls.Add(movementTabButton);
 			tabBar.Controls.Add(settingsTabButton);
+			tabBar.Controls.Add(cameraTabButton);
+
+			cameraPage = new CameraPage();
+			cameraPage.Visible = false;
+			cameraPage.SendLine = robot.EnqueueLine;
+			cameraPage.RobotIsOpen = delegate { return robot.IsOpen; };
+			cameraPage.RobotIsBusy = delegate { return robot.IsBusy; };
 
 			Panel pages = new Panel();
 			pages.Dock = DockStyle.Fill;
 			pages.Controls.Add(teachPage);
 			pages.Controls.Add(settingsPage);
+			pages.Controls.Add(cameraPage);
 
 			MenuStrip menu = new MenuStrip();
 			menu.Dock = DockStyle.Top;
@@ -676,11 +715,13 @@ namespace RoboSharpControl
 			settingsPage.StoreToConfig();
 			AxisConfig.Save(axes);
 			settingsPage.Visible = false;
+			cameraPage.Visible = false;
 			teachPage.Visible = true;
 			teachPage.BringToFront();
 			view.Invalidate();
 			StylePopupTab(movementTabButton, true);
 			StylePopupTab(settingsTabButton, false);
+			StylePopupTab(cameraTabButton, false);
 			statusQueue.Text = "Movement";
 		}
 
@@ -688,11 +729,27 @@ namespace RoboSharpControl
 		{
 			settingsPage.LoadFromConfig();
 			teachPage.Visible = false;
+			cameraPage.Visible = false;
 			settingsPage.Visible = true;
 			settingsPage.BringToFront();
 			StylePopupTab(movementTabButton, false);
 			StylePopupTab(settingsTabButton, true);
+			StylePopupTab(cameraTabButton, false);
 			statusQueue.Text = "Settings";
+		}
+
+		private void ShowCameraPage()
+		{
+			settingsPage.StoreToConfig();
+			AxisConfig.Save(axes);
+			teachPage.Visible = false;
+			settingsPage.Visible = false;
+			cameraPage.Visible = true;
+			cameraPage.BringToFront();
+			StylePopupTab(movementTabButton, false);
+			StylePopupTab(settingsTabButton, false);
+			StylePopupTab(cameraTabButton, true);
+			statusQueue.Text = "Camera";
 		}
 
 		private Panel BuildPulsePanel()
@@ -704,7 +761,7 @@ namespace RoboSharpControl
 			TableLayoutPanel grid;
 			int row;
 			int col;
-			string[] heads = new string[] { "axis", "743 pulses", "407 CNT", "err" };
+			string[] heads = new string[] { "axis", "743 pulses", "407 CNT", "err", "PWM µs" };
 			string[] names = new string[] { "X J1", "Y J2", "Z J3", "A J4", "B J5", "C J6" };
 
 			pulseHost.Dock = DockStyle.Fill;
@@ -713,7 +770,7 @@ namespace RoboSharpControl
 			topBar.Dock = DockStyle.Top;
 			topBar.Height = 48;
 			title = new Label();
-			title.Text = "Live pulse check  (743 vs 407)  — 0 after G28 idle or M218";
+			title.Text = "Pulses, and PWM µs measured by the 407 on DIR";
 			title.ForeColor = Color.FromArgb(200, 210, 220);
 			title.Font = UiStyle.FaceBold;
 			title.AutoSize = false;
@@ -733,15 +790,15 @@ namespace RoboSharpControl
 			pulseFoot.Text = "waiting for >PC:";
 			grid = new TableLayoutPanel();
 			grid.Dock = DockStyle.Fill;
-			grid.ColumnCount = 4;
+			grid.ColumnCount = 5;
 			grid.RowCount = 7;
 			grid.BackColor = Color.FromArgb(28, 36, 48);
-			for (col = 0; col < 4; col++)
-				grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25.0f));
+			for (col = 0; col < 5; col++)
+				grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20.0f));
 			grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24.0f));
 			for (row = 0; row < 6; row++)
 				grid.RowStyles.Add(new RowStyle(SizeType.Percent, 16.6f));
-			for (col = 0; col < 4; col++)
+			for (col = 0; col < 5; col++)
 			{
 				Label head = PulseCell(heads[col], Color.FromArgb(160, 180, 200), UiStyle.Face);
 				grid.Controls.Add(head, col, 0);
@@ -749,16 +806,19 @@ namespace RoboSharpControl
 			pulse743 = new Label[6];
 			pulse407 = new Label[6];
 			pulseErr = new Label[6];
+			pulsePwm = new Label[6];
 			for (row = 0; row < 6; row++)
 			{
 				Label name = PulseCell(names[row], Color.FromArgb(200, 210, 220), UiStyle.FaceBold);
 				pulse743[row] = PulseCell("—", Color.White, UiStyle.Mono);
 				pulse407[row] = PulseCell("—", Color.White, UiStyle.Mono);
 				pulseErr[row] = PulseCell("—", Color.FromArgb(120, 220, 140), UiStyle.FaceBold);
+				pulsePwm[row] = PulseCell("—", Color.FromArgb(140, 190, 230), UiStyle.Mono);
 				grid.Controls.Add(name, 0, row + 1);
 				grid.Controls.Add(pulse743[row], 1, row + 1);
 				grid.Controls.Add(pulse407[row], 2, row + 1);
 				grid.Controls.Add(pulseErr[row], 3, row + 1);
+				grid.Controls.Add(pulsePwm[row], 4, row + 1);
 			}
 			pulseHost.Controls.Add(grid);
 			pulseHost.Controls.Add(pulseFoot);
@@ -837,6 +897,93 @@ namespace RoboSharpControl
 			}
 			if ((pulseFoot != null) && (line.IndexOf("ZERO", StringComparison.OrdinalIgnoreCase) >= 0))
 				pulseFoot.Text = line;
+		}
+
+		private void ApplyPwmLine(string line)
+		{
+			char[] letters = new char[] { 'X', 'Y', 'Z', 'A', 'B', 'C' };
+			int axis;
+			if (pulsePwm == null)
+				return;
+			for (axis = 0; axis < 6; axis++)
+			{
+				string key = letters[axis].ToString() + "=";
+				int at = line.IndexOf(key, StringComparison.Ordinal);
+				int end;
+				long pulseUs;
+				string body;
+				if (at < 0)
+					continue;
+				at += key.Length;
+				end = at;
+				while ((end < line.Length) && (line[end] != ' '))
+					end++;
+				body = line.Substring(at, end - at);
+				if (!long.TryParse(body, NumberStyles.Integer, CultureInfo.InvariantCulture, out pulseUs))
+					continue;
+				if (pulseUs <= 0)
+				{
+					pulsePwm[axis].Text = "—";
+					pulsePwm[axis].ForeColor = Color.FromArgb(140, 190, 230);
+					continue;
+				}
+				pulsePwm[axis].Text = pulseUs.ToString(CultureInfo.InvariantCulture);
+				if ((pulseUs >= 400) && (pulseUs <= 2600))
+					pulsePwm[axis].ForeColor = Color.FromArgb(120, 200, 255);
+				else
+					pulsePwm[axis].ForeColor = Color.FromArgb(255, 90, 90);
+				if (pulseErr != null)
+				{
+					pulseErr[axis].Text = "pwm";
+					pulseErr[axis].ForeColor = Color.FromArgb(120, 200, 255);
+				}
+			}
+		}
+
+		private void ApplyPoJoint(string line, char letter, JointSlider slider)
+		{
+			string body;
+			string[] parts;
+			int partIndex;
+			float deg;
+			int mark;
+			if ((slider == null) || string.IsNullOrEmpty(line))
+				return;
+			mark = line.IndexOf("PO:", StringComparison.Ordinal);
+			if (mark < 0)
+				return;
+			body = line.Substring(mark + 3);
+			parts = body.Split(':');
+			for (partIndex = 0; partIndex < parts.Length; partIndex++)
+			{
+				string token = parts[partIndex].Trim();
+				if ((token.Length < 2) || (token[0] != letter))
+					continue;
+				if (!float.TryParse(token.Substring(1), NumberStyles.Float, CultureInfo.InvariantCulture, out deg))
+					return;
+				slider.SetLiveDeg(deg);
+				if ((playIndex >= 0) || (posePlayIndex >= 0) || (linePlayIndex >= 0))
+					return;
+				if ((DateTime.UtcNow - lastUserMove).TotalMilliseconds < 900.0)
+					return;
+				applyingFeedback = true;
+				slider.ValueDeg = deg;
+				applyingFeedback = false;
+				return;
+			}
+		}
+
+		private void SendDriveMode()
+		{
+			string line = settingsPage.DriveModeLine();
+			AxisConfig.Save(axes);
+			if (!robot.IsOpen)
+			{
+				statusQueue.Text = "MODE saved — connect Robot743 to send M212";
+				return;
+			}
+			robot.EnqueueLine(line);
+			statusQueue.Text = line;
 		}
 
 		private void SendAxisSettings()
@@ -961,6 +1108,29 @@ namespace RoboSharpControl
 			settingsPage.SettingsFilePath = lastSettingsFile;
 			AxisConfig.Save(axes, dlg.FileName);
 			statusQueue.Text = "Saved " + Path.GetFileName(dlg.FileName);
+		}
+
+		private static void AddJointRow(FlowLayoutPanel column, Control row)
+		{
+			row.Dock = DockStyle.None;
+			row.Margin = new Padding(0, 0, 0, 2);
+			row.Width = 600;
+			column.Controls.Add(row);
+		}
+
+		private static void FitJointRows(FlowLayoutPanel column)
+		{
+			int width;
+			int rowIndex;
+			if (column == null)
+				return;
+			width = column.ClientSize.Width - 4;
+			if (column.VerticalScroll.Visible)
+				width = width - SystemInformation.VerticalScrollBarWidth;
+			if (width < 320)
+				width = 320;
+			for (rowIndex = 0; rowIndex < column.Controls.Count; rowIndex++)
+				column.Controls[rowIndex].Width = width;
 		}
 
 		private static Panel MakePanel(DockStyle dock, int size, Color color)
@@ -1105,6 +1275,43 @@ namespace RoboSharpControl
 			ApplySplitterDistances();
 			RefreshPorts();
 			TryOpenPort(true);
+			if (sweepOnStart)
+				ScheduleAngleSweep();
+		}
+
+		private static bool HasSweepArg(string[] args)
+		{
+			int index;
+			if (args == null)
+				return false;
+			for (index = 0; index < args.Length; index++)
+			{
+				if (string.Compare(args[index], "--sweep-j6", StringComparison.OrdinalIgnoreCase) == 0)
+					return true;
+			}
+			return false;
+		}
+
+		private void ScheduleAngleSweep()
+		{
+			Timer waitReady = new Timer();
+			waitReady.Interval = 2500;
+			waitReady.Tick += async delegate
+			{
+				waitReady.Stop();
+				waitReady.Dispose();
+				ShowCameraPage();
+				cameraPage.StartVideo();
+				try
+				{
+					await cameraPage.RunSweepAsync();
+				}
+				catch (Exception exception)
+				{
+					CloseLog.Write("angle sweep", exception);
+				}
+			};
+			waitReady.Start();
 		}
 
 		private void SaveSplitterDistances()
@@ -1458,6 +1665,10 @@ namespace RoboSharpControl
 				return j3.ValueDeg;
 			if (letter == 'A')
 				return j4.ValueDeg;
+			if (letter == 'B')
+				return j5.ValueDeg;
+			if (letter == 'C')
+				return j6.ValueDeg;
 			return 0.0f;
 		}
 
@@ -2451,6 +2662,20 @@ namespace RoboSharpControl
 			posePlayIndex++;
 		}
 
+		private void OnPumpThread(object state)
+		{
+			try
+			{
+				robot.Pump();
+				File.WriteAllText(Path.Combine(Path.GetTempPath(), "RoboSharpControl.heartbeat"),
+					DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+			}
+			catch (Exception)
+			{
+				/* UI tick writes the same file */
+			}
+		}
+
 		private void OnPumpTick(object sender, EventArgs e)
 		{
 			try
@@ -2527,6 +2752,16 @@ namespace RoboSharpControl
 					if (line.IndexOf("ZERO", StringComparison.OrdinalIgnoreCase) < 0
 						&& line.IndexOf("TXFAIL", StringComparison.OrdinalIgnoreCase) < 0)
 						return;
+				}
+				if (!string.IsNullOrEmpty(line) && line.StartsWith(">PW:", StringComparison.Ordinal))
+				{
+					ApplyPwmLine(line);
+					return;
+				}
+				if (!string.IsNullOrEmpty(line) && line.StartsWith(">PO:", StringComparison.Ordinal))
+				{
+					ApplyPoJoint(line, 'B', j5);
+					ApplyPoJoint(line, 'C', j6);
 				}
 				if (!string.IsNullOrEmpty(line) && line.IndexOf("COMPARE", StringComparison.Ordinal) >= 0
 					&& (pulseFoot != null))
@@ -3002,6 +3237,8 @@ namespace RoboSharpControl
 			}
 			if (playTimer != null)
 				playTimer.Stop();
+			if (pumpThread != null)
+				pumpThread.Dispose();
 			if (pumpTimer != null)
 				pumpTimer.Stop();
 			try

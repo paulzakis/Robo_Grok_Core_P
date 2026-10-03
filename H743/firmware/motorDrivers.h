@@ -212,7 +212,7 @@ typedef struct MotorStructure {
 	canMotorState_t canMotors[MAX_NUM_CAN_MOTORS_PER_AXIS];
 	boolean MotorInstalled;
 	int32_t MODE; /* MtrDriver=0, PulseCounter=1 */
-	int32_t DriveMode; /* M212: 0=Stepper STEP+DIR, 1=Servo PWM */
+	int32_t DriveMode; /* M212: 0=Stepper STEP+DIR, 1=Servo PWM on DIR */
 	boolean SendStepViaCanbus;
 	boolean SubstituteAxisArgWithArgE;
 	int32_t POSITION;
@@ -503,6 +503,12 @@ extern uint32_t Tim4Cnt;   /* TIM4->CNT, intra-step PWM count not pulse count */
 extern uint32_t DiagMptg;
 extern int32_t MoveTargetPos[MAX_NUMBER_OF_MOTORS];
 void SetTim1SyncRole(int slave);
+int AxisApplyDriveMode(MotorStructure *motor); /* 1 = timer updated, 0 = deferred */
+void MonitorApplyDriveMask(uint8_t mask); /* 407: bit set = measure DIR pulse width */
+int MonitorPwmActive(int axis); /* 1 when that 407 timer is capturing DIR */
+int32_t MonitorReadPwmUs(int axis); /* last high time in 400..3000 µs, else 0 */
+uint16_t MonitorPwmRawHigh(int axis); /* last edge delta, before the range gate */
+uint16_t MonitorPwmRawPeriod(int axis);
 void AxisZeroPosition(int axis);
 void MotionUseJogAccel(int on); /* 1: accel/decel = half of M208 */
 void StartCoordinatedMove(float Vpath);

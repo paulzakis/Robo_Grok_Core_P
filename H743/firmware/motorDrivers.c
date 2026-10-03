@@ -26,6 +26,12 @@ int32_t Lptim1Cnt = 0;
 uint32_t Lptim2Cnt = 0; /* LPTIM2->CNT, 16-bit hardware */
 uint32_t Lptim2Maj = 0; /* unwrapped TIM1 edges / K = major steps */
 static int32_t monitorHi[MAX_NUMBER_OF_MOTORS]; /* 16-bit timer overflow extension */
+static uint8_t monitorPwmOn[MAX_NUMBER_OF_MOTORS]; /* 407: DIR pin is input-capture */
+static uint16_t monitorPwmHold[MAX_NUMBER_OF_MOTORS]; /* last high time in range */
+static uint8_t monitorPwmMiss[MAX_NUMBER_OF_MOTORS];
+static uint16_t monitorPwmLastRise[MAX_NUMBER_OF_MOTORS];
+static uint16_t monitorPwmRawHigh[MAX_NUMBER_OF_MOTORS];
+static uint16_t monitorPwmRawPeriod[MAX_NUMBER_OF_MOTORS];
 static uint32_t pulseCntLast[MAX_NUMBER_OF_MOTORS];
 static int8_t monDirDownLast[MAX_NUMBER_OF_MOTORS]; /* -1 = not latched */
 uint32_t Axis1DirPin = 0;
@@ -374,6 +380,83 @@ int32_t MonitorReadCount(int axis)
 		cnt = (uint16_t)t->CNT;
 	} while (hi != monitorHi[axis]);
 	return (hi * 65536) + (int32_t)cnt;
+}
+
+int MonitorPwmActive(int axis)
+{
+	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
+		return 0;
+	return monitorPwmOn[axis] ? 1 : 0;
+}
+
+static void monitor_pwm_clear(int axis)
+{
+	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
+		return;
+	monitorPwmHold[axis] = 0;
+	monitorPwmMiss[axis] = 0;
+}
+
+/* DIR high time in microseconds. The 10 Hz read is not one PWM period, so
+   the rise-to-rise delta is not a gate. A sample in 400..3000 µs is the
+   pulse. Anything else (low time, wrap) is kept only as the raw number.
+   The host value stays on the last good pulse until the wire goes quiet. */
+int32_t MonitorReadPwmUs(int axis)
+{
+	TIM_TypeDef *timer;
+	uint32_t highUs;
+	uint32_t periodUs;
+
+	if (!MonitorPwmActive(axis))
+		return 0;
+	timer = Motors[axis].Timer.TIMx;
+	if (timer == 0)
+		return 0;
+	if (((timer->SR & TIM_SR_CC1IF) != 0u) && ((timer->SR & TIM_SR_CC2IF) != 0u))
+	{
+		uint32_t riseUs;
+		uint32_t fallUs;
+
+		/* Free-running 1 µs counter, counting up. CCR2 is the rising edge,
+		   CCR1 the falling edge. High time is their difference. */
+		fallUs = timer->CCR1;
+		riseUs = timer->CCR2;
+		timer->SR = (uint16_t)~(TIM_SR_CC1IF | TIM_SR_CC2IF);
+		highUs = (fallUs - riseUs) & 0xFFFFu;
+		periodUs = (riseUs - (uint32_t)monitorPwmLastRise[axis]) & 0xFFFFu;
+		monitorPwmLastRise[axis] = (uint16_t)riseUs;
+		monitorPwmRawHigh[axis] = (uint16_t)highUs;
+		monitorPwmRawPeriod[axis] = (uint16_t)periodUs;
+		if ((highUs >= 400u) && (highUs <= 3000u))
+		{
+			monitorPwmHold[axis] = (uint16_t)highUs;
+			monitorPwmMiss[axis] = 0;
+		}
+		else if (monitorPwmMiss[axis] < 255u)
+			monitorPwmMiss[axis]++;
+	}
+	else if (monitorPwmMiss[axis] < 255u)
+		monitorPwmMiss[axis]++;
+	if (monitorPwmMiss[axis] >= 20u)
+	{
+		monitorPwmHold[axis] = 0; /* about 2 s with no servo pulse */
+		return 0;
+	}
+	return (int32_t)monitorPwmHold[axis];
+}
+
+uint16_t MonitorPwmRawHigh(int axis)
+{
+	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
+		return 0;
+	return monitorPwmRawHigh[axis];
+}
+
+uint16_t MonitorPwmRawPeriod(int axis)
+{
+	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
+		return 0;
+	return monitorPwmRawPeriod[axis];
 }
 
 void MonitorZeroCount(int axis)
@@ -744,6 +827,24 @@ static void assign_nonmajor_t1(MotorStructure *M, uint64_t totalTicks, uint32_t 
 	split_slave_t1_period(M, t);
 }
 
+/* M212 servo: DIR pin is CH2 PWM. Step timers must not be reprogrammed. */
+static uint8_t servoPwmOn[MAX_NUMBER_OF_MOTORS];
+
+static int axis_is_servo(const MotorStructure *motor)
+{
+	if (motor == 0)
+		return 0;
+	if (MotionIsMonitor())
+		return 0;
+	if (motor->MODE != MtrDriver)
+		return 0;
+	if (motor->DriveMode == 0)
+		return 0;
+	return 1;
+}
+
+static void servo_set_machine(int axis, float machineUnits);
+
 passFail_t PrepareMoveFromDeltas(const float deltaUnits[MAX_NUMBER_OF_MOTORS])
 {
 	int i;
@@ -783,6 +884,13 @@ passFail_t PrepareMoveFromDeltas(const float deltaUnits[MAX_NUMBER_OF_MOTORS])
 			continue;
 		if (Motors[i].Timer.TIMx == 0)
 			continue;
+		if (axis_is_servo(&Motors[i]))
+		{
+			/* Slider angle is applied as PWM. This axis contributes no STEPs. */
+			servo_set_machine(i, AppendQueueEndUnits(i) + deltaUnits[i]);
+			Motors[i].DIRECTION = 0;
+			continue;
+		}
 
 		pulses = pulses_from_delta(deltaUnits[i], Motors[i].PulsesPerUnit);
 		if (pulses > 0)
@@ -1125,6 +1233,8 @@ static int axis_can_be_major(int i)
 		return 0;
 	if (Motors[i].MODE != MtrDriver)
 		return 0;
+	if (axis_is_servo(&Motors[i]))
+		return 0;
 	return (axisUsesItr0[i] != 0);
 }
 
@@ -1293,6 +1403,8 @@ static void set_dir_gpio(MotorStructure *M)
 
 	if ((M == 0) || (M->MODE != MtrDriver) || (M->Timer.Ch2 == PIN_UNDEFINED))
 		return;
+	if (axis_is_servo(M))
+		return; /* DIR pin is the servo pulse, not a step direction */
 
 	port = pinExtractPortPtr(M->Timer.Ch2);
 	if (port == 0)
@@ -1498,8 +1610,75 @@ static void init_step_dir_encoder_axis(int i)
 	monitorHi[i] = 0;
 	pulseCntLast[i] = 0;
 	monDirDownLast[i] = -1;
+	monitorPwmOn[i] = 0;
+	monitor_pwm_clear(i);
 	t->CR1 = TIM_CR1_CEN;
 	monitor_enable_overflow_irq(i, t);
+}
+
+/* DIR wire is timer CH2. Both channels capture TI2. 1 µs free-running tick. */
+static void monitor_arm_pwm(int axis)
+{
+	MotorStructure *motor;
+	TIM_TypeDef *timer;
+	uint32_t timerClk;
+	uint32_t prescale;
+
+	if (!MotionIsMonitor())
+		return;
+	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
+		return;
+	motor = &Motors[axis];
+	timer = motor->Timer.TIMx;
+	if (timer == 0)
+		return;
+	rcc_enable_tim(timer);
+	gpio_cfg_dir_in(motor->Timer.Ch1); /* STEP stays an input; do not drive it */
+	gpio_cfg_tim_clk_in(motor->Timer.Ch2); /* DIR is the capture pin */
+	timer->CR1 = 0;
+	timer->CR2 = 0;
+	timer->SMCR = 0;
+	timer->DIER = 0; /* step overflow IRQ must not run on the 1 µs timebase */
+	timer->CCER = 0;
+	timer->CCMR1 = 0;
+#if defined(STM32H743xx)
+	timer->TISEL = 0;
+#endif
+	timerClk = axis_timer_clk(motor);
+	prescale = timerClk / 1000000u;
+	if (prescale < 1u)
+		prescale = 1u;
+	timer->PSC = prescale - 1u;
+	timer->ARR = 0xFFFFu;
+	timer->CNT = 0;
+	/* CH1 and CH2 both look at TI2. CH2 rising, CH1 falling. No slave reset. */
+	timer->CCMR1 = (2u << 0) | (3u << 4) | (1u << 8) | (3u << 12);
+	timer->CCER = TIM_CCER_CC1E | TIM_CCER_CC1P | TIM_CCER_CC2E;
+	timer->SMCR = 0;
+	if (tim_needs_moe(timer))
+		timer->BDTR = TIM_BDTR_MOE | TIM_BDTR_AOE;
+	timer->EGR = TIM_EGR_UG;
+	timer->SR = 0;
+	timer->CR1 = TIM_CR1_CEN; /* count up. DIR must not follow the PWM pin. */
+	monitor_pwm_clear(axis);
+	monitorPwmOn[axis] = 1;
+}
+
+void MonitorApplyDriveMask(uint8_t mask)
+{
+	int axis;
+	int wantServo;
+
+	if (!MotionIsMonitor())
+		return;
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+	{
+		wantServo = (mask & (uint8_t)(1u << axis)) ? 1 : 0;
+		if (wantServo && !monitorPwmOn[axis])
+			monitor_arm_pwm(axis);
+		else if (!wantServo && monitorPwmOn[axis])
+			init_step_dir_encoder_axis(axis); /* clears monitorPwmOn */
+	}
 }
 
 /* DIR pin high = count up, except A (TIM2): 407 counted down when 743
@@ -1594,6 +1773,13 @@ void MonitorApplyDir(void)
 		t = M->Timer.TIMx;
 		if ((M->MODE != PulseCounter) || (t == 0) || !monitor_uses_hw_dir(t))
 			continue;
+		if (monitorPwmOn[i])
+		{
+			/* Capture timebase. The DIR pin is the 50 Hz pulse, so following
+			   it would run the counter backward for most of each cycle. */
+			if ((t->CR1 & TIM_CR1_DIR) != 0u) t->CR1 = t->CR1 & ~(uint32_t)TIM_CR1_DIR; /* keep count-up */
+			continue;
+		}
 		apply_hw_dir_one(M);
 	}
 }
@@ -1634,6 +1820,7 @@ static void init_drive_axis(int i)
 	MotorStructure *M = &Motors[i];
 	TIM_TypeDef *t = M->Timer.TIMx;
 
+	servoPwmOn[i] = 0; /* back to STEP/DIR; CEN stays off until a move */
 	rcc_enable_tim(t);
 	gpio_open_analog_switch(M->Timer.Ch1);
 	gpio_open_analog_switch(M->Timer.Ch2);
@@ -1679,6 +1866,153 @@ static void init_one_axis_timer(int i)
 		pinInit(M->Timer.Home1);
 	if (M->Timer.Home2 != PIN_UNDEFINED)
 		pinInit(M->Timer.Home2);
+}
+
+/* STEP held low. DIR becomes timer CH2 so the servo sees the pulse there. */
+static void pin_drive_gpio(pinType pin, int levelHigh)
+{
+	GPIO_TypeDef *port;
+	uint32_t pinNum;
+	uint32_t shift;
+	uint32_t afrIndex;
+	uint32_t afrShift;
+
+	if (pin == PIN_UNDEFINED)
+		return;
+	port = pinExtractPortPtr(pin);
+	if (port == 0)
+		return;
+	pinNum = pinExtractPinNum(pin);
+	shift = pinNum * 2u;
+	afrIndex = pinNum >> 3;
+	afrShift = (pinNum & 7u) * 4u;
+	port->AFR[afrIndex] &= ~(0xFu << afrShift);
+	port->MODER = (port->MODER & ~(3u << shift)) | (1u << shift);
+	port->OTYPER &= ~(1u << pinNum);
+	port->OSPEEDR = (port->OSPEEDR & ~(3u << shift)) | (2u << shift);
+	if (levelHigh)
+		port->BSRR = (1u << pinNum);
+	else
+		port->BSRR = (1u << pinNum) << 16;
+}
+
+static pinType pin_with_timer_af(pinType pin, TIM_TypeDef *timer)
+{
+	pinType afBits;
+
+	afBits = 0;
+	if (timer == TIM2)
+		afBits = PIN_AF_TIM2;
+	else if (timer == TIM3)
+		afBits = PIN_AF_TIM3;
+	else if (timer == TIM4)
+		afBits = PIN_AF_TIM4;
+	else if (timer == TIM5)
+		afBits = PIN_AF_TIM5;
+	else if (timer == TIM8)
+		afBits = PIN_AF_TIM8;
+#if defined(STM32H743xx)
+	else if (timer == TIM15)
+		afBits = PIN_AF_TIM15;
+#endif
+	if (afBits == 0u)
+		return PIN_UNDEFINED;
+	return (pin & 0x00FFu) | afBits; /* keep port and pin number */
+}
+
+static void servo_arm(MotorStructure *motor)
+{
+	TIM_TypeDef *timer;
+	uint32_t timerClk;
+	uint32_t prescale;
+	uint32_t ccmr;
+	pinType dirAf;
+	int axis;
+	float machineUnits;
+
+	if ((motor == 0) || (motor->Timer.TIMx == 0))
+		return;
+	timer = motor->Timer.TIMx;
+	axis = (int)(motor - Motors);
+	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
+		return;
+	gpio_open_analog_switch(motor->Timer.Ch1);
+	gpio_open_analog_switch(motor->Timer.Ch2);
+	pin_drive_gpio(motor->Timer.Ch1, 0); /* STEP idle low */
+	dirAf = pin_with_timer_af(motor->Timer.Ch2, timer);
+	if (dirAf == PIN_UNDEFINED)
+		return;
+	pinInit(dirAf);
+
+	/* H743 timer clock is 200 MHz (2x APB). PSC makes a 1 µs tick. */
+	timerClk = axis_timer_clk(motor);
+	prescale = timerClk / 1000000u;
+	if (prescale < 1u)
+		prescale = 1u;
+	timer->CR1 = 0;
+	timer->CR2 = 0;
+	timer->SMCR = 0; /* not slaved to TIM1 */
+	timer->DIER = 0;
+	timer->PSC = prescale - 1u;
+	timer->ARR = 20000u - 1u; /* 20 ms = 50 Hz */
+	timer->CCR1 = 0;
+	timer->CCR2 = 1500u;
+	ccmr = timer->CCMR1;
+	ccmr &= ~((7u << 4) | (7u << 12) | TIM_CCMR1_OC1PE | TIM_CCMR1_OC2PE);
+	ccmr |= (4u << 4); /* CH1 forced inactive */
+	ccmr |= (6u << 12) | TIM_CCMR1_OC2PE; /* CH2 PWM mode 1 */
+	timer->CCMR1 = ccmr;
+	timer->CCER = TIM_CCER_CC2E;
+	if (tim_needs_moe(timer))
+		timer->BDTR = TIM_BDTR_MOE | TIM_BDTR_AOE;
+	timer->EGR = TIM_EGR_UG;
+	timer->CNT = 0;
+	timer->SR = 0;
+	timer->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
+	servoPwmOn[axis] = 1;
+	machineUnits = (float)motor->POSITION * motor->UnitsPerPulse;
+	servo_set_machine(axis, machineUnits);
+}
+
+int AxisApplyDriveMode(MotorStructure *motor)
+{
+	int axis;
+
+	if (motor == 0)
+		return 0;
+	if (MotionIsMonitor())
+		return 1; /* monitor only stores the flag */
+	axis = (int)(motor - Motors);
+	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
+		return 0;
+	if (MotionIsBusy() || HomingIsBusy())
+		return 0; /* servo_apply_pending runs from motion_stop */
+	if (motor->DriveMode != 0)
+		servo_arm(motor);
+	else
+		init_drive_axis(axis);
+	return 1;
+}
+
+static void servo_apply_pending(void)
+{
+	int axis;
+
+	if (MotionIsMonitor())
+		return;
+	if (MotionIsBusy() || HomingIsBusy())
+		return;
+	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+	{
+		if (Motors[axis].Timer.TIMx == 0)
+			continue;
+		if (Motors[axis].MODE != MtrDriver)
+			continue;
+		if ((Motors[axis].DriveMode != 0) && (servoPwmOn[axis] == 0u))
+			servo_arm(&Motors[axis]);
+		if ((Motors[axis].DriveMode == 0) && (servoPwmOn[axis] != 0u))
+			init_drive_axis(axis);
+	}
 }
 
 #if defined(STM32H743xx)
@@ -2189,6 +2523,8 @@ static void motion_stop(void)
 		Motors[i].PULSES_TO_GO = 0;
 		Motors[i].PULSES_IN_MOVE = 0;
 		MoveTargetPos[i] = Motors[i].POSITION;
+		if (axis_is_servo(&Motors[i]))
+			continue; /* keep the 50 Hz DIR pulse holding the servo */
 		if (Motors[i].Timer.TIMx != 0)
 		{
 			if (Motors[i].MODE != PulseCounter)
@@ -2209,6 +2545,7 @@ static void motion_stop(void)
 	lineSegActive = 0;
 	AppendQueueFlush();
 	CanVerifyAfterMove();
+	servo_apply_pending(); /* M212 that arrived during the move */
 }
 
 static void apply_tim1_psc(uint32_t psc);
@@ -2317,6 +2654,49 @@ float AppendQueueEndUnits(int axis)
 	if (movePhase != MOVE_IDLE)
 		return (float)MoveTargetPos[axis] * Motors[axis].UnitsPerPulse;
 	return (float)Motors[axis].POSITION * Motors[axis].UnitsPerPulse;
+}
+
+/* machineUnits is pulses/PPU, 0 at the home switch. Slider angle is that plus M216. */
+static void servo_set_machine(int axis, float machineUnits)
+{
+	MotorStructure *motor;
+	float workDeg;
+	float pulseUs;
+	float pulseCount;
+	int32_t pos;
+	uint32_t last;
+
+	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
+		return;
+	motor = &Motors[axis];
+	if (!axis_is_servo(motor))
+		return;
+	workDeg = machineUnits + AxisWorkShift(axis);
+	/* -135..+135 spans 500..2500 µs. 0 degrees is 1500 µs. */
+	pulseUs = 1500.0f + (workDeg * (1000.0f / 135.0f));
+	if (pulseUs < 500.0f) pulseUs = 500.0f; /* servo minimum */
+	if (pulseUs > 2500.0f) pulseUs = 2500.0f; /* servo maximum */
+	if ((servoPwmOn[axis] != 0u) && (motor->Timer.TIMx != 0))
+		motor->Timer.TIMx->CCR2 = (uint32_t)(pulseUs + 0.5f);
+	if (motor->PulsesPerUnit > 0.0f)
+	{
+		pulseCount = machineUnits * motor->PulsesPerUnit;
+		if (pulseCount >= 0.0f)
+			pos = (int32_t)(pulseCount + 0.5f);
+		else
+			pos = (int32_t)(pulseCount - 0.5f);
+		motor->POSITION = pos;
+		MoveTargetPos[axis] = pos;
+	}
+	if (appendCount > 0u)
+	{
+		last = (appendHead + appendCount - 1u) & (uint32_t)APPEND_Q_MASK;
+		appendSlots[last].endUnits[axis] = machineUnits;
+		appendSlots[last].targetPos[axis] = motor->POSITION;
+		appendSlots[last].pulses[axis] = 0;
+		appendSlots[last].dir[axis] = 0;
+		appendSlots[last].deltaUnits[axis] = 0.0f;
+	}
 }
 
 int AppendQueueHoldCruise(void)
@@ -2442,6 +2822,31 @@ int AppendQueuePushFromDeltas(const float deltaUnits[MAX_NUMBER_OF_MOTORS],
 	   until LPTIM2 has counted this chord's master pulses (ARRM). */
 	if (deltaUnits == 0)
 		return 0;
+	{
+		int anyStep;
+		float mag;
+
+		anyStep = 0;
+		for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
+		{
+			if (axis_is_servo(&Motors[axis]))
+			{
+				mag = deltaUnits[axis];
+				if (mag < 0.0f)
+					mag = -mag;
+				if (mag > 0.0001f)
+					servo_set_machine(axis, AppendQueueEndUnits(axis) + deltaUnits[axis]);
+				continue;
+			}
+			mag = deltaUnits[axis];
+			if (mag < 0.0f)
+				mag = -mag;
+			if (mag > 0.0001f)
+				anyStep = 1;
+		}
+		if (!anyStep)
+			return 1; /* servo pulse updated; nothing to put on the step queue */
+	}
 	if (!AppendQueueHasRoom())
 	{
 		MotionLineReport("DROP");
@@ -2461,6 +2866,16 @@ int AppendQueuePushFromDeltas(const float deltaUnits[MAX_NUMBER_OF_MOTORS],
 	for (axis = 0; axis < (int)MAX_NUMBER_OF_MOTORS; axis++)
 	{
 		startUnits = AppendQueueEndUnits(axis);
+		if (axis_is_servo(&Motors[axis]))
+		{
+			/* Pulse was set above. Do not plan STEPs on this pin. */
+			slot->deltaUnits[axis] = 0.0f;
+			slot->endUnits[axis] = (float)Motors[axis].POSITION * Motors[axis].UnitsPerPulse;
+			slot->dir[axis] = 0;
+			slot->pulses[axis] = 0;
+			slot->targetPos[axis] = Motors[axis].POSITION;
+			continue;
+		}
 		if (prev != 0)
 			startPos = prev->targetPos[axis];
 		else if (movePhase != MOVE_IDLE)
@@ -2683,6 +3098,8 @@ int AppendStartNextAsNewMove(void)
 			{
 				Motors[axis].PULSES_TO_GO = 0;
 				Motors[axis].PULSES_IN_MOVE = 0;
+				if (axis_is_servo(&Motors[axis]))
+					continue; /* corner between stepper chords keeps the servo pulse */
 				if ((Motors[axis].Timer.TIMx != 0) && (Motors[axis].MODE != PulseCounter))
 				{
 					axis_ch1_mode(Motors[axis].Timer.TIMx, 4u, 0);
@@ -2914,6 +3331,8 @@ static void axis_hold_idle(int i)
 
 	if ((M->MODE != MtrDriver) || (M->Timer.TIMx == 0))
 		return;
+	if (axis_is_servo(M))
+		return; /* CEN clear would drop the 50 Hz pulse */
 	axis_ch1_mode(M->Timer.TIMx, 4u, 0);
 	M->Timer.TIMx->CR1 &= (uint16_t)~TIM_CR1_CEN;
 	M->Timer.TIMx->DIER &= (uint16_t)~TIM_DIER_UIE;
@@ -2925,6 +3344,8 @@ static void load_slave_for_move(int i)
 	MotorStructure *M = &Motors[i];
 	uint32_t ticks;
 
+	if (axis_is_servo(M))
+		return; /* DIR pin stays on the 50 Hz pulse */
 	if ((M->MODE != MtrDriver) || (M->Timer.TIMx == 0) || (M->PULSES_IN_MOVE <= 0))
 	{
 		axis_hold_idle(i);
@@ -4250,6 +4671,12 @@ void HomingBeginG28(void)
 		if (motorArgPresent(&Motors[i]))
 		{
 			any = 1;
+			if (Motors[i].DriveMode != 0)
+			{
+				snprintf(line, sizeof(line), "home skip %c", Motors[i].AxisLabel);
+				sendHostMsg("SRV", line);
+				continue; /* servo has no STEP hunt */
+			}
 			if (Motors[i].HomeSense.Enabled == FALSE)
 			{
 				snprintf(line, sizeof(line),
@@ -4267,6 +4694,8 @@ void HomingBeginG28(void)
 		{
 			if (!Motors[i].MotorInstalled)
 				continue;
+			if (Motors[i].DriveMode != 0)
+				continue; /* servo: no STEP hunt */
 			if (Motors[i].HomeSense.Enabled == FALSE)
 				continue;
 			homeAxes |= (1u << i);
@@ -4275,6 +4704,8 @@ void HomingBeginG28(void)
 	if (homeAxes == 0u)
 	{
 		homeHoldGcode = 0;
+		if (any)
+			sendHostMsg("HOME", "DONE"); /* named axes were servo or had no sensor */
 		return;
 	}
 	sendHostMsg("HOME", "BEGIN");

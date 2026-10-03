@@ -41,6 +41,7 @@
     <ClCompile Include="font16.c"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="displayList.c"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="sysmem.c"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="dfu_boot.c"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="bsp\stm32f407\startup_stm32f407xx.c"><Filter>BSP_F407</Filter></ClCompile>
     <ClCompile Include="bsp\stm32f407\system_stm32f407.c"><Filter>BSP_F407</Filter></ClCompile>
     <ClCompile Include="bsp\stm32h743\startup_stm32h743xx.c"><Filter>BSP_H743</Filter></ClCompile>
@@ -67,5 +68,6 @@
     <ClInclude Include="font16.h"><Filter>Source</Filter></ClInclude>
     <ClInclude Include="displayList.h"><Filter>Source</Filter></ClInclude>
     <ClInclude Include="RevisionHistory.h"><Filter>Source</Filter></ClInclude>
+    <ClInclude Include="dfu_boot.h"><Filter>Source</Filter></ClInclude>
   </ItemGroup>
 </Project>

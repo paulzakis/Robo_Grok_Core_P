@@ -15,6 +15,30 @@
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.Management" />
+    <Reference Include="AForge">
+      <HintPath>..\..\..\..\SharpSerialDisplay\dll\AForge.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="AForge.Controls">
+      <HintPath>..\..\..\..\SharpSerialDisplay\dll\AForge.Controls.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="AForge.Imaging">
+      <HintPath>..\..\..\..\SharpSerialDisplay\dll\AForge.Imaging.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="AForge.Math">
+      <HintPath>..\..\..\..\SharpSerialDisplay\dll\AForge.Math.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="AForge.Video">
+      <HintPath>..\..\..\..\SharpSerialDisplay\dll\AForge.Video.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="AForge.Video.DirectShow">
+      <HintPath>..\..\..\..\SharpSerialDisplay\dll\AForge.Video.DirectShow.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
   </ItemGroup>
   <ItemGroup>
     <None Include="revisionHistory.h">

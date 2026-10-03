@@ -12,6 +12,8 @@ namespace RoboSharpControl
 		private readonly bool driveMode;
 		private bool applying;
 
+		public event EventHandler DriveModePicked;
+
 		public static readonly Color ColorLow = Color.FromArgb(255, 128, 255, 255);
 		public static readonly Color ColorHigh = Color.FromArgb(255, 192, 192, 255);
 		public static readonly Color ColorNone = Color.Gray;
@@ -101,6 +103,8 @@ namespace RoboSharpControl
 				Text = "Stepper";
 				BackColor = ColorStepper;
 			}
+			if (DriveModePicked != null)
+				DriveModePicked(this, EventArgs.Empty);
 		}
 
 		private void SetDriveMode(int mode)

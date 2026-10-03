@@ -16,6 +16,8 @@
 #include "soap.h"
 #include "kinematics.h"
 #include "Serial.h"
+#include "dfu_boot.h"
+#include "canbus.h"
 
 void M_Code_M0(void)
 {
@@ -181,8 +183,9 @@ static void apply_axis_mcode(int code)
 			store_rate_ups(M, HOMING, v * 0.5f); /* G28 hunt */
 			store_rate_ups(M, REHOMING, v * 0.1f); /* fine re-home */
 			break;
-		case 212: /* 0=Stepper STEP+DIR, 1=Servo PWM */
+		case 212: /* 0=Stepper STEP+DIR, 1=Servo PWM on the DIR pin */
 			M->DriveMode = (v >= 0.5f) ? 1 : 0;
+			AxisApplyDriveMode(M);
 			break;
 		case 213: /* 0=not installed, 1=installed */
 			M->MotorInstalled = (v >= 0.5f) ? TRUE : FALSE;
@@ -270,7 +273,20 @@ void M_Code_M211(void)
 		cart = (WorkingCommand.S >= 0.5f) ? 1 : 0;
 	CartSetMode(cart);
 }
-void M_Code_M212(void) { apply_axis_mcode(212); }
+void M_Code_M212(void)
+{
+	char note[120];
+
+	apply_axis_mcode(212);
+	snprintf(note, sizeof(note),
+		"X=%ld Y=%ld Z=%ld A=%ld B=%ld C=%ld%s",
+		(long)Motors[M_X].DriveMode, (long)Motors[M_Y].DriveMode,
+		(long)Motors[M_Z].DriveMode, (long)Motors[M_A].DriveMode,
+		(long)Motors[M_B].DriveMode, (long)Motors[M_C].DriveMode,
+		(MotionIsBusy() || HomingIsBusy()) ? " busy" : "");
+	sendHostMsg("SRV", note);
+	CanAnnounceDriveMode();
+}
 void M_Code_M213(void) { apply_axis_mcode(213); }
 void M_Code_M214(void) { apply_axis_mcode(214); }
 void M_Code_M215(void) { apply_axis_mcode(215); }
@@ -395,6 +411,13 @@ void M_Code_M792(void)
 	}
 	else
 		sendHostMsg("MC", "M792");
+}
+
+void M_Code_M997(void)
+{
+	STOP_ALL_TIMERS();
+	sendHostMsg("DFU", "ROM");
+	DfuRequestReset();
 }
 
 void M_Code_M780(void)
@@ -530,6 +553,7 @@ void ProcessMcode(void)
 	case 762: M_Code_M762(); break;
 	case 780: M_Code_M780(); break;
 	case 792: M_Code_M792(); break;
+	case 997: M_Code_M997(); break;
 	default:
 		break;
 	}

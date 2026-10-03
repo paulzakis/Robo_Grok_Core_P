@@ -24,7 +24,7 @@ namespace RoboSharpControl
 			CloseLog.Write("Main start", null);
 			try
 			{
-				Application.Run(new MainForm());
+				Application.Run(new MainForm(args));
 				CloseLog.Write("Application.Run returned", null);
 			}
 			catch (Exception ex)

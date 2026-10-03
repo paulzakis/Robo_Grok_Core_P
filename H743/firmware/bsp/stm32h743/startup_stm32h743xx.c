@@ -1540,6 +1540,7 @@ int main();
 
 extern void *_sidata, *_sdata, *_edata;
 extern void *_sbss, *_ebss;
+void DfuCheckAndJump(void);
 
 void __attribute__((naked, noreturn)) Reset_Handler()
 {
@@ -1548,6 +1549,8 @@ void __attribute__((naked, noreturn)) Reset_Handler()
 	#if defined(sram_layout) || defined(INITIALIZE_SP_AT_RESET)
 	__asm ("ldr sp, =_estack");
 	#endif
+
+	DfuCheckAndJump();
 
 	void **pSource, **pDest;
 	for (pSource = &_sidata, pDest = &_sdata; pDest < &_edata; pSource++, pDest++)

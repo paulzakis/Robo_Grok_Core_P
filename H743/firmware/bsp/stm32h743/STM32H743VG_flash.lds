@@ -124,6 +124,13 @@ SECTIONS
 		PROVIDE(__bss_end__ = _ebss);
 	} > SRAM
 
+	.noinit (NOLOAD) :
+	{
+		. = ALIGN(32);
+		KEEP(*(.noinit .noinit.*))
+		. = ALIGN(32);
+	} > SRAM
+
 	/* AXI SRAM 0x24000000 — DMA1/2 can reach this. Not DTCM. 32-byte for D-cache. */
 	.dma_buffers (NOLOAD) :
 	{

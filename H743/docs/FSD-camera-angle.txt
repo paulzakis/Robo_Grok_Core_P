@@ -1,0 +1,48 @@
+Camera check of axis 6
+======================
+
+Name
+    The Camera page shows the same DirectShow camera SharpSerialDisplay
+    uses. Sweep J6 moves axis C from -135 degrees to +135 degrees in
+    10 degree steps, saves each picture, and asks Grok what angle is
+    in the picture.
+
+Inputs
+    A camera on this PC.
+    Robot743 connected. The sweep sends M212 C1 so axis C is a servo,
+    then G90, M211 S0, and G0 C<angle> F60.
+    Launching with --sweep-j6 starts that sweep after the port opens.
+
+Outputs
+    Live picture on the Camera tab.
+    Each picture is saved under %TEMP%\RoboSharpAngle\.
+    sweep.txt has one line per step: commanded degrees, the angle
+    Grok saw, the change from the previous picture, and the file.
+    The reply from Grok is the arm direction against the ruler.
+    Zero is the arm parallel to the ruler, tip to the right.
+    Positive is counterclockwise. The commanded angle is not sent
+    with the picture. The horn spline is not that ruler zero:
+    command -135 is the 500 microsecond end. On the frontal
+    camera that pose is up and to the right, about 35 degrees
+    above the ruler.
+    The horn on this bench is an FT5330M. Its 500 to 2500 microsecond
+    travel is about 180 degrees, so the named +/-135 command spans
+    that travel at about 0.67 horn degrees per commanded degree.
+    Pass is 28 pictures and the arm keeps turning counterclockwise
+    from the 500 microsecond end to the 2500 microsecond end.
+    Grok's degree reading is recorded on each line. It is noisy,
+    so a single bad reading does not mean the arm stopped.
+
+Pass
+    The Camera tab shows a live picture.
+    A sweep runs to +135.
+    The last picture shows the arm still further counterclockwise
+    than the first picture, about 180 horn degrees later.
+
+Fail
+    No picture.
+    The servo does not move.
+    The arm stays put, turns backward, or never reaches the far end.
+
+Out of scope
+    The printer meter reader, thermal camera, and republishing the MSI.

@@ -6,22 +6,36 @@ Repo copy: Robo_Grok_Core/docs/SOP.txt
 
 Publish
 -------
+Copy .bin and .dfu into PublishFilePath only when the user tells Grok to PUBLISH.
+Compile does not copy them. Push does not copy them.
+Canonical text: ~/.grok/rules/sop.md and Robo_Grok_Core/docs/SOP.txt
+
 RevisionHistory.h defines:
 
   #define PublishFilePath "C:\\Users\\karl6\\Documents\\UploadFiles\\"
 
-After a successful compile (H743/firmware/build.bat), copy:
+build.bat compiles H743 and F407 and runs make_dfu.ps1 without -PublishToUpload.
+That leaves the images in _buildcheck and the host firmware folder.
+
+On PUBLISH, run:
+
+  powershell -File H743/firmware/make_dfu.ps1 -PublishToUpload
+
+That copies:
 
   H743.bin → C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_H743_rev{MajorStep}.Bin
+  H743.dfu → C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_H743_rev{MajorStep}.dfu
   F407.bin → C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_F407_rev{MajorStep}.Bin
+  F407.dfu → C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_F407_rev{MajorStep}.dfu
 
-Example at MajorStep 0.008:
+Example already in that folder at MajorStep 0.009:
 
-  C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_H743_rev0.008.Bin
-  C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_F407_rev0.008.Bin
+  RoboGrok_H743_rev0.009.Bin and RoboGrok_H743_rev0.009.dfu
+  RoboGrok_F407_rev0.009.Bin and RoboGrok_F407_rev0.009.dfu
 
-When a product has bootloader and APP configurations, compile both and publish:
+The same PUBLISH command builds the C# installer RoboSharpControlSetup and copies:
 
-  BL_{Name}_V{n.nnn}.BIN
-  AP_{Name}_V{n.nnn}.BIN
+  C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboSharpControlSetup_V{n.nnn}.msi
+
+Compile does not build that installer for upload. Push does not copy the .msi.
 

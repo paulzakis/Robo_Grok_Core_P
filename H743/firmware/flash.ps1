@@ -75,6 +75,29 @@ if ($core -eq 'M7') {
 	$heldName = 'F407 MONITOR'
 }
 
+# Identify used stm32h7x.cfg on both cores. Re-hold the first dongle with
+# its real target so OpenOCD does not drop it before the free dongle is programmed.
+Stop-Process -Id $hold.Id -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 400
+Remove-Item $HoldOut, $HoldErr -ErrorAction SilentlyContinue
+Write-OcdCfg $HoldCfg $heldCfg '' 3334 6667 4445 $false
+$hold = Start-Process -FilePath $Ocd -ArgumentList @('-s', $Scripts, '-f', $HoldCfg) `
+	-RedirectStandardOutput $HoldOut -RedirectStandardError $HoldErr -PassThru -NoNewWindow
+$heldOk = $false
+for ($i = 0; $i -lt 40; $i++) {
+	Start-Sleep -Milliseconds 250
+	$txt = ''
+	if (Test-Path $HoldErr) { $txt += Get-Content $HoldErr -Raw -ErrorAction SilentlyContinue }
+	if (Test-Path $HoldOut) { $txt += Get-Content $HoldOut -Raw -ErrorAction SilentlyContinue }
+	if ($txt -match 'Cortex-M') { $heldOk = $true; break }
+	if ($hold.HasExited) { break }
+}
+if (-not $heldOk) {
+	Stop-Process -Id $hold.Id -Force -ErrorAction SilentlyContinue
+	Get-Content $HoldErr, $HoldOut -ErrorAction SilentlyContinue
+	throw 'Could not re-hold first ST-Link'
+}
+
 Write-Host "==== FLASH $freeName (free ST-Link) ===="
 Write-OcdCfg $ProgCfg $freeCfg $freeElf 3335 6668 4446 $true
 Invoke-OcdCfg $ProgCfg

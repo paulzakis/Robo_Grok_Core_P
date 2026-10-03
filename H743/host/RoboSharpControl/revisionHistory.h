@@ -1,4 +1,4 @@
 #pragma once
 
 #define APP_TITLE "RoboSharpControl"
-#define APP_REVISION "V1.006"
+#define APP_REVISION "V1.007"

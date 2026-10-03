@@ -81,6 +81,13 @@ static void execute_linear_move(int useRapid)
 			target = cur + target; /* G91: delta in units */
 		else
 			target = target - AxisWorkShift(i); /* G90 work → machine */
+		if (Motors[i].DriveMode != 0)
+		{
+			/* Servo word is the angle. Stepper travel must not force it >= 0.
+			   B and C are linear axes; -135 degrees is a legal servo command. */
+			delta[i] = target - cur;
+			continue;
+		}
 		/* Linear mill travel stays >= 0. Rotary machine may be negative. */
 		if ((Motors[i].AxisType != ROTARY) && (target < 0.0f))
 			target = 0.0f;

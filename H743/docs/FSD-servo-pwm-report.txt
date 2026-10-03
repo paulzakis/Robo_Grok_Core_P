@@ -1,0 +1,40 @@
+Servo DIR pulse width, reported by the 407
+==========================================
+
+Name
+    The 407 measures the high time of each axis DIR wire and the host shows
+    that width live. Choosing SERVO sends M212 at once. Joint sliders J5 and
+    J6 command B and C.
+
+Inputs
+    Settings MODE on an axis (Stepper or SERVO).
+    Joint slider J6 C, range -180 to +180 degrees, same map as the other joints.
+    The 743 DIR pin (axis 6 is PB7) is the 50 Hz servo pulse. The 407 already
+    has that wire as its DIR input.
+
+Outputs
+    Host sends M212 as soon as MODE changes, and still from Apply to 743.
+    Log shows >SRV: with that axis 1 for SERVO.
+    743 tells the 407 the mode on CAN id 0x207, data[1]=0x5B, data[2]=bit mask.
+    407 input-captures that DIR pin. High time is in microseconds.
+    743 prints >PW: X=.. Y=.. Z=.. A=.. B=.. C=.. about 10 times a second.
+    The pulse table column PWM µs shows that number.
+    J6 at -135 / 0 / +135 is about 500 / 1500 / 2500 µs on C.
+    The 407 also prints that same >PW: line on its own USB COM port.
+    scan_axis6_pwm.ps1 commands C from -135 to +135 in 5 seconds and
+    checks the 407 line. Pass is every sample within 80 µs.
+
+Pass
+    Click SERVO on axis 6 (C) with Robot743 connected. Log shows >SRV: and C=1
+    without hunting for Apply.
+    Scroll the joint list to J6 C and move it. PWM µs on row C J6 tracks the
+    slider: left about 500, center about 1500, right about 2500.
+    A stepper axis stays blank in PWM µs and still counts steps.
+
+Fail
+    MODE click does not produce >SRV:.
+    J6 moves and PWM µs stays blank or stuck.
+    A stepper axis loses its 407 step count after this change.
+
+Out of scope
+    Servo homing onto a switch. Gripper PWM. Changing the 500/1500/2500 map.

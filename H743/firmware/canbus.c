@@ -30,6 +30,7 @@ static volatile int32_t *const pulse407Shadow[CAN_AXIS_N] = {
 
 static volatile int32_t monCount[CAN_AXIS_N]; /* alias via shadow; keep for compare */
 static volatile uint32_t monCountMs[CAN_AXIS_N];
+static volatile uint16_t monPwmUs[CAN_AXIS_N]; /* 407 DIR high time, µs */
 static int32_t monCountPrev[CAN_AXIS_N];
 static uint8_t monFrozenTicks[CAN_AXIS_N];
 static int32_t moveStartPos[CAN_AXIS_N];
@@ -81,6 +82,32 @@ int32_t CanMonCount(int axis)
 	if ((axis < 0) || (axis >= CAN_AXIS_N))
 		return 0;
 	return *pulse407Shadow[axis];
+}
+
+int32_t CanMonPwmUs(int axis)
+{
+	if ((axis < 0) || (axis >= CAN_AXIS_N))
+		return 0;
+	return (int32_t)monPwmUs[axis];
+}
+
+/* Count frame bytes 4..7 carry the DIR high time when bytes 6..7 are the mark.
+   Returns 1 when this frame is a pulse-width report, and forces count to 0. */
+static int take_pwm_us(int axis, uint8_t data[8], int32_t *count)
+{
+	uint16_t mark;
+
+	if ((axis < 0) || (axis >= CAN_AXIS_N) || (count == 0))
+		return 0;
+	mark = (uint16_t)data[6] | ((uint16_t)data[7] << 8);
+	if (mark != (uint16_t)CAN_MARK_PWMUS)
+	{
+		monPwmUs[axis] = 0;
+		return 0;
+	}
+	monPwmUs[axis] = (uint16_t)data[4] | ((uint16_t)data[5] << 8);
+	*count = 0; /* capture-timer CNT is not a step count */
+	return 1;
 }
 
 static void shadow_set(int axis, int32_t count)
@@ -213,11 +240,14 @@ static void fdcan_rx_poll(void)
 
 			axis = (int)(id - CAN_ID_CNT_BASE);
 			count = load_le_i32(&data[0]);
-			/* M94 inverts the DIR pin; 407 CNT follows the pin. A (TIM2)
-			   is inverted in 407 hardware so do not flip it again. */
-			if ((axis != (int)M_A) &&
-				(Motors[axis].Direction.InvertDefault == YES))
-				count = -count;
+			if (!take_pwm_us(axis, data, &count))
+			{
+				/* M94 inverts the DIR pin; 407 CNT follows the pin. A (TIM2)
+				   is inverted in 407 hardware so do not flip it again. */
+				if ((axis != (int)M_A) &&
+					(Motors[axis].Direction.InvertDefault == YES))
+					count = -count;
+			}
 			shadow_set(axis, count);
 			monCountMs[axis] = load_le_i32(&data[4]);
 			rxAtMs[axis] = milliseconds;
@@ -411,10 +441,16 @@ static void bxcan_rx_poll(void)
 		data[7] = (uint8_t)(rdhr >> 24);
 		if ((id >= CAN_ID_CNT_BASE) && (id < (CAN_ID_CNT_BASE + (uint32_t)CAN_AXIS_N)))
 		{
+			int32_t count;
+
 			axis = (int)(id - CAN_ID_CNT_BASE);
-			shadow_set(axis, load_le_i32(&data[0]));
-			monCountMs[axis] = load_le_i32(&data[4]);
+			count = load_le_i32(&data[0]);
+			if (!take_pwm_us(axis, data, &count))
+				monCountMs[axis] = load_le_i32(&data[4]);
+			shadow_set(axis, count);
 		}
+		if ((id == CAN_ID_ZERO) && (data[1] == CAN_MARK_DRIVE))
+			MonitorApplyDriveMask(data[2]);
 		if ((id == CAN_ID_ZERO) && (data[1] == 0xA5u))
 		{
 			char znote[32];
@@ -531,21 +567,47 @@ void CanBroadcast_10Hz(void)
 	int axis;
 	uint8_t data[8];
 	int32_t count;
+	int32_t widthUs[CAN_AXIS_N];
+	char widthNote[96];
 
 	if (!MotionIsMonitor())
 		return;
-	if (!canReady)
-		return;
-	if (milliseconds < 2000u)
-		return; /* let 743 FDCAN leave INIT and ACK */
+	for (axis = 0; axis < CAN_AXIS_N; axis++)
+		widthUs[axis] = 0;
 	for (axis = 0; axis < CAN_AXIS_N; axis++)
 	{
+		int32_t pulseUs;
+
 		count = MonitorReadCount(axis);
+		if (MonitorPwmActive(axis))
+		{
+			pulseUs = MonitorReadPwmUs(axis);
+			if (pulseUs < 0)
+				pulseUs = 0;
+			widthUs[axis] = pulseUs;
+			count = 0;
+			store_le_i32(&data[0], 0);
+			data[4] = (uint8_t)((uint32_t)pulseUs & 0xFFu);
+			data[5] = (uint8_t)(((uint32_t)pulseUs >> 8) & 0xFFu);
+			data[6] = (uint8_t)(CAN_MARK_PWMUS & 0xFFu);
+			data[7] = (uint8_t)(CAN_MARK_PWMUS >> 8);
+		}
+		else
+		{
+			store_le_i32(&data[0], count);
+			store_le_i32(&data[4], (int32_t)milliseconds);
+		}
 		shadow_set(axis, count);
-		store_le_i32(&data[0], count);
-		store_le_i32(&data[4], (int32_t)milliseconds);
-		bxcan_tx_std(CAN_ID_CNT_BASE + (uint32_t)axis, data);
+		/* CAN TX waits until the 743 is listening. The VCP line does not. */
+		if (canReady && (milliseconds >= 2000u))
+			bxcan_tx_std(CAN_ID_CNT_BASE + (uint32_t)axis, data);
 	}
+	snprintf(widthNote, sizeof(widthNote),
+		"X=%ld Y=%ld Z=%ld A=%ld B=%ld C=%ld Ch=%u Cp=%u",
+		(long)widthUs[0], (long)widthUs[1], (long)widthUs[2],
+		(long)widthUs[3], (long)widthUs[4], (long)widthUs[5],
+		(unsigned)MonitorPwmRawHigh(5), (unsigned)MonitorPwmRawPeriod(5));
+	sendHostMsg("PW", widthNote);
 	{
 		static uint8_t bcastNote;
 		char note[120];
@@ -672,6 +734,31 @@ static void can_report_move(void)
 	}
 }
 
+void CanAnnounceDriveMode(void)
+{
+#if defined(STM32H743xx)
+	uint8_t data[8];
+	int axis;
+	uint8_t mask;
+	int byteIndex;
+
+	mask = 0;
+	for (axis = 0; axis < CAN_AXIS_N; axis++)
+	{
+		if (Motors[axis].DriveMode != 0)
+			mask |= (uint8_t)(1u << axis);
+	}
+	for (byteIndex = 0; byteIndex < 8; byteIndex++)
+		data[byteIndex] = 0;
+	data[0] = 0xFFu;
+	data[1] = CAN_MARK_DRIVE;
+	data[2] = mask;
+	fdcan_tx_std(CAN_ID_ZERO, data);
+#else
+	return;
+#endif
+}
+
 void CanVerify_10Hz(void)
 {
 	int axis;
@@ -683,6 +770,7 @@ void CanVerify_10Hz(void)
 
 	if (MotionIsMonitor())
 		return;
+	CanAnnounceDriveMode();
 	if (MotionDriveIsBusy())
 	{
 		for (axis = 0; axis < CAN_AXIS_N; axis++)
@@ -740,4 +828,14 @@ void CanVerify_10Hz(void)
 		(unsigned long)rxCountFrames);
 #endif
 	sendHostMsg("PC", note);
+	{
+		char width[80];
+
+		snprintf(width, sizeof(width),
+			"X=%u Y=%u Z=%u A=%u B=%u C=%u",
+			(unsigned)monPwmUs[0], (unsigned)monPwmUs[1],
+			(unsigned)monPwmUs[2], (unsigned)monPwmUs[3],
+			(unsigned)monPwmUs[4], (unsigned)monPwmUs[5]);
+		sendHostMsg("PW", width);
+	}
 }

@@ -74,23 +74,41 @@ When you start or test a C# exe:
 
 Publish
 -------
+Copy .bin and .dfu into PublishFilePath only when the user tells Grok to PUBLISH.
+Compile does not copy them. Push does not copy them. This is the same rule for
+every embedded STM32 and ESP32 project. Canonical text: ~/.grok/rules/sop.md
+
 RevisionHistory.h defines:
 
   #define PublishFilePath "C:\\Users\\karl6\\Documents\\UploadFiles\\"
 
-After a successful STM32F407 or STM32H743 compile, copy the app .bin to:
+On PUBLISH, copy both boards:
 
-  C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\{App}_rev{MajorStep}.Bin
+  C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_H743_rev{MajorStep}.Bin
+  C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_H743_rev{MajorStep}.dfu
+  C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_F407_rev{MajorStep}.Bin
+  C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_F407_rev{MajorStep}.dfu
 
-Example at MajorStep 0.008:
+Example already in that folder at MajorStep 0.009:
 
-  C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_H743_rev0.008.Bin
-  C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboGrok_F407_rev0.008.Bin
+  RoboGrok_H743_rev0.009.Bin and RoboGrok_H743_rev0.009.dfu
+  RoboGrok_F407_rev0.009.Bin and RoboGrok_F407_rev0.009.dfu
 
-When a product has bootloader and APP configurations, compile both and publish:
+H743\firmware\build.bat runs make_dfu.ps1 after both compiles. That writes
+_buildcheck\*.dfu and host\RoboSharpControl\firmware\. It does not write
+UploadFiles. PUBLISH runs:
 
-  BL_{Name}_V{n.nnn}.BIN
-  AP_{Name}_V{n.nnn}.BIN
+  powershell -File H743\firmware\make_dfu.ps1 -PublishToUpload
+
+That switch copies the .Bin and the .dfu for H743 and F407.
+
+RoboSharpControl is the C# host. PUBLISH also builds
+H743\host\RoboSharpControl\Installer\RoboSharpControlSetup.vdproj and copies:
+
+  C:\Users\karl6\Documents\UploadFiles\firmware\HYREL\RoboSharpControlSetup_V{n.nnn}.msi
+
+The post-build rename writes that file in Installer\Release. Compile does not
+build the installer for upload. Push does not copy the .msi.
 
 End of session
 --------------
@@ -98,7 +116,7 @@ End of session
 - Push when the sitting is over, even if the next sitting is “improve it.”
 - On every push: bump MajorStep by 0.001, set HB_STRING to RGC_nnn
   (same thousandths), and set RevisionDate. LCD title is HB_STRING.
-- After the successful compile, also Publish as above.
+- Do not copy .bin or .dfu to UploadFiles on a push. That copy is the PUBLISH command.
 - Leave the next goal in one sentence if it is already known.
 
 

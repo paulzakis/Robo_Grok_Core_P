@@ -31,6 +31,7 @@ namespace RoboSharpControl
 		private Button speedsTabButton;
 
 		public event Action ApplyClicked;
+		public event Action DriveModeChanged;
 		public event Action SaveToFlashClicked;
 		public event Action DumpFlashClicked;
 		public event Action LoadFromFileClicked;
@@ -143,7 +144,7 @@ namespace RoboSharpControl
 			return new string[]
 			{
 				WordLine("M92", delegate(AxisConfig a) { return a.PulsesPerUnit.ToString("0.###", CultureInfo.InvariantCulture); }),
-				WordLine("M212", delegate(AxisConfig a) { return a.DriveMode.ToString(CultureInfo.InvariantCulture); }),
+				DriveModeLine(),
 				WordLine("M94", delegate(AxisConfig a) { return a.DirInvert.ToString(CultureInfo.InvariantCulture); }),
 				WordLine("M93", delegate(AxisConfig a) { return a.Home1Mode.ToString(CultureInfo.InvariantCulture); }),
 				WordLine("M98", delegate(AxisConfig a) { return a.Home2Mode.ToString(CultureInfo.InvariantCulture); }),
@@ -164,6 +165,20 @@ namespace RoboSharpControl
 				WordLine("M203", delegate(AxisConfig a) { return a.VelocityDegPerSec.ToString("0.###", CultureInfo.InvariantCulture); }),
 				WordLine("M208", delegate(AxisConfig a) { return a.AccelDegPerSec2.ToString("0.###", CultureInfo.InvariantCulture); })
 			};
+		}
+
+		public string DriveModeLine()
+		{
+			StoreToConfig();
+			return WordLine("M212", delegate(AxisConfig a) { return a.DriveMode.ToString(CultureInfo.InvariantCulture); });
+		}
+
+		private void OnDriveModeChanged(object sender, EventArgs e)
+		{
+			StoreToConfig();
+			AxisConfig.Save(axes);
+			if (DriveModeChanged != null)
+				DriveModeChanged();
 		}
 
 		private static string MaxUnitsFromPps(AxisConfig a)
@@ -200,9 +215,10 @@ namespace RoboSharpControl
 			fileBar.Dock = DockStyle.Fill;
 			fileBar.BackColor = Color.FromArgb(32, 44, 58);
 			FlowLayoutPanel fileFlow = new FlowLayoutPanel();
-			fileFlow.Dock = DockStyle.None;
+			fileFlow.Dock = DockStyle.Fill;
 			fileFlow.Padding = new Padding(8, 6, 8, 6);
-			fileFlow.WrapContents = false;
+			fileFlow.WrapContents = true;
+			fileFlow.AutoScroll = true;
 			Button loadFile = MakeAction("Load Settings from File", Color.FromArgb(70, 110, 160));
 			loadFile.Click += delegate
 			{
@@ -239,27 +255,20 @@ namespace RoboSharpControl
 				if (DumpFlashClicked != null)
 					DumpFlashClicked();
 			};
-			fileFlow.AutoSize = true;
-			fileFlow.Dock = DockStyle.None;
+			fileFlow.AutoSize = false;
+			fileFlow.Controls.Add(apply);
 			fileFlow.Controls.Add(loadFile);
 			fileFlow.Controls.Add(saveFile);
-			fileFlow.Controls.Add(apply);
 			fileFlow.Controls.Add(flash);
 			fileFlow.Controls.Add(dump);
 			filePathBox = new TextBox();
 			filePathBox.Font = UiStyle.Face;
-			filePathBox.Dock = DockStyle.Fill;
-			filePathBox.Margin = new Padding(8, 12, 12, 12);
+			filePathBox.Dock = DockStyle.Bottom;
+			filePathBox.Height = 36;
+			filePathBox.Margin = new Padding(8, 4, 12, 8);
 			filePathBox.Text = AxisConfig.FilePath();
-			TableLayoutPanel fileRow = new TableLayoutPanel();
-			fileRow.Dock = DockStyle.Fill;
-			fileRow.ColumnCount = 2;
-			fileRow.RowCount = 1;
-			fileRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-			fileRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-			fileRow.Controls.Add(fileFlow, 0, 0);
-			fileRow.Controls.Add(filePathBox, 1, 0);
-			fileBar.Controls.Add(fileRow);
+			fileBar.Controls.Add(fileFlow);
+			fileBar.Controls.Add(filePathBox);
 
 			Panel bottom = new Panel();
 			bottom.Dock = DockStyle.Fill;
@@ -410,6 +419,7 @@ namespace RoboSharpControl
 
 				PolarityButton drive = PolarityButton.MakeDrive();
 				drive.Margin = new Padding(4, 8, 4, 8);
+				drive.DriveModePicked += OnDriveModeChanged;
 				driveBox[axisIndex] = drive;
 
 				PolarityButton dir = new PolarityButton(false);
@@ -517,7 +527,7 @@ namespace RoboSharpControl
 			root.Dock = DockStyle.Fill;
 			root.ColumnCount = 1;
 			root.RowCount = 4;
-			root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56f));
+			root.RowStyles.Add(new RowStyle(SizeType.Absolute, 148f));
 			root.RowStyles.Add(new RowStyle(SizeType.Absolute, 52f));
 			root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 			root.RowStyles.Add(new RowStyle(SizeType.Absolute, 88f));

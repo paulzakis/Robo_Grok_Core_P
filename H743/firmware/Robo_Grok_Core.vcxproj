@@ -145,6 +145,7 @@
     <ClCompile Include="colortables.c" />
     <ClCompile Include="font16.c" />
     <ClCompile Include="sysmem.c" />
+    <ClCompile Include="dfu_boot.c" />
     <ClCompile Include="bsp\stm32f407\startup_stm32f407xx.c">
       <ExcludedFromBuild Condition="'$(Configuration)'=='H743' Or '$(Configuration)'=='H743_Release'">true</ExcludedFromBuild>
     </ClCompile>
@@ -178,6 +179,7 @@
     <ClInclude Include="colortables.h" />
     <ClInclude Include="LcdDefinitions.h" />
     <ClInclude Include="font16.h" />
+    <ClInclude Include="dfu_boot.h" />
     <ClInclude Include="RevisionHistory.h" />
   </ItemGroup>
   <ItemGroup>

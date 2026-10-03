@@ -1,0 +1,28 @@
+FSD — DFU firmware update from RoboSharpControl
+
+Name
+  File > Update Firmware writes a .bin into the STM32H743 control or
+  STM32F407 monitor over USB DFU (ST ROM bootloader, VID 0483 PID DF11).
+
+Inputs
+  File > Update Firmware > Control (H743)... or Monitor (F407)...
+  A .bin (default H743/firmware/_buildcheck/H743.bin or F407.bin).
+  M997 on that board's Robot743 / Robot407 CDC, unless the board is
+  already in STM32 DFU mode.
+  STM32_Programmer_CLI (STM32CubeProgrammer).
+
+Outputs
+  App flash at 0x08000000, size of the .bin only (743 bank-2 soap stays).
+  Board resets and re-enumerates as Robot743 Com or Robot407 Com.
+
+Pass
+  After Update, the LCD heartbeat matches the image that was selected,
+  and that board's USB CDC comes back. The other board is unchanged.
+
+Fail
+  Closed COM and no Robot743/Robot407 port: no M997, DFU never appears.
+  Cube Programmer missing or no 0483:DF11 device: flash unchanged.
+  -e all is not used.
+
+Out of scope
+  ST-Link SWD flash. Application TinyUSB DFU class. Dual-board DFU at once.
