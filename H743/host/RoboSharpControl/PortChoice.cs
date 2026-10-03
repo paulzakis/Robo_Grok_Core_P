@@ -72,6 +72,17 @@ namespace RoboSharpControl
 			return false;
 		}
 
+		public static bool IsRobot407(PortChoice item)
+		{
+			if (item == null)
+				return false;
+			if (item.Caption.IndexOf("Robot407", StringComparison.OrdinalIgnoreCase) >= 0)
+				return true;
+			if (item.Caption.IndexOf("A407", StringComparison.OrdinalIgnoreCase) >= 0)
+				return true;
+			return false;
+		}
+
 		public static bool IsCh340(PortChoice item)
 		{
 			if (item == null)

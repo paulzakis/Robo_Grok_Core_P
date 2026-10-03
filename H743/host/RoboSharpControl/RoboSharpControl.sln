@@ -5,6 +5,11 @@ VisualStudioVersion = 16.0.32630.194
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RoboSharpControl", "RoboSharpControl.csproj", "{B08C0C01-7430-4D0F-9B11-000000000001}"
 EndProject
+Project("{54435603-DBB4-11D2-8724-00A0C9A8B90C}") = "RoboSharpControlSetup", "Installer\RoboSharpControlSetup.vdproj", "{D18E6714-0972-4FBE-CEBA-403985CE8E91}"
+	ProjectSection(ProjectDependencies) = postProject
+		{B08C0C01-7430-4D0F-9B11-000000000001} = {B08C0C01-7430-4D0F-9B11-000000000001}
+	EndProjectSection
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -15,5 +20,8 @@ Global
 		{B08C0C01-7430-4D0F-9B11-000000000001}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{B08C0C01-7430-4D0F-9B11-000000000001}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{B08C0C01-7430-4D0F-9B11-000000000001}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D18E6714-0972-4FBE-CEBA-403985CE8E91}.Debug|Any CPU.ActiveCfg = Debug
+		{D18E6714-0972-4FBE-CEBA-403985CE8E91}.Release|Any CPU.ActiveCfg = Release
+		{D18E6714-0972-4FBE-CEBA-403985CE8E91}.Release|Any CPU.Build.0 = Release
 	EndGlobalSection
 EndGlobal

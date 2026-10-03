@@ -119,6 +119,16 @@ namespace RoboSharpControl
 			Pump();
 		}
 
+		public void SendImmediate(string line)
+		{
+			lock (gate)
+			{
+				txQueue.Clear();
+				waitingAck = false;
+			}
+			WriteLine(line);
+		}
+
 		public void Abort()
 		{
 			lock (gate)
