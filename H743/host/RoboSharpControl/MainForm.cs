@@ -629,6 +629,8 @@ namespace RoboSharpControl
 			fileMenu.DropDownItems.Add("&Apply Settings to 743 (RAM)", null, delegate { SendAxisSettings(); });
 			fileMenu.DropDownItems.Add("Flash &Motion Settings", null, delegate { ShowSettingsPage(); SaveAxisSettingsToFlash(); });
 			fileMenu.DropDownItems.Add("Flash>>&Log (read soap)", null, delegate { DumpFlashToLog(); });
+			fileMenu.DropDownItems.Add(new ToolStripSeparator());
+			fileMenu.DropDownItems.Add("Update &Firmware", null, OpenRoboFlash);
 			menu.Items.Add(fileMenu);
 			MainMenuStrip = menu;
 			Controls.Add(pages);
@@ -889,6 +891,30 @@ namespace RoboSharpControl
 			Log("SOAP RX: M761 dump ---");
 			robot.EnqueueLine("M761");
 			statusQueue.Text = "Flash>>Log (M761)";
+		}
+
+		private void OpenRoboFlash(object sender, EventArgs e)
+		{
+			ReleasePortForFlash();
+			RoboFlashMaster.FlashWindow.Show();
+			statusQueue.Text = "RoboFlashMaster";
+			Log("Opened RoboFlashMaster");
+		}
+
+		private void ReleasePortForFlash()
+		{
+			if (playTimer != null)
+				playTimer.Stop();
+			playIndex = -1;
+			posePlayIndex = -1;
+			linePlayIndex = -1;
+			if (!robot.IsOpen)
+				return;
+			robot.Close();
+			connectButton.Text = "Connect";
+			identLabel.Text = "Disconnected";
+			statusLink.Text = "Link down";
+			Log("COM closed so RoboFlashMaster can use the VCP");
 		}
 
 		private void OnLoadSettingsFile(object sender, EventArgs e)
