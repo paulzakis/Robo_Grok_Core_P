@@ -20,6 +20,16 @@ namespace RoboSharpControl
 		private readonly NumericUpDown[] travelBox;
 		private readonly Button[] homeRunBtn;
 		private readonly Button[] rapidHomeBtn;
+		private readonly Button[] jogMinusBtn;
+		private readonly Button[] jogPlusBtn;
+		private Button applyBtn;
+		private Button loadFileBtn;
+		private Button saveFileBtn;
+		private Button flashBtn;
+		private Button dumpBtn;
+		private Button goHomeAllBtn;
+		private Button goVerticalBtn;
+		private ComboBox jogStepBox;
 		private Label pulsesHead;
 		private Label homeOffHead;
 		private Label rotHead;
@@ -81,6 +91,8 @@ namespace RoboSharpControl
 			travelBox = new NumericUpDown[axes.Length];
 			homeRunBtn = new Button[axes.Length];
 			rapidHomeBtn = new Button[axes.Length];
+			jogMinusBtn = new Button[axes.Length];
+			jogPlusBtn = new Button[axes.Length];
 			Dock = DockStyle.Fill;
 			BackColor = Color.FromArgb(245, 247, 250);
 			Build();
@@ -203,23 +215,77 @@ namespace RoboSharpControl
 			string zeroTip;
 			string travelTip;
 			string dirTip;
+			string homeRunTip;
+			string rapidTip;
+			string jogMinusTip;
+			string jogPlusTip;
 			if (tips == null)
 				return;
 			pulsesTip = "Stepper: step pulses per degree (M92). Servo: microseconds of PWM per degree (M92), typically 10.00. That is 10 µs for each degree.";
 			zeroTip = "Stepper: home-switch offset in degrees (M216). Servo: PWM microseconds at 0 degrees (M216), typically 1500. HOME moves a servo to this pulse.";
 			travelTip = "Stepper: allowed travel from the home switch, in degrees (M91), default 300. Servo: full horn travel in degrees. The slider is plus and minus half of this. 191 is about ±95.5 degrees.";
-			dirTip = "CW: slider negative end is 500 µs, the middle is the home-off pulse, and the positive end is toward 2500 µs. CCW: negative end is 2500 µs, middle is the home-off pulse, positive end is toward 500 µs.";
-			tips.SetToolTip(pulsesHead, pulsesTip);
-			tips.SetToolTip(homeOffHead, zeroTip);
-			tips.SetToolTip(rotHead, travelTip);
+			dirTip = "Stepper: CW is normal DIR (M94=0). CCW inverts the DIR pin (M94=1). Servo: CW puts 500 µs at the negative end, the home-off pulse in the middle, and 2500 µs at the positive end. CCW swaps those ends.";
+			homeRunTip = "Stepper: hunt the home switch (G28). Servo: go to 0 degrees, the home-off pulse (typically 1500 µs).";
+			rapidTip = "Stepper: rapid to the home-offset angle. Servo: PWM at the negative end, 500 µs when DIR is CW and 2500 µs when DIR is CCW.";
+			jogMinusTip = "Jog this axis negative by the Jog step. X Y Z A move the joint slider. B and C send a relative G0.";
+			jogPlusTip = "Jog this axis positive by the Jog step. X Y Z A move the joint slider. B and C send a relative G0.";
+			TipDeep(tips, pulsesHead, pulsesTip);
+			TipDeep(tips, homeOffHead, zeroTip);
+			TipDeep(tips, rotHead, travelTip);
+			TipDeep(tips, applyBtn, "Send every axis setting to the 743 RAM and save axis.txt. Servo axes also move to the current slider angle.");
+			TipDeep(tips, loadFileBtn, "Load axis settings from the file named in the path box.");
+			TipDeep(tips, saveFileBtn, "Save the settings grid to the file named in the path box.");
+			TipDeep(tips, flashBtn, "Write these settings into 743 flash (M762) so they load at power-up. Asks before it writes.");
+			TipDeep(tips, dumpBtn, "Read the saved soap back from the 743 (M761) and print it in the log.");
+			TipDeep(tips, filePathBox, "Settings file used by Load and Save. The usual file is axis.txt under AppData\\RoboSharpControl.");
+			TipDeep(tips, axisTabButton, "Axis grid: mode, scale, direction, homes, jog, and arm lengths.");
+			TipDeep(tips, speedsTabButton, "Per-axis rapid speed, step-pulse ceiling, and acceleration.");
+			TipDeep(tips, jogStepBox, "Degrees added or subtracted by the − and + buttons. Choices are 0.1, 1, 10, and 45.");
+			TipDeep(tips, goHomeAllBtn, "Stepper axes rapid to their home-offset angle. Servo axes go to 0 degrees, the home-off pulse.");
+			TipDeep(tips, goVerticalBtn, "Move every axis to the erect pose at 40 deg/s. Shoulder Y goes to 90 degrees. The other axes go to 0.");
+			TipDeep(tips, kinWristBox, "Wrist length in mm (M665 C). Stored with the arm lengths. It is not a joint angle.");
+			TipDeep(tips, kinForearmBox, "Forearm length in mm, elbow center to wrist (M665 B).");
+			TipDeep(tips, kinUpperArmBox, "Upper arm in mm, shoulder center to elbow center (M665 A).");
+			TipDeep(tips, kinShoulderZBox, "Shoulder pivot height in mm (M665 Z). World Z is 0 at the shoulder.");
+			TipDeep(tips, kinErectBox, "Straight-up arm length in mm (M665 S). The ERECT button uses joint angles, not this length.");
 			for (axisIndex = 0; axisIndex < axes.Length; axisIndex++)
 			{
-				tips.SetToolTip(ppuBox[axisIndex], pulsesTip);
-				tips.SetToolTip(hoffBox[axisIndex], zeroTip);
-				tips.SetToolTip(travelBox[axisIndex], travelTip);
-				tips.SetToolTip(dirBox[axisIndex], dirTip);
-				tips.SetToolTip(homeRunBtn[axisIndex], "Stepper: hunt the home switch (G28). Servo: go to 0 degrees, the home-off pulse (typically 1500 µs).");
-				tips.SetToolTip(rapidHomeBtn[axisIndex], "Stepper: rapid to the home-offset angle. Servo: PWM at the negative end, 500 µs when DIR is CW and 2500 µs when DIR is CCW.");
+				TipDeep(tips, ppuBox[axisIndex], pulsesTip);
+				TipDeep(tips, hoffBox[axisIndex], zeroTip);
+				TipDeep(tips, travelBox[axisIndex], travelTip);
+				TipDeep(tips, driveBox[axisIndex], "Stepper drives STEP and DIR. SERVO puts 50 Hz PWM on the DIR pin, 500 to 2500 µs. Sends M212. A servo then moves to the slider angle.");
+				TipDeep(tips, dirBox[axisIndex], dirTip);
+				TipDeep(tips, home1Box[axisIndex], "Coarse home switch (M93). Low = active low, High = active high, None = ignore the switch.");
+				TipDeep(tips, home2Box[axisIndex], "Fine home switch (M98). Low, High, or None, same choices as Home1.");
+				TipDeep(tips, jogMinusBtn[axisIndex], jogMinusTip);
+				TipDeep(tips, jogPlusBtn[axisIndex], jogPlusTip);
+				TipDeep(tips, homeRunBtn[axisIndex], homeRunTip);
+				TipDeep(tips, rapidHomeBtn[axisIndex], rapidTip);
+				TipDeep(tips, velBox[axisIndex], "Rapid speed for this axis in degrees per second (M203). G0 H uses it when it is at least 1.");
+				TipDeep(tips, ppsBox[axisIndex], "Step-pulse ceiling. Apply sends max speed M210, home speed M205 at half, and fine re-home M223 at one tenth, using the stepper pulses per degree.");
+				TipDeep(tips, accBox[axisIndex], "Axis acceleration in degrees per second squared (M208), from 100 to 1000. Jog acceleration is half of this.");
+			}
+		}
+
+		/* The number editor inside a NumericUpDown does not inherit the parent tip. */
+		private static void TipDeep(ToolTip tips, Control control, string text)
+		{
+			if ((tips == null) || (control == null) || (text == null))
+				return;
+			tips.SetToolTip(control, text);
+			control.HandleCreated += delegate { TipChildren(tips, control, text); };
+			TipChildren(tips, control, text);
+		}
+
+		private static void TipChildren(ToolTip tips, Control control, string text)
+		{
+			int childIndex;
+			Control child;
+			for (childIndex = 0; childIndex < control.Controls.Count; childIndex++)
+			{
+				child = control.Controls[childIndex];
+				tips.SetToolTip(child, text);
+				TipChildren(tips, child, text);
 			}
 		}
 
@@ -405,48 +471,48 @@ namespace RoboSharpControl
 			fileFlow.Padding = new Padding(8, 6, 8, 6);
 			fileFlow.WrapContents = true;
 			fileFlow.AutoScroll = true;
-			Button loadFile = MakeAction("Load Settings from File", Color.FromArgb(70, 110, 160));
-			loadFile.Click += delegate
+			loadFileBtn = MakeAction("Load Settings from File", Color.FromArgb(70, 110, 160));
+			loadFileBtn.Click += delegate
 			{
 				if (LoadFromFileClicked != null)
 					LoadFromFileClicked();
 			};
-			Button saveFile = MakeAction("Save Settings to File", Color.FromArgb(70, 110, 160));
-			saveFile.Click += delegate
+			saveFileBtn = MakeAction("Save Settings to File", Color.FromArgb(70, 110, 160));
+			saveFileBtn.Click += delegate
 			{
 				StoreToConfig();
 				if (SaveToFileClicked != null)
 					SaveToFileClicked();
 			};
-			Button apply = MakeAction("Apply to 743", Color.FromArgb(50, 130, 90));
-			apply.Click += delegate
+			applyBtn = MakeAction("Apply to 743", Color.FromArgb(50, 130, 90));
+			applyBtn.Click += delegate
 			{
 				StoreToConfig();
 				AxisConfig.Save(axes);
 				if (ApplyClicked != null)
 					ApplyClicked();
 			};
-			Button flash = MakeAction("Flash Motion Settings", Color.FromArgb(180, 110, 40));
-			flash.Click += delegate
+			flashBtn = MakeAction("Flash Motion Settings", Color.FromArgb(180, 110, 40));
+			flashBtn.Click += delegate
 			{
 				StoreToConfig();
 				AxisConfig.Save(axes);
 				if (SaveToFlashClicked != null)
 					SaveToFlashClicked();
 			};
-			Button dump = MakeAction("Flash>>Log", Color.FromArgb(90, 90, 160));
-			dump.Width = 140;
-			dump.Click += delegate
+			dumpBtn = MakeAction("Flash>>Log", Color.FromArgb(90, 90, 160));
+			dumpBtn.Width = 140;
+			dumpBtn.Click += delegate
 			{
 				if (DumpFlashClicked != null)
 					DumpFlashClicked();
 			};
 			fileFlow.AutoSize = false;
-			fileFlow.Controls.Add(apply);
-			fileFlow.Controls.Add(loadFile);
-			fileFlow.Controls.Add(saveFile);
-			fileFlow.Controls.Add(flash);
-			fileFlow.Controls.Add(dump);
+			fileFlow.Controls.Add(applyBtn);
+			fileFlow.Controls.Add(loadFileBtn);
+			fileFlow.Controls.Add(saveFileBtn);
+			fileFlow.Controls.Add(flashBtn);
+			fileFlow.Controls.Add(dumpBtn);
 			filePathBox = new TextBox();
 			filePathBox.Font = UiStyle.Face;
 			filePathBox.Dock = DockStyle.Bottom;
@@ -471,59 +537,59 @@ namespace RoboSharpControl
 			stepLab.Font = UiStyle.Face;
 			stepLab.AutoSize = true;
 			stepLab.Location = new Point(430, 18);
-			ComboBox stepBox = new ComboBox();
-			stepBox.DropDownStyle = ComboBoxStyle.DropDownList;
-			stepBox.Font = UiStyle.Face;
-			stepBox.Items.Add("0.1");
-			stepBox.Items.Add("1");
-			stepBox.Items.Add("10");
-			stepBox.Items.Add("45");
-			stepBox.SelectedIndex = 1;
-			stepBox.Width = 80;
-			stepBox.Location = new Point(470, 12);
-			stepBox.SelectedIndexChanged += delegate
+			jogStepBox = new ComboBox();
+			jogStepBox.DropDownStyle = ComboBoxStyle.DropDownList;
+			jogStepBox.Font = UiStyle.Face;
+			jogStepBox.Items.Add("0.1");
+			jogStepBox.Items.Add("1");
+			jogStepBox.Items.Add("10");
+			jogStepBox.Items.Add("45");
+			jogStepBox.SelectedIndex = 1;
+			jogStepBox.Width = 80;
+			jogStepBox.Location = new Point(470, 12);
+			jogStepBox.SelectedIndexChanged += delegate
 			{
-				if (stepBox.SelectedIndex == 0)
+				if (jogStepBox.SelectedIndex == 0)
 					JogStepDeg = 0.1f;
-				else if (stepBox.SelectedIndex == 2)
+				else if (jogStepBox.SelectedIndex == 2)
 					JogStepDeg = 10.0f;
-				else if (stepBox.SelectedIndex == 3)
+				else if (jogStepBox.SelectedIndex == 3)
 					JogStepDeg = 45.0f;
 				else
 					JogStepDeg = 1.0f;
 			};
 			hint.Location = new Point(380, 12);
-			Button goHomeAll = new Button();
-			goHomeAll.Text = "GO HOME ALL";
-			goHomeAll.Font = UiStyle.FaceBold;
-			goHomeAll.BackColor = Color.FromArgb(173, 216, 230);
-			goHomeAll.ForeColor = Color.Black;
-			goHomeAll.FlatStyle = FlatStyle.Flat;
-			goHomeAll.Size = new Size(170, 40);
-			goHomeAll.Location = new Point(560, 8);
-			goHomeAll.Click += delegate
+			goHomeAllBtn = new Button();
+			goHomeAllBtn.Text = "GO HOME ALL";
+			goHomeAllBtn.Font = UiStyle.FaceBold;
+			goHomeAllBtn.BackColor = Color.FromArgb(173, 216, 230);
+			goHomeAllBtn.ForeColor = Color.Black;
+			goHomeAllBtn.FlatStyle = FlatStyle.Flat;
+			goHomeAllBtn.Size = new Size(170, 40);
+			goHomeAllBtn.Location = new Point(560, 8);
+			goHomeAllBtn.Click += delegate
 			{
 				if (GoHomeAllClicked != null)
 					GoHomeAllClicked();
 			};
-			Button goVertical = new Button();
-			goVertical.Text = "ERECT";
-			goVertical.Font = UiStyle.FaceBold;
-			goVertical.BackColor = Color.FromArgb(180, 220, 140);
-			goVertical.ForeColor = Color.Black;
-			goVertical.FlatStyle = FlatStyle.Flat;
-			goVertical.Size = new Size(110, 40);
-			goVertical.Location = new Point(740, 8);
-			goVertical.Click += delegate
+			goVerticalBtn = new Button();
+			goVerticalBtn.Text = "ERECT";
+			goVerticalBtn.Font = UiStyle.FaceBold;
+			goVerticalBtn.BackColor = Color.FromArgb(180, 220, 140);
+			goVerticalBtn.ForeColor = Color.Black;
+			goVerticalBtn.FlatStyle = FlatStyle.Flat;
+			goVerticalBtn.Size = new Size(110, 40);
+			goVerticalBtn.Location = new Point(740, 8);
+			goVerticalBtn.Click += delegate
 			{
 				if (GoVerticalClicked != null)
 					GoVerticalClicked();
 			};
 			hint.Location = new Point(860, 12);
 			bottom.Controls.Add(stepLab);
-			bottom.Controls.Add(stepBox);
-			bottom.Controls.Add(goHomeAll);
-			bottom.Controls.Add(goVertical);
+			bottom.Controls.Add(jogStepBox);
+			bottom.Controls.Add(goHomeAllBtn);
+			bottom.Controls.Add(goVerticalBtn);
 			bottom.Controls.Add(hint);
 
 			Panel subBar = new Panel();
@@ -630,6 +696,8 @@ namespace RoboSharpControl
 				char letter = axes[axisIndex].Letter;
 				Button jogMinus = JogButton("-", letter, -1);
 				Button jogPlus = JogButton("+", letter, 1);
+				jogMinusBtn[axisIndex] = jogMinus;
+				jogPlusBtn[axisIndex] = jogPlus;
 				Button homeRun = new Button();
 				homeRun.Text = "HOME";
 				homeRun.Font = UiStyle.FaceBold;

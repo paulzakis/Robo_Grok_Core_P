@@ -11,7 +11,11 @@ namespace RoboSharpControl
 		private readonly Label liveLabel;
 		private readonly TrackBar bar;
 		private readonly NumericUpDown box;
+		private readonly Button minusButton;
+		private readonly Button plusButton;
 		private bool syncing;
+		public float FastJogLowDeg = 0.0f; /* Shift jog stops at this. Servo uses the negative end. */
+		public float FastJogHighDeg = 100000.0f; /* Shift jog stops at this or the slider top */
 
 		public event Action ValueCommitted;
 		public event Action ValueChanging;
@@ -45,12 +49,12 @@ namespace RoboSharpControl
 			liveLabel.Font = UiStyle.Face;
 			liveLabel.ForeColor = Color.FromArgb(0, 140, 70);
 
-			Button minus = MakeJog("-");
-			minus.Location = new Point(190, 28);
-			minus.Click += delegate { Nudge(-StepOrDefault()); };
-			Button plus = MakeJog("+");
-			plus.Location = new Point(230, 28);
-			plus.Click += delegate { Nudge(StepOrDefault()); };
+			minusButton = MakeJog("-");
+			minusButton.Location = new Point(190, 28);
+			minusButton.Click += delegate { JogBy(-1); };
+			plusButton = MakeJog("+");
+			plusButton.Location = new Point(230, 28);
+			plusButton.Click += delegate { JogBy(1); };
 
 			int barLeft = 274;
 			if (showHome)
@@ -99,8 +103,8 @@ namespace RoboSharpControl
 
 			Controls.Add(nameLabel);
 			Controls.Add(liveLabel);
-			Controls.Add(minus);
-			Controls.Add(plus);
+			Controls.Add(minusButton);
+			Controls.Add(plusButton);
 			Controls.Add(bar);
 			Controls.Add(box);
 			Dock = DockStyle.Top;
@@ -158,9 +162,36 @@ namespace RoboSharpControl
 			syncing = false;
 		}
 
-		public void Nudge(float deltaDeg)
+		public void SetJogTip(ToolTip tips, string text)
 		{
-			ValueDeg = ValueDeg + deltaDeg;
+			if ((tips == null) || (text == null))
+				return;
+			tips.SetToolTip(minusButton, text);
+			tips.SetToolTip(plusButton, text);
+		}
+
+		/* direction is -1 or +1. Shift multiplies the step by 10 and stays inside FastJogLow/High. */
+		private void JogBy(int direction)
+		{
+			float step;
+			float next;
+			float low;
+			float high;
+			bool fast;
+			step = StepOrDefault();
+			fast = (Control.ModifierKeys & Keys.Shift) == Keys.Shift;
+			if (fast) step = step * 10.0f; /* Shift jog */
+			next = ValueDeg + (step * direction);
+			if (fast)
+			{
+				low = FastJogLowDeg;
+				if ((float)box.Minimum > low) low = (float)box.Minimum;
+				high = FastJogHighDeg;
+				if (high > (float)box.Maximum) high = (float)box.Maximum;
+				if (next < low) next = low; /* servo: negative half. stepper: 0 */
+				if (next > high) next = high; /* positive travel end */
+			}
+			ValueDeg = next;
 			if (ValueCommitted != null)
 				ValueCommitted();
 		}

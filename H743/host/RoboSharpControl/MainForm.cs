@@ -228,14 +228,19 @@ namespace RoboSharpControl
 			tips.InitialDelay = 400;
 			tips.ReshowDelay = 200;
 			tips.OwnerDraw = true;
+			tips.Active = Control.IsKeyLocked(Keys.CapsLock); /* tips only while Caps Lock is on */
+			capsTips = tips.Active;
 			tips.Popup += OnTipPopup;
 			tips.Draw += OnTipDraw;
+			KeyPreview = true;
 			Panel top = MakePanel(DockStyle.Top, 64, Color.FromArgb(28, 48, 66));
 			portBox = new ComboBox();
 			portBox.DropDownStyle = ComboBoxStyle.DropDownList;
 			portBox.Font = UiStyle.Face;
 			portBox.Width = 320;
 			portBox.Location = new Point(12, 14);
+			portBox.DropDown += OnPortDropDown;
+			Tip(portBox, "COM port list. Opening this box scans the ports again.");
 			Button refresh = MakeButton("Refresh", 340, 12, 120);
 			refresh.Click += delegate { RefreshPorts(); };
 			Tip(refresh, "Rescan COM ports. Prefer Robot743 / COM20 MEG.");
@@ -283,6 +288,10 @@ namespace RoboSharpControl
 			j4.HomeClicked += delegate { OnHomeAxis('A'); };
 			j5.HomeClicked += delegate { OnHomeAxis('B'); };
 			j6.HomeClicked += delegate { OnHomeAxis('C'); };
+			j5.StepSource = GetJogStep;
+			j6.StepSource = GetJogStep;
+			feed.StepSource = GetJogStep;
+			InstallJointJogTips();
 			grip.ValueChanging += UpdateViewFromSliders;
 			grip.ValueCommitted += UpdateViewFromSliders;
 
@@ -1012,6 +1021,18 @@ namespace RoboSharpControl
 				slider = SliderFor(axes[axisIndex].Letter);
 				if (slider == null) continue;
 				slider.SetRange(axes[axisIndex].SliderMinDeg, axes[axisIndex].SliderMaxDeg);
+				if (axes[axisIndex].IsServo)
+				{
+					slider.FastJogLowDeg = axes[axisIndex].SliderMinDeg; /* minus half of Rot deg */
+					slider.FastJogHighDeg = axes[axisIndex].SliderMaxDeg; /* plus half of Rot deg */
+					slider.SetJogTip(tips, "Jog by the settings Jog step, through the full plus and minus servo range. Hold Shift for 10 times that step. Shift stays inside plus and minus half of Rot deg.");
+				}
+				else
+				{
+					slider.FastJogLowDeg = 0.0f;
+					slider.FastJogHighDeg = axes[axisIndex].TravelDeg;
+					slider.SetJogTip(tips, "Jog by the settings Jog step. Hold Shift for 10 times that step. A Shift jog stops at 0 degrees and at the Rot deg travel limit.");
+				}
 			}
 		}
 
@@ -1309,6 +1330,77 @@ namespace RoboSharpControl
 			tips.SetToolTip(c, text);
 		}
 
+		private void InstallJointJogTips()
+		{
+			string jointTip;
+			string otherTip;
+			jointTip = "Jog by the settings Jog step. Hold Shift for 10 times that step. A Shift jog stops at 0 degrees and at the Rot deg travel limit.";
+			otherTip = "Jog by the settings Jog step. Hold Shift for 10 times that step. A Shift jog stays inside this slider.";
+			j1.SetJogTip(tips, jointTip);
+			j2.SetJogTip(tips, jointTip);
+			j3.SetJogTip(tips, jointTip);
+			j4.SetJogTip(tips, jointTip);
+			j5.SetJogTip(tips, jointTip);
+			j6.SetJogTip(tips, jointTip);
+			grip.SetJogTip(tips, otherTip);
+			feed.SetJogTip(tips, otherTip);
+		}
+
+		private bool capsTips;
+
+		protected override void OnKeyUp(KeyEventArgs e)
+		{
+			base.OnKeyUp(e);
+			if (e.KeyCode == Keys.CapsLock)
+				ApplyTipLock();
+		}
+
+		protected override void OnActivated(EventArgs e)
+		{
+			base.OnActivated(e);
+			ApplyTipLock(); /* Caps Lock may have changed while another window was focused */
+		}
+
+		private void ApplyTipLock()
+		{
+			bool capsOn;
+			if (tips == null)
+				return;
+			capsOn = Control.IsKeyLocked(Keys.CapsLock);
+			tips.Active = capsOn;
+			if (capsOn && !capsTips && Visible)
+				ShowTipUnderPointer();
+			capsTips = capsOn;
+		}
+
+		private void ShowTipUnderPointer()
+		{
+			Control found;
+			string text;
+			Point local;
+			if (tips == null)
+				return;
+			found = DeepestControlAt(this, PointToClient(Cursor.Position));
+			if (found == null)
+				return;
+			text = tips.GetToolTip(found);
+			if (string.IsNullOrEmpty(text))
+				return;
+			local = found.PointToClient(Cursor.Position);
+			tips.Show(text, found, local.X, local.Y + 24, tips.AutoPopDelay);
+		}
+
+		private static Control DeepestControlAt(Control parent, Point clientPoint)
+		{
+			Control child;
+			Point nested;
+			child = parent.GetChildAtPoint(clientPoint, GetChildAtPointSkip.Invisible);
+			if (child == null)
+				return parent;
+			nested = child.PointToClient(parent.PointToScreen(clientPoint));
+			return DeepestControlAt(child, nested);
+		}
+
 		private void OnTipPopup(object sender, PopupEventArgs e)
 		{
 			string text;
@@ -1366,6 +1458,22 @@ namespace RoboSharpControl
 				UpdateViewFromSliders();
 				MaybeSendOneJoint(letter, true);
 			};
+		}
+
+		private bool refreshingPorts;
+
+		/* Clearing the list while it is opening closes it. Reopen after the scan. */
+		private void OnPortDropDown(object sender, EventArgs e)
+		{
+			if (refreshingPorts)
+				return;
+			refreshingPorts = true;
+			RefreshPorts();
+			BeginInvoke(new Action(delegate
+			{
+				portBox.DroppedDown = true;
+				refreshingPorts = false;
+			}));
 		}
 
 		private void RefreshPorts()
