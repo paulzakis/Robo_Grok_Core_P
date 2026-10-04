@@ -18,6 +18,12 @@ namespace RoboSharpControl
 		private readonly PolarityButton[] home2Box;
 		private readonly NumericUpDown[] hoffBox;
 		private readonly NumericUpDown[] travelBox;
+		private readonly Button[] homeRunBtn;
+		private readonly Button[] rapidHomeBtn;
+		private Label pulsesHead;
+		private Label homeOffHead;
+		private Label rotHead;
+		private bool loading; /* box reload must not send a servo map */
 		private NumericUpDown kinErectBox;
 		private NumericUpDown kinShoulderZBox;
 		private NumericUpDown kinUpperArmBox;
@@ -38,6 +44,7 @@ namespace RoboSharpControl
 		public event Action SaveToFileClicked;
 		public event Action<char> HomeAxisClicked;
 		public event Action<char> RapidHomeClicked;
+		public event Action ServoMapChanged;
 		public event Action<char, int> JogAxisClicked;
 		public event Action GoHomeAllClicked;
 		public event Action GoVerticalClicked;
@@ -72,6 +79,8 @@ namespace RoboSharpControl
 			home2Box = new PolarityButton[axes.Length];
 			hoffBox = new NumericUpDown[axes.Length];
 			travelBox = new NumericUpDown[axes.Length];
+			homeRunBtn = new Button[axes.Length];
+			rapidHomeBtn = new Button[axes.Length];
 			Dock = DockStyle.Fill;
 			BackColor = Color.FromArgb(245, 247, 250);
 			Build();
@@ -81,9 +90,9 @@ namespace RoboSharpControl
 		public void LoadFromConfig()
 		{
 			int axisIndex;
+			loading = true;
 			for (axisIndex = 0; axisIndex < axes.Length; axisIndex++)
 			{
-				ppuBox[axisIndex].Value = ClampDec((decimal)axes[axisIndex].PulsesPerUnit, ppuBox[axisIndex]);
 				velBox[axisIndex].Value = ClampDec((decimal)axes[axisIndex].VelocityDegPerSec, velBox[axisIndex]);
 				accBox[axisIndex].Value = ClampDec((decimal)axes[axisIndex].AccelDegPerSec2, accBox[axisIndex]);
 				ppsBox[axisIndex].Value = ClampDec((decimal)axes[axisIndex].MaxPulsePerSec, ppsBox[axisIndex]);
@@ -91,9 +100,10 @@ namespace RoboSharpControl
 				dirBox[axisIndex].Mode = axes[axisIndex].DirInvert;
 				home1Box[axisIndex].Mode = axes[axisIndex].Home1Mode;
 				home2Box[axisIndex].Mode = axes[axisIndex].Home2Mode;
-				hoffBox[axisIndex].Value = ClampDec((decimal)axes[axisIndex].HomeOffsetDeg, hoffBox[axisIndex]);
-				travelBox[axisIndex].Value = ClampDec((decimal)axes[axisIndex].TravelDeg, travelBox[axisIndex]);
+				ApplyNudLimits(axisIndex);
+				ShowScaleFields(axisIndex);
 			}
+			loading = false;
 			if (kinErectBox != null)
 			{
 				kinErectBox.Value = ClampDec((decimal)KinConfig.Current.ErectLengthMm, kinErectBox);
@@ -109,7 +119,6 @@ namespace RoboSharpControl
 			int axisIndex;
 			for (axisIndex = 0; axisIndex < axes.Length; axisIndex++)
 			{
-				axes[axisIndex].PulsesPerUnit = (float)ppuBox[axisIndex].Value;
 				axes[axisIndex].VelocityDegPerSec = (float)velBox[axisIndex].Value;
 				axes[axisIndex].AccelDegPerSec2 = (float)accBox[axisIndex].Value;
 				axes[axisIndex].MaxPulsePerSec = (float)ppsBox[axisIndex].Value;
@@ -117,8 +126,7 @@ namespace RoboSharpControl
 				axes[axisIndex].DirInvert = dirBox[axisIndex].Mode;
 				axes[axisIndex].Home1Mode = home1Box[axisIndex].Mode;
 				axes[axisIndex].Home2Mode = home2Box[axisIndex].Mode;
-				axes[axisIndex].HomeOffsetDeg = (float)hoffBox[axisIndex].Value;
-				axes[axisIndex].TravelDeg = (float)travelBox[axisIndex].Value;
+				WriteScaleFields(axisIndex, driveBox[axisIndex].Mode);
 			}
 			if (kinErectBox != null)
 			{
@@ -143,17 +151,17 @@ namespace RoboSharpControl
 			AxisConfig.Save(axes);
 			return new string[]
 			{
-				WordLine("M92", delegate(AxisConfig a) { return a.PulsesPerUnit.ToString("0.###", CultureInfo.InvariantCulture); }),
-				DriveModeLine(),
+				WordLine("M212", delegate(AxisConfig a) { return a.DriveMode.ToString(CultureInfo.InvariantCulture); }),
 				WordLine("M94", delegate(AxisConfig a) { return a.DirInvert.ToString(CultureInfo.InvariantCulture); }),
+				WordLine("M92", ScaleWord),
 				WordLine("M93", delegate(AxisConfig a) { return a.Home1Mode.ToString(CultureInfo.InvariantCulture); }),
 				WordLine("M98", delegate(AxisConfig a) { return a.Home2Mode.ToString(CultureInfo.InvariantCulture); }),
 				WordLine("M210", MaxUnitsFromPps),
 				WordLine("M205", delegate(AxisConfig a) { return ScaledMax(a, 0.5f); }),
 				WordLine("M223", delegate(AxisConfig a) { return ScaledMax(a, 0.1f); }),
 				WordLine("M233", delegate(AxisConfig a) { return "5"; }),
-				WordLine("M216", delegate(AxisConfig a) { return a.HomeOffsetDeg.ToString("0.###", CultureInfo.InvariantCulture); }),
-				WordLine("M91", delegate(AxisConfig a) { return a.TravelDeg.ToString("0.###", CultureInfo.InvariantCulture); }),
+				WordLine("M216", ZeroWord),
+				WordLine("M91", TravelWord),
 				WordLine("M214", delegate(AxisConfig a) { return "1"; }),
 				string.Format(CultureInfo.InvariantCulture,
 					"M665 Z{0:0.###} A{1:0.###} B{2:0.###} C{3:0.###} S{4:0.###}",
@@ -173,12 +181,190 @@ namespace RoboSharpControl
 			return WordLine("M212", delegate(AxisConfig a) { return a.DriveMode.ToString(CultureInfo.InvariantCulture); });
 		}
 
+		/* M212 first so M216 is the zero pulse, not a degree offset. */
+		public string[] ServoMapLines()
+		{
+			StoreToConfig();
+			AxisConfig.Save(axes);
+			return new string[]
+			{
+				WordLine("M212", delegate(AxisConfig a) { return a.DriveMode.ToString(CultureInfo.InvariantCulture); }),
+				WordLine("M94", delegate(AxisConfig a) { return a.DirInvert.ToString(CultureInfo.InvariantCulture); }),
+				WordLine("M92", ScaleWord),
+				WordLine("M216", ZeroWord),
+				WordLine("M91", TravelWord)
+			};
+		}
+
+		public void InstallTips(ToolTip tips)
+		{
+			int axisIndex;
+			string pulsesTip;
+			string zeroTip;
+			string travelTip;
+			string dirTip;
+			if (tips == null)
+				return;
+			pulsesTip = "Stepper: step pulses per degree (M92). Servo: microseconds of PWM per degree (M92), typically 10.00. That is 10 µs for each degree.";
+			zeroTip = "Stepper: home-switch offset in degrees (M216). Servo: PWM microseconds at 0 degrees (M216), typically 1500. HOME moves a servo to this pulse.";
+			travelTip = "Stepper: allowed travel from the home switch, in degrees (M91), default 300. Servo: full horn travel in degrees. The slider is plus and minus half of this. 191 is about ±95.5 degrees.";
+			dirTip = "CW: slider negative end is 500 µs, the middle is the home-off pulse, and the positive end is toward 2500 µs. CCW: negative end is 2500 µs, middle is the home-off pulse, positive end is toward 500 µs.";
+			tips.SetToolTip(pulsesHead, pulsesTip);
+			tips.SetToolTip(homeOffHead, zeroTip);
+			tips.SetToolTip(rotHead, travelTip);
+			for (axisIndex = 0; axisIndex < axes.Length; axisIndex++)
+			{
+				tips.SetToolTip(ppuBox[axisIndex], pulsesTip);
+				tips.SetToolTip(hoffBox[axisIndex], zeroTip);
+				tips.SetToolTip(travelBox[axisIndex], travelTip);
+				tips.SetToolTip(dirBox[axisIndex], dirTip);
+				tips.SetToolTip(homeRunBtn[axisIndex], "Stepper: hunt the home switch (G28). Servo: go to 0 degrees, the home-off pulse (typically 1500 µs).");
+				tips.SetToolTip(rapidHomeBtn[axisIndex], "Stepper: rapid to the home-offset angle. Servo: PWM at the negative end, 500 µs when DIR is CW and 2500 µs when DIR is CCW.");
+			}
+		}
+
 		private void OnDriveModeChanged(object sender, EventArgs e)
 		{
+			int axisIndex;
+			int previousMode;
+			if (loading)
+				return;
+			axisIndex = DriveIndex(sender);
+			if (axisIndex < 0)
+				return;
+			previousMode = axes[axisIndex].DriveMode;
+			WriteScaleFields(axisIndex, previousMode); /* boxes still show the old mode */
+			axes[axisIndex].DriveMode = driveBox[axisIndex].Mode;
+			loading = true;
+			ApplyNudLimits(axisIndex);
+			ShowScaleFields(axisIndex);
+			loading = false;
 			StoreToConfig();
 			AxisConfig.Save(axes);
 			if (DriveModeChanged != null)
 				DriveModeChanged();
+		}
+
+		private void OnServoScaleChanged(object sender, EventArgs e)
+		{
+			NumericUpDown box;
+			int axisIndex;
+			if (loading)
+				return;
+			box = sender as NumericUpDown;
+			if (box == null)
+				return;
+			axisIndex = (int)box.Tag;
+			if (driveBox[axisIndex].Mode == 0)
+				return; /* stepper numbers go out on Apply */
+			if (ServoMapChanged != null)
+				ServoMapChanged();
+		}
+
+		private void OnServoDirChanged(object sender, EventArgs e)
+		{
+			PolarityButton dir;
+			int axisIndex;
+			if (loading)
+				return;
+			dir = sender as PolarityButton;
+			if (dir == null)
+				return;
+			axisIndex = (int)dir.Tag;
+			if (driveBox[axisIndex].Mode == 0)
+				return; /* stepper DIR still waits for Apply */
+			if (ServoMapChanged != null)
+				ServoMapChanged();
+		}
+
+		private int DriveIndex(object sender)
+		{
+			int axisIndex;
+			for (axisIndex = 0; axisIndex < driveBox.Length; axisIndex++)
+			{
+				if (driveBox[axisIndex] == sender)
+					return axisIndex;
+			}
+			return -1;
+		}
+
+		private void WriteScaleFields(int axisIndex, int mode)
+		{
+			if (mode != 0)
+			{
+				axes[axisIndex].ServoUsPerDeg = (float)ppuBox[axisIndex].Value;
+				axes[axisIndex].ServoZeroUs = (float)hoffBox[axisIndex].Value;
+				axes[axisIndex].ServoTravelDeg = (float)travelBox[axisIndex].Value;
+				return;
+			}
+			axes[axisIndex].PulsesPerUnit = (float)ppuBox[axisIndex].Value;
+			axes[axisIndex].HomeOffsetDeg = (float)hoffBox[axisIndex].Value;
+			axes[axisIndex].TravelDeg = (float)travelBox[axisIndex].Value;
+		}
+
+		private void ShowScaleFields(int axisIndex)
+		{
+			if (driveBox[axisIndex].Mode != 0)
+			{
+				ppuBox[axisIndex].Value = ClampDec((decimal)axes[axisIndex].ServoUsPerDeg, ppuBox[axisIndex]);
+				hoffBox[axisIndex].Value = ClampDec((decimal)axes[axisIndex].ServoZeroUs, hoffBox[axisIndex]);
+				travelBox[axisIndex].Value = ClampDec((decimal)axes[axisIndex].ServoTravelDeg, travelBox[axisIndex]);
+				return;
+			}
+			ppuBox[axisIndex].Value = ClampDec((decimal)axes[axisIndex].PulsesPerUnit, ppuBox[axisIndex]);
+			hoffBox[axisIndex].Value = ClampDec((decimal)axes[axisIndex].HomeOffsetDeg, hoffBox[axisIndex]);
+			travelBox[axisIndex].Value = ClampDec((decimal)axes[axisIndex].TravelDeg, travelBox[axisIndex]);
+		}
+
+		private void ApplyNudLimits(int axisIndex)
+		{
+			if (driveBox[axisIndex].Mode != 0)
+			{
+				SetNudRange(ppuBox[axisIndex], 2, 0.01m, 100m, 0.1m);
+				SetNudRange(hoffBox[axisIndex], 0, 500m, 2500m, 10m);
+				SetNudRange(travelBox[axisIndex], 1, 1m, 720m, 1m);
+				return;
+			}
+			SetNudRange(ppuBox[axisIndex], 1, 0.1m, 100000m, 1m);
+			SetNudRange(hoffBox[axisIndex], 1, -180m, 180m, 1m);
+			SetNudRange(travelBox[axisIndex], 1, 1m, 720m, 1m);
+		}
+
+		private static void SetNudRange(NumericUpDown box, int decimals, decimal min, decimal max, decimal increment)
+		{
+			decimal shown;
+			if (min < box.Minimum)
+				box.Minimum = min; /* expand before the value moves */
+			if (max > box.Maximum)
+				box.Maximum = max;
+			shown = box.Value;
+			if (shown < min)
+				shown = min;
+			if (shown > max)
+				shown = max;
+			box.DecimalPlaces = decimals;
+			box.Value = shown;
+			box.Minimum = min;
+			box.Maximum = max;
+			box.Increment = increment;
+		}
+
+		private static string ScaleWord(AxisConfig axis)
+		{
+			float scale = (axis.DriveMode != 0) ? axis.ServoUsPerDeg : axis.PulsesPerUnit;
+			return scale.ToString("0.###", CultureInfo.InvariantCulture);
+		}
+
+		private static string ZeroWord(AxisConfig axis)
+		{
+			float zero = (axis.DriveMode != 0) ? axis.ServoZeroUs : axis.HomeOffsetDeg;
+			return zero.ToString("0.###", CultureInfo.InvariantCulture);
+		}
+
+		private static string TravelWord(AxisConfig axis)
+		{
+			float travel = (axis.DriveMode != 0) ? axis.ServoTravelDeg : axis.TravelDeg;
+			return travel.ToString("0.###", CultureInfo.InvariantCulture);
 		}
 
 		private static string MaxUnitsFromPps(AxisConfig a)
@@ -188,7 +374,7 @@ namespace RoboSharpControl
 
 		private static string ScaledMax(AxisConfig a, float fraction)
 		{
-			float ppu = a.PulsesPerUnit;
+			float ppu = a.PulsesPerUnit; /* stepper steps/deg; servo µs/deg must not scale M210 */
 			if (ppu < 0.1f)
 				ppu = 0.1f;
 			return ((a.MaxPulsePerSec / ppu) * fraction).ToString("0.###", CultureInfo.InvariantCulture);
@@ -385,7 +571,8 @@ namespace RoboSharpControl
 
 			grid.Controls.Add(Head("Axis"), 0, 0);
 			grid.Controls.Add(Head("MODE"), 1, 0);
-			grid.Controls.Add(Head("Pulses/deg"), 2, 0);
+			pulsesHead = Head("Pulses/deg");
+			grid.Controls.Add(pulsesHead, 2, 0);
 			grid.Controls.Add(Head("DIR"), 3, 0);
 			grid.Controls.Add(Head("Home1"), 4, 0);
 			grid.Controls.Add(Head("Home2"), 5, 0);
@@ -393,8 +580,10 @@ namespace RoboSharpControl
 			grid.Controls.Add(Head("+"), 7, 0);
 			grid.Controls.Add(Head("HOME"), 8, 0);
 			grid.Controls.Add(Head("G0 H"), 9, 0);
-			grid.Controls.Add(Head("Home off deg"), 10, 0);
-			grid.Controls.Add(Head("Rot deg"), 11, 0);
+			homeOffHead = Head("Home off deg");
+			rotHead = Head("Rot deg");
+			grid.Controls.Add(homeOffHead, 10, 0);
+			grid.Controls.Add(rotHead, 11, 0);
 
 			for (axisIndex = 0; axisIndex < axes.Length; axisIndex++)
 			{
@@ -415,6 +604,8 @@ namespace RoboSharpControl
 				ppu.Width = 160;
 				ppu.Anchor = AnchorStyles.Left | AnchorStyles.Top;
 				ppu.Margin = new Padding(4, 8, 4, 8);
+				ppu.Tag = axisIndex;
+				ppu.ValueChanged += OnServoScaleChanged;
 				ppuBox[axisIndex] = ppu;
 
 				PolarityButton drive = PolarityButton.MakeDrive();
@@ -424,6 +615,8 @@ namespace RoboSharpControl
 
 				PolarityButton dir = new PolarityButton(false);
 				dir.Margin = new Padding(4, 8, 4, 8);
+				dir.Tag = axisIndex;
+				dir.CheckedChanged += OnServoDirChanged;
 				dirBox[axisIndex] = dir;
 
 				PolarityButton h1 = new PolarityButton(true);
@@ -448,6 +641,7 @@ namespace RoboSharpControl
 				homeRun.Margin = new Padding(2, 6, 2, 6);
 				homeRun.Tag = letter;
 				homeRun.Click += OnHomeAxisClick;
+				homeRunBtn[axisIndex] = homeRun;
 
 				Button rapidHome = new Button();
 				rapidHome.Text = "G0 H";
@@ -460,6 +654,7 @@ namespace RoboSharpControl
 				rapidHome.Margin = new Padding(2, 6, 2, 6);
 				rapidHome.Tag = letter;
 				rapidHome.Click += OnRapidHomeClick;
+				rapidHomeBtn[axisIndex] = rapidHome;
 
 				NumericUpDown hoff = new BigNumericUpDown();
 				hoff.DecimalPlaces = 1;
@@ -469,6 +664,8 @@ namespace RoboSharpControl
 				hoff.Dock = DockStyle.Top;
 				hoff.Height = 32;
 				hoff.Margin = new Padding(4, 8, 4, 8);
+				hoff.Tag = axisIndex;
+				hoff.ValueChanged += OnServoScaleChanged;
 				hoffBox[axisIndex] = hoff;
 
 				NumericUpDown trav = new BigNumericUpDown();
@@ -479,6 +676,8 @@ namespace RoboSharpControl
 				trav.Dock = DockStyle.Top;
 				trav.Height = 32;
 				trav.Margin = new Padding(4, 8, 4, 8);
+				trav.Tag = axisIndex;
+				trav.ValueChanged += OnServoScaleChanged;
 				travelBox[axisIndex] = trav;
 
 				grid.Controls.Add(name, 0, row);

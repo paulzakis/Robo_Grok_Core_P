@@ -617,8 +617,9 @@ namespace RoboSharpControl
 			settingsPage = new SettingsPage(axes);
 			settingsPage.Dock = DockStyle.Fill;
 			settingsPage.Visible = false;
-			settingsPage.ApplyClicked += SendAxisSettings;
-			settingsPage.DriveModeChanged += SendDriveMode;
+			settingsPage.ApplyClicked += ApplySettingsAndServos;
+			settingsPage.DriveModeChanged += ApplyLiveMap;
+			settingsPage.ServoMapChanged += ApplyLiveMap;
 			settingsPage.SaveToFlashClicked += SaveAxisSettingsToFlash;
 			settingsPage.DumpFlashClicked += DumpFlashToLog;
 			settingsPage.LoadFromFileClicked += delegate { OnLoadSettingsFile(null, EventArgs.Empty); };
@@ -628,6 +629,8 @@ namespace RoboSharpControl
 			settingsPage.JogAxisClicked += OnJogAxis;
 			settingsPage.GoHomeAllClicked += OnGoHomeAll;
 			settingsPage.GoVerticalClicked += OnGoVertical;
+			settingsPage.InstallTips(tips);
+			ApplyJointRanges();
 			j1.StepSource = GetJogStep;
 			j2.StepSource = GetJogStep;
 			j3.StepSource = GetJogStep;
@@ -665,7 +668,7 @@ namespace RoboSharpControl
 			fileMenu.DropDownItems.Add("&Load Settings from File...", null, OnLoadSettingsFile);
 			fileMenu.DropDownItems.Add("&Save Settings to File...", null, OnSaveSettingsFile);
 			fileMenu.DropDownItems.Add(new ToolStripSeparator());
-			fileMenu.DropDownItems.Add("&Apply Settings to 743 (RAM)", null, delegate { SendAxisSettings(); });
+			fileMenu.DropDownItems.Add("&Apply Settings to 743 (RAM)", null, delegate { ApplySettingsAndServos(); });
 			fileMenu.DropDownItems.Add("Flash &Motion Settings", null, delegate { ShowSettingsPage(); SaveAxisSettingsToFlash(); });
 			fileMenu.DropDownItems.Add("Flash>>&Log (read soap)", null, delegate { DumpFlashToLog(); });
 			fileMenu.DropDownItems.Add(new ToolStripSeparator());
@@ -714,6 +717,7 @@ namespace RoboSharpControl
 		{
 			settingsPage.StoreToConfig();
 			AxisConfig.Save(axes);
+			ApplyJointRanges();
 			settingsPage.Visible = false;
 			cameraPage.Visible = false;
 			teachPage.Visible = true;
@@ -728,6 +732,7 @@ namespace RoboSharpControl
 		private void ShowSettingsPage()
 		{
 			settingsPage.LoadFromConfig();
+			ApplyJointRanges();
 			teachPage.Visible = false;
 			cameraPage.Visible = false;
 			settingsPage.Visible = true;
@@ -973,17 +978,144 @@ namespace RoboSharpControl
 			}
 		}
 
-		private void SendDriveMode()
+		private void ApplySettingsAndServos()
 		{
-			string line = settingsPage.DriveModeLine();
-			AxisConfig.Save(axes);
+			SendAxisSettings();
+			ApplyJointRanges();
+			RecommandServos();
+		}
+
+		/* MODE, DIR, and the three servo boxes. No G0 on connect. */
+		private void ApplyLiveMap()
+		{
+			string[] lines;
+			int lineIndex;
+			lines = settingsPage.ServoMapLines();
+			ApplyJointRanges();
 			if (!robot.IsOpen)
 			{
-				statusQueue.Text = "MODE saved — connect Robot743 to send M212";
+				statusQueue.Text = "Axis map saved — connect Robot743 to send it";
 				return;
 			}
-			robot.EnqueueLine(line);
-			statusQueue.Text = line;
+			for (lineIndex = 0; lineIndex < lines.Length; lineIndex++)
+				robot.EnqueueLine(lines[lineIndex]);
+			RecommandServos();
+			statusQueue.Text = "Axis map sent";
+		}
+
+		private void ApplyJointRanges()
+		{
+			int axisIndex;
+			JointSlider slider;
+			for (axisIndex = 0; axisIndex < axes.Length; axisIndex++)
+			{
+				slider = SliderFor(axes[axisIndex].Letter);
+				if (slider == null) continue;
+				slider.SetRange(axes[axisIndex].SliderMinDeg, axes[axisIndex].SliderMaxDeg);
+			}
+		}
+
+		private void RecommandServos()
+		{
+			int axisIndex;
+			float feedRate;
+			char letter;
+			if (!robot.IsOpen)
+				return;
+			feedRate = feed.ValueDeg;
+			if (feedRate < 1.0f)
+				feedRate = 1.0f; /* deg/s floor */
+			robot.EnqueueLine("M211 S0");
+			jointMode.Checked = true;
+			for (axisIndex = 0; axisIndex < axes.Length; axisIndex++)
+			{
+				if (!axes[axisIndex].IsServo) continue;
+				letter = axes[axisIndex].Letter;
+				robot.EnqueueLine(string.Format(CultureInfo.InvariantCulture,
+					"G0 {0}{1:0.###} F{2:0.###}", letter, ProgrammedDeg(letter), feedRate));
+			}
+		}
+
+		private AxisConfig AxisByLetter(char letter)
+		{
+			int axisIndex;
+			for (axisIndex = 0; axisIndex < axes.Length; axisIndex++)
+			{
+				if (axes[axisIndex].Letter == letter)
+					return axes[axisIndex];
+			}
+			return null;
+		}
+
+		private JointSlider SliderFor(char letter)
+		{
+			if (letter == 'X')
+				return j1;
+			if (letter == 'Y')
+				return j2;
+			if (letter == 'Z')
+				return j3;
+			if (letter == 'A')
+				return j4;
+			if (letter == 'B')
+				return j5;
+			if (letter == 'C')
+				return j6;
+			return null;
+		}
+
+		private void SetSliderQuiet(char letter, float deg)
+		{
+			JointSlider slider;
+			slider = SliderFor(letter);
+			if (slider == null)
+				return;
+			applyingFeedback = true;
+			slider.ValueDeg = deg;
+			applyingFeedback = false;
+			UpdateViewFromSliders();
+		}
+
+		private void EnqueueAxisHome(char letter)
+		{
+			AxisConfig axis;
+			axis = AxisByLetter(letter);
+			if ((axis != null) && axis.IsServo)
+			{
+				robot.EnqueueLine("G0 " + letter + "0");
+				SetSliderQuiet(letter, 0.0f);
+				return;
+			}
+			robot.EnqueueLine("G28 S1 " + letter + "0");
+			SetProgrammedToHomeOffset(letter);
+		}
+
+		private void EnqueueGroupHome(string letters)
+		{
+			StringBuilder g28;
+			int index;
+			int stepperCount;
+			char letter;
+			AxisConfig axis;
+			g28 = new StringBuilder("G28 S1");
+			stepperCount = 0;
+			for (index = 0; index < letters.Length; index++)
+			{
+				letter = letters[index];
+				axis = AxisByLetter(letter);
+				if ((axis != null) && axis.IsServo)
+				{
+					robot.EnqueueLine("G0 " + letter + "0");
+					SetSliderQuiet(letter, 0.0f);
+					continue;
+				}
+				g28.Append(' ');
+				g28.Append(letter);
+				g28.Append('0');
+				stepperCount++;
+				SetProgrammedToHomeOffset(letter);
+			}
+			if (stepperCount > 0) robot.EnqueueLine(g28.ToString());
 		}
 
 		private void SendAxisSettings()
@@ -1458,21 +1590,22 @@ namespace RoboSharpControl
 		{
 			SendAxisSettings();
 			robot.EnqueueLine("M211 S0");
-			robot.EnqueueLine("G28 S1 X0 Y0 Z0");
+			EnqueueGroupHome("XYZ");
 			jointMode.Checked = true;
-			SetProgrammedToHomeOffset('X');
-			SetProgrammedToHomeOffset('Y');
-			SetProgrammedToHomeOffset('Z');
 		}
 
 		private void OnHomeAxis(char letter)
 		{
+			AxisConfig axis;
 			SendAxisSettings();
 			robot.EnqueueLine("M211 S0");
-			robot.EnqueueLine("G28 S1 " + letter + "0");
 			jointMode.Checked = true;
-			SetProgrammedToHomeOffset(letter);
-			Log("HOME " + letter);
+			axis = AxisByLetter(letter);
+			EnqueueAxisHome(letter);
+			if ((axis != null) && axis.IsServo)
+				Log("HOME " + letter + " servo 0 deg");
+			else
+				Log("HOME " + letter);
 		}
 
 		private void OnHome231Erect(object sender, EventArgs e)
@@ -1484,13 +1617,10 @@ namespace RoboSharpControl
 			}
 			SendAxisSettings();
 			robot.EnqueueLine("M211 S0");
-			robot.EnqueueLine("G28 S1 Y0");
-			robot.EnqueueLine("G28 S1 Z0");
-			robot.EnqueueLine("G28 S1 X0");
 			jointMode.Checked = true;
-			SetProgrammedToHomeOffset('Y');
-			SetProgrammedToHomeOffset('Z');
-			SetProgrammedToHomeOffset('X');
+			EnqueueAxisHome('Y');
+			EnqueueAxisHome('Z');
+			EnqueueAxisHome('X');
 			OnGoVertical();
 			Log("H2>H3>H1>ERECT queued");
 		}
@@ -1515,28 +1645,36 @@ namespace RoboSharpControl
 
 		private void SetProgrammedToHomeOffset(char letter)
 		{
-			float hoff = HomeOffsetOf(letter);
-			applyingFeedback = true;
-			if (letter == 'X')
-				j1.ValueDeg = hoff;
-			else if (letter == 'Y')
-				j2.ValueDeg = hoff;
-			else if (letter == 'Z')
-				j3.ValueDeg = hoff;
-			else if (letter == 'A')
-				j4.ValueDeg = hoff;
-			applyingFeedback = false;
-			UpdateViewFromSliders();
+			SetSliderQuiet(letter, HomeOffsetOf(letter));
 		}
 
 		private void OnRapidHome(char letter)
 		{
-			float feedRate = 100.0f;
-			int axisIndex;
-			for (axisIndex = 0; axisIndex < axes.Length; axisIndex++)
+			AxisConfig axis;
+			float feedRate;
+			float word;
+			string[] lines;
+			int lineIndex;
+			axis = AxisByLetter(letter);
+			feedRate = RapidFeed();
+			if ((axis != null) && (axis.VelocityDegPerSec >= 1.0f))
+				feedRate = axis.VelocityDegPerSec;
+			if ((axis != null) && axis.IsServo)
 			{
-				if (axes[axisIndex].Letter == letter)
-					feedRate = axes[axisIndex].VelocityDegPerSec;
+				lines = settingsPage.ServoMapLines();
+				for (lineIndex = 0; lineIndex < lines.Length; lineIndex++)
+					robot.EnqueueLine(lines[lineIndex]);
+				word = axis.NegativeLimitDeg(); /* 500 µs CW, 2500 µs CCW; may sit outside ±travel/2 */
+				robot.EnqueueLine("M211 S0");
+				robot.EnqueueLine(string.Format(CultureInfo.InvariantCulture,
+					"G0 {0}{1:0.###} F{2:0.###}", letter, word, feedRate));
+				jointMode.Checked = true;
+				SetSliderQuiet(letter, word);
+				if (axis.DirInvert == 0)
+					Log("G0 H " + letter + " servo 500 us");
+				else
+					Log("G0 H " + letter + " servo 2500 us");
+				return;
 			}
 			robot.EnqueueLine("M211 S0");
 			robot.EnqueueLine(string.Format(CultureInfo.InvariantCulture,
@@ -1549,25 +1687,27 @@ namespace RoboSharpControl
 
 		private void OnGoHomeAll()
 		{
-			float f = RapidFeed();
+			float feedRate = RapidFeed();
 			int axisIndex;
+			float word;
 			settingsPage.StoreToConfig();
 			robot.EnqueueLine("M211 S0");
-			/* One G0 per axis: word 0 + M216 on the 743 is the switch. */
 			for (axisIndex = 0; axisIndex < axes.Length; axisIndex++)
 			{
+				if (axes[axisIndex].IsServo)
+					word = 0.0f; /* servo home-off pulse */
+				else
+					word = axes[axisIndex].HomeOffsetDeg;
 				robot.EnqueueLine(string.Format(CultureInfo.InvariantCulture,
 					"G0 {0}{1:0.###} F{2:0.###}",
-					axes[axisIndex].Letter,
-					JointWordFromMachine(axes[axisIndex].Letter, axes[axisIndex].HomeOffsetDeg),
-					f));
+					axes[axisIndex].Letter, word, feedRate));
+				if (axes[axisIndex].IsServo)
+					SetSliderQuiet(axes[axisIndex].Letter, 0.0f);
+				else
+					SetProgrammedToHomeOffset(axes[axisIndex].Letter);
 			}
 			jointMode.Checked = true;
-			SetProgrammedToHomeOffset('X');
-			SetProgrammedToHomeOffset('Y');
-			SetProgrammedToHomeOffset('Z');
-			SetProgrammedToHomeOffset('A');
-			Log("G0 HOME ALL to home-offset (switch)");
+			Log("G0 HOME ALL");
 		}
 
 		private static float ErectWorldDeg(char letter)
@@ -1604,6 +1744,8 @@ namespace RoboSharpControl
 			j2.ValueDeg = machine[1];
 			j3.ValueDeg = machine[2];
 			j4.ValueDeg = machine[3];
+			j5.ValueDeg = machine[4];
+			j6.ValueDeg = machine[5];
 			applyingFeedback = false;
 			UpdateViewFromSliders();
 			Log("ERECT F40");

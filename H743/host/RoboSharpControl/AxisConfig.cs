@@ -15,6 +15,9 @@ namespace RoboSharpControl
 		public float MaxPulsePerSec = 8000.0f; /* max STEP rate; M210 = this / PPU */
 		public float HomeOffsetDeg; /* home switch vs vertical; X typically -120 */
 		public float TravelDeg = 300.0f; /* M91 degrees of rotation allowed */
+		public float ServoUsPerDeg = 10.0f; /* servo M92: microseconds of PWM per degree */
+		public float ServoZeroUs = 1500.0f; /* servo M216: PWM microseconds at 0 degrees */
+		public float ServoTravelDeg = 191.0f; /* servo M91: full travel; slider is ± half */
 		public int DirInvert; /* M94 0=CW 1=CCW */
 		public int Home1Mode = 2; /* M93 0=act LOW 1=act HIGH 2=ignore */
 		public int Home2Mode = 2; /* M98 same */
@@ -97,6 +100,12 @@ namespace RoboSharpControl
 					axis.HomeOffsetDeg = ParseF(val, axis.HomeOffsetDeg, false);
 				if (key == "trav")
 					axis.TravelDeg = ParseF(val, axis.TravelDeg, true);
+				if (key == "sus")
+					axis.ServoUsPerDeg = ParseF(val, axis.ServoUsPerDeg, true);
+				if (key == "szero")
+					axis.ServoZeroUs = ParseF(val, axis.ServoZeroUs, true);
+				if (key == "strav")
+					axis.ServoTravelDeg = ParseF(val, axis.ServoTravelDeg, true);
 			}
 			KinConfig.LoadFromLines(lines);
 		}
@@ -144,6 +153,15 @@ namespace RoboSharpControl
 				sb.Append(a.Letter);
 				sb.Append(".trav=");
 				sb.AppendLine(a.TravelDeg.ToString("0.###", CultureInfo.InvariantCulture));
+				sb.Append(a.Letter);
+				sb.Append(".sus=");
+				sb.AppendLine(a.ServoUsPerDeg.ToString("0.###", CultureInfo.InvariantCulture));
+				sb.Append(a.Letter);
+				sb.Append(".szero=");
+				sb.AppendLine(a.ServoZeroUs.ToString("0.###", CultureInfo.InvariantCulture));
+				sb.Append(a.Letter);
+				sb.Append(".strav=");
+				sb.AppendLine(a.ServoTravelDeg.ToString("0.###", CultureInfo.InvariantCulture));
 			}
 			KinConfig k = KinConfig.Current;
 			sb.Append("erect=");
@@ -157,6 +175,45 @@ namespace RoboSharpControl
 			sb.Append("wrist=");
 			sb.AppendLine(k.WristMm.ToString("0.###", CultureInfo.InvariantCulture));
 			File.WriteAllText(path, sb.ToString());
+		}
+
+		public bool IsServo
+		{
+			get { return DriveMode != 0; }
+		}
+
+		public float SliderMinDeg
+		{
+			get
+			{
+				float halfTravel;
+				if (!IsServo)
+					return -180.0f;
+				halfTravel = ServoTravelDeg * 0.5f;
+				if (halfTravel < 0.5f)
+					halfTravel = 0.5f;
+				return -halfTravel;
+			}
+		}
+
+		public float SliderMaxDeg
+		{
+			get { return IsServo ? -SliderMinDeg : 180.0f; }
+		}
+
+		/* Angle whose PWM is the negative end: 500 µs CW, 2500 µs CCW. */
+		public float NegativeLimitDeg()
+		{
+			float usPerDeg;
+			float pulseSign;
+			float negativePulse;
+
+			usPerDeg = ServoUsPerDeg;
+			if (usPerDeg < 0.01f)
+				usPerDeg = 10.0f;
+			pulseSign = (DirInvert == 0) ? 1.0f : -1.0f;
+			negativePulse = (DirInvert == 0) ? 500.0f : 2500.0f;
+			return (negativePulse - ServoZeroUs) / (pulseSign * usPerDeg);
 		}
 
 		private static AxisConfig Find(AxisConfig[] axes, char letter)

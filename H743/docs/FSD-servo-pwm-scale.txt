@@ -1,0 +1,53 @@
+FSD — Servo scale from the three axis boxes
+
+Name
+  While an axis is SERVO (M212 = 1), the three settings boxes are the PWM
+  map. Stepper axes keep the old meaning of those same boxes.
+
+Inputs
+  Pulses/deg box, servo only: microseconds of PWM per degree. Typical 10.00.
+    2000 µs across about 191° of horn is about 10 µs per degree.
+  Home off box, servo only: PWM microseconds at 0 degrees. Typical 1500.
+  Rot deg box, servo only: full horn travel in degrees. The slider is
+    ± half of that. 191° is ±95.5°.
+  DIR: CW (default) or CCW.
+  HOME button and the joint HOME button.
+  G0 H button.
+
+Outputs
+  Pulse at angle A:
+    CW:  zeroUs + A * usPerDeg
+    CCW: zeroUs - A * usPerDeg
+  The pulse is clamped to 500..2500 µs.
+  CW negative end of travel is toward 500 µs, middle is the home-off pulse,
+  positive end is toward 2500 µs.
+  CCW negative end is toward 2500 µs, middle is the home-off pulse,
+  positive end is toward 500 µs.
+  Slider and its number box use ± (Rot deg / 2). 0° is the middle.
+  HOME sends G0 to 0°. That pulse is the home-off value (typically 1500).
+  G0 H sends the angle whose pulse is exactly 500 µs (CW) or 2500 µs (CCW).
+  M212 is sent before M92, M216, and M91.
+  Until that M92, the scale is 10 µs/deg. The stepper pulses/deg number
+  is not used as microseconds, so arming the servo does not slam the horn.
+  M216 on a servo axis stores the zero pulse and clears the stepper work
+  offset, so the G-code word stays the angle.
+  M92 on a servo axis is microseconds per degree.
+  M91 on a servo axis is the full travel used by the slider.
+  Stepper M92, M216, M91, G28, and DIR for a step axis are unchanged.
+
+Pass
+  Servo, CW, us/deg 10, home off 1500: angle 0 is 1500 µs.
+  Angle -100 is 500 µs. Angle +100 is 2500 µs.
+  CCW with the same numbers: angle -100 is 2500 µs, angle +100 is 500 µs.
+  Rot deg 191 sets the slider to ±95.5°.
+  HOME on a servo does not G28. G0 H does not send the home-off angle.
+  A stepper axis still homes and still uses steps per degree.
+
+Fail
+  Servo pulse stays on the old -135/0/+135 = 500/1500/2500 line.
+  HOME on a servo runs G28. G0 H on a servo goes to the home offset.
+  CCW still treats 500 µs as the negative end.
+  Switching MODE overwrites the stepper pulses/deg or home offset.
+
+Out of scope
+  Changing the 50 Hz frame. A servo switch seek. Remapping stepper travel.

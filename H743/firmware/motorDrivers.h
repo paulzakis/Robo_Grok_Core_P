@@ -213,6 +213,8 @@ typedef struct MotorStructure {
 	boolean MotorInstalled;
 	int32_t MODE; /* MtrDriver=0, PulseCounter=1 */
 	int32_t DriveMode; /* M212: 0=Stepper STEP+DIR, 1=Servo PWM on DIR */
+	float ServoZeroUs; /* M216 while servo: PWM microseconds at 0 degrees */
+	uint8_t ServoScaleValid; /* 1 after M92 while servo: PulsesPerUnit is µs/deg */
 	boolean SendStepViaCanbus;
 	boolean SubstituteAxisArgWithArgE;
 	int32_t POSITION;

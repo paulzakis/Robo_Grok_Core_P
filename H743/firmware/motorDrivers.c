@@ -2672,10 +2672,23 @@ static void servo_set_machine(int axis, float machineUnits)
 	if (!axis_is_servo(motor))
 		return;
 	workDeg = machineUnits + AxisWorkShift(axis);
-	/* -135..+135 spans 500..2500 µs. 0 degrees is 1500 µs. */
-	pulseUs = 1500.0f + (workDeg * (1000.0f / 135.0f));
-	if (pulseUs < 500.0f) pulseUs = 500.0f; /* servo minimum */
-	if (pulseUs > 2500.0f) pulseUs = 2500.0f; /* servo maximum */
+	/* M92 is µs per degree, M216 is the pulse at 0°, M94 flips the sign.
+	   CW: negative angle shortens the pulse. CCW: negative angle lengthens it. */
+	{
+		float usPerDeg;
+		float zeroUs;
+		float pulseSign;
+
+		usPerDeg = motor->PulsesPerUnit;
+		/* Stepper pulses/deg must not become µs/deg at the M212 edge. */
+		if ((motor->ServoScaleValid == 0) || (usPerDeg < 0.01f)) usPerDeg = 10.0f;
+		zeroUs = motor->ServoZeroUs;
+		if (zeroUs < 500.0f) zeroUs = 1500.0f; /* M216 not set */
+		pulseSign = (motor->Direction.InvertDefault == YES) ? -1.0f : 1.0f;
+		pulseUs = zeroUs + (pulseSign * workDeg * usPerDeg);
+	}
+	if (pulseUs < 500.0f) pulseUs = 500.0f; /* servo electrical minimum */
+	if (pulseUs > 2500.0f) pulseUs = 2500.0f; /* servo electrical maximum */
 	if ((servoPwmOn[axis] != 0u) && (motor->Timer.TIMx != 0))
 		motor->Timer.TIMx->CCR2 = (uint32_t)(pulseUs + 0.5f);
 	if (motor->PulsesPerUnit > 0.0f)
@@ -5188,6 +5201,8 @@ void InitializeMotorParameters(void)
 			Motors[i].AxisType = LINEAR;
 		Motors[i].MotorInstalled = TRUE;
 		Motors[i].DriveMode = 0; /* Stepper STEP+DIR until M212 */
+		Motors[i].ServoZeroUs = 1500.0f; /* servo 0 degrees until M216 */
+		Motors[i].ServoScaleValid = 0; /* stepper PPU is not µs/deg */
 		Motors[i].DIRECTION = 1;
 		Motors[i].PulsesPerUnit = 100.0f;
 		Motors[i].UnitsPerPulse = 1.0f / 100.0f;

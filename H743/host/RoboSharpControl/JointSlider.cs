@@ -118,6 +118,46 @@ namespace RoboSharpControl
 			liveLabel.Text = string.Format(CultureInfo.InvariantCulture, "act {0:0.0}°", deg);
 		}
 
+		/* Expand, clamp the thumb, then shrink. ValueCommitted must not fire. */
+		public void SetRange(float minDeg, float maxDeg)
+		{
+			int barMin;
+			int barMax;
+			decimal boxMin;
+			decimal boxMax;
+			decimal shown;
+			if (maxDeg <= minDeg)
+				maxDeg = minDeg + 0.1f;
+			barMin = (int)Math.Round(minDeg * 10.0);
+			barMax = (int)Math.Round(maxDeg * 10.0);
+			if (barMax <= barMin)
+				barMax = barMin + 1;
+			boxMin = (decimal)barMin / 10.0m;
+			boxMax = (decimal)barMax / 10.0m;
+			syncing = true;
+			if (box.Minimum > boxMin)
+				box.Minimum = boxMin;
+			if (box.Maximum < boxMax)
+				box.Maximum = boxMax;
+			if (bar.Minimum > barMin)
+				bar.Minimum = barMin;
+			if (bar.Maximum < barMax)
+				bar.Maximum = barMax;
+			shown = box.Value;
+			if (shown < boxMin)
+				shown = boxMin;
+			if (shown > boxMax)
+				shown = boxMax;
+			box.Value = shown;
+			bar.Value = Clamp(bar, (int)Math.Round((double)shown * 10.0));
+			box.Minimum = boxMin;
+			box.Maximum = boxMax;
+			bar.Minimum = barMin;
+			bar.Maximum = barMax;
+			bar.Value = Clamp(bar, (int)Math.Round((double)shown * 10.0));
+			syncing = false;
+		}
+
 		public void Nudge(float deltaDeg)
 		{
 			ValueDeg = ValueDeg + deltaDeg;

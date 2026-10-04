@@ -110,11 +110,14 @@ static void apply_axis_mcode(int code)
 			M->MaximumTravelInUnits = v;
 			UpdateAxisLimitAndRates(M);
 			break;
-		case 92: /* pulses per unit */
+		case 92: /* stepper: pulses per unit. servo: microseconds per degree */
 			if (v <= 0.0f)
 				break;
 			M->PulsesPerUnit = v;
+			M->ServoScaleValid = (M->DriveMode != 0) ? 1 : 0;
 			UpdateAxisLimitAndRates(M);
+			if (M->DriveMode != 0)
+				break; /* µs/deg must not rescale the stepper home offset */
 			if (M->PulsesPerUnit > 0.0f)
 				M->HomeHysteresisInUnits = (float)M->HomeHysteresisInPulses / M->PulsesPerUnit;
 			M->HomeDestinationInPulses = (int32_t)(M->HomeDestinationInUnits * M->PulsesPerUnit);
@@ -185,6 +188,7 @@ static void apply_axis_mcode(int code)
 			break;
 		case 212: /* 0=Stepper STEP+DIR, 1=Servo PWM on the DIR pin */
 			M->DriveMode = (v >= 0.5f) ? 1 : 0;
+			M->ServoScaleValid = 0; /* next M92 supplies µs/deg; ignore stepper PPU */
 			AxisApplyDriveMode(M);
 			break;
 		case 213: /* 0=not installed, 1=installed */
@@ -196,7 +200,16 @@ static void apply_axis_mcode(int code)
 		case 215: /* 0=home toward 0, 1=home away from zero */
 			M->HomingDirection = (v >= 0.5f) ? HOME_AWAY_FROM_ZERO : HOME_TOWARD_ZERO;
 			break;
-		case 216: /* home offset units; pulses stay 0 at switch */
+		case 216: /* stepper: home offset. servo: PWM µs at 0 degrees */
+			if (M->DriveMode != 0)
+			{
+				if (v < 500.0f) v = 500.0f; /* shortest hobby pulse */
+				if (v > 2500.0f) v = 2500.0f; /* longest hobby pulse */
+				M->ServoZeroUs = v;
+				M->HomeDestinationInUnits = 0.0f; /* G-code word stays the angle */
+				M->HomeDestinationInPulses = 0;
+				break;
+			}
 			M->HomeDestinationInUnits = v;
 			M->HomeDestinationInPulses = (int32_t)(v * M->PulsesPerUnit);
 			break;

@@ -15,7 +15,8 @@ Outputs
   Servo, control MCU only:
     DIR pin is that axis timer CH2, 50 Hz, high pulse 500 µs to 2500 µs.
     STEP pin is held low.
-    Work angle -135° = 500 µs, 0° = 1500 µs, +135° = 2500 µs, clamped.
+    Pulse map is FSD-servo-pwm-scale.txt (us/deg, zero pulse, travel, DIR).
+    The pulse is still clamped to 500..2500 µs.
     Stepper travel does not clip that angle. B and C are linear axes and
     still accept a negative servo angle.
     The pulse updates when the G0/G1 is accepted, including while another
@@ -28,13 +29,13 @@ Outputs
 
 Pass
   Idle M212 Y1 replies >SRV: with Y=1. DIR (PC7) is a 50 Hz pulse.
-  Command 0° is about 1500 µs, -135° about 500 µs, +135° about 2500 µs.
+  With the default servo map, 0° is the home-off pulse (1500 µs).
   A stepper axis still moves on pulse and direction after that.
   M212 Y0 restores Y to pulse and direction.
 
 Fail
   Servo axis still emits steps. A stepper move stops the servo pulse.
-  -135 / 0 / +135 are not 500 / 1500 / 2500 µs. G28 of a servo axis
+  The servo pulse ignores M92, M216, and DIR. G28 of a servo axis
   pulses STEP.
 
 Out of scope
