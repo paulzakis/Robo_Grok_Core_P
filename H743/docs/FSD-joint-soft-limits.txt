@@ -1,0 +1,29 @@
+FSD: joint soft limits M247 / M248 (RGC_013)
+
+Goal
+- A joint may travel below its home angle. Example: Z homes and reads 0
+  (M216 Z0), then may go from -180 to +180 degrees.
+
+Before
+- AxisClampTargetUnits kept every stepper target inside 0..M91 machine units
+  from the home switch, so after G28 nothing below the M216 angle was allowed.
+
+Commands
+- M247 X..C : lowest allowed joint angle, work units (the same frame as the
+  G90 word and the slider: pulses/PPU + M216 + G54).
+- M248 X..C : highest allowed joint angle, work units.
+- Limits are on for an axis only while M248 > M247. Send M247 Z0 M248 Z0 to
+  turn them off; the 0..M91 clamp from the switch comes back.
+- Power-up: both 0, so off. RAM only; the host sends them with the settings.
+
+Rules
+- Joint G0 and the IK joint clamp both go through AxisClampTargetUnits.
+- With limits on: machine target is clamped to
+  [M247 - shift, M248 - shift], shift = M216 + G54 + G92 + head offsets.
+- The home switch is not watched during normal moves. Going below the home
+  angle drives past the switch; only use it where the joint can mechanically
+  go there.
+
+Done when
+- M216 Z0, G28 Z, M247 Z-180, M248 Z180, then G0 Z-10 moves Z to -10 degrees
+  and the 743 pulse count goes negative.

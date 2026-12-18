@@ -272,6 +272,8 @@ typedef struct MotorStructure {
 	boolean SearchingForHomeSensor;
 	homingDirection_t HomingDirection;
 	float HomeDestinationInUnits; /* M216: G28 POSITION and G90 joint add */
+	float SoftMinWorkUnits; /* M247: lowest joint angle (work units). Off while Max <= Min */
+	float SoftMaxWorkUnits; /* M248: highest joint angle (work units) */
 	int32_t HomeDestinationInPulses;
 	int32_t HomeHysteresisInPulses;
 	float HomeHysteresisInUnits;

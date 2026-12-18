@@ -213,6 +213,12 @@ static void apply_axis_mcode(int code)
 			M->HomeDestinationInUnits = v;
 			M->HomeDestinationInPulses = (int32_t)(v * M->PulsesPerUnit);
 			break;
+		case 247: /* soft min joint angle, work units (may be below home) */
+			M->SoftMinWorkUnits = v;
+			break;
+		case 248: /* soft max joint angle, work units. Max <= Min turns limits off */
+			M->SoftMaxWorkUnits = v;
+			break;
 		case 217: /* jog increment, units */
 			if (v < 0.0f)
 				v = -v;
@@ -304,6 +310,8 @@ void M_Code_M213(void) { apply_axis_mcode(213); }
 void M_Code_M214(void) { apply_axis_mcode(214); }
 void M_Code_M215(void) { apply_axis_mcode(215); }
 void M_Code_M216(void) { apply_axis_mcode(216); }
+void M_Code_M247(void) { apply_axis_mcode(247); }
+void M_Code_M248(void) { apply_axis_mcode(248); }
 void M_Code_M665(void)
 {
 	float shoulderZ;
@@ -514,6 +522,8 @@ void ProcessMcode(void)
 	case 214: M_Code_M214(); break;
 	case 215: M_Code_M215(); break;
 	case 216: M_Code_M216(); break;
+	case 247: M_Code_M247(); break;
+	case 248: M_Code_M248(); break;
 	case 217: M_Code_M217(); break;
 	case 218: M_Code_M218(); break;
 	case 219: M_Code_M219(); break;

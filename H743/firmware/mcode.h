@@ -73,6 +73,8 @@ void M_Code_M213(void);
 void M_Code_M214(void);
 void M_Code_M215(void);
 void M_Code_M216(void);
+void M_Code_M247(void);
+void M_Code_M248(void);
 void M_Code_M217(void);
 void M_Code_M218(void);
 void M_Code_M219(void);

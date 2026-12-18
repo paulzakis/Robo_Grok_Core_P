@@ -190,6 +190,18 @@ float AxisClampTargetUnits(int axis, float target)
 
 	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
 		return target;
+	if (Motors[axis].SoftMaxWorkUnits > Motors[axis].SoftMinWorkUnits)
+	{
+		/* M247/M248 work-angle limits replace 0..M91 from the switch, so a
+		   joint may run below its home angle (G28 reads M216, e.g. 0). */
+		lo = Motors[axis].SoftMinWorkUnits - AxisWorkShift(axis);
+		hi = Motors[axis].SoftMaxWorkUnits - AxisWorkShift(axis);
+		if (target < lo)
+			target = lo;
+		if (target > hi)
+			target = hi;
+		return target;
+	}
 	travel = Motors[axis].MaximumTravelInUnits;
 	if (travel < 1.0f)
 		return target;
@@ -5207,6 +5219,8 @@ void InitializeMotorParameters(void)
 		Motors[i].PulsesPerUnit = 100.0f;
 		Motors[i].UnitsPerPulse = 1.0f / 100.0f;
 		Motors[i].MaximumTravelInUnits = 300.0f;
+		Motors[i].SoftMinWorkUnits = 0.0f; /* M247/M248 off until Max > Min */
+		Motors[i].SoftMaxWorkUnits = 0.0f;
 		Motors[i].RatesInUPS[AXIS_MIN] = 0.1f;
 		Motors[i].RatesInUPS[AXIS_MAX] = 500.0f;
 		Motors[i].RatesInUPS[NO_RAMP] = 5.0f;
