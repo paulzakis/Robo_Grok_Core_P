@@ -171,7 +171,7 @@ LcdVariableInfo MotionPulseTable[] = {
 	{ 0, "", FUNC_INT, 0, 0, 0 }
 };
 
-/* Page 7: same row on 743 and 407 — X_1 00000000 0000.000 [H1] [H2] */
+/* Page 7 (boot). 743: X_1 degrees, 407 pulses. 407: X_1 pulses, units. Then [H1] [H2] */
 LcdVariableInfo HomeSenseTable[] = {
 	{ (uint32_t)LcdTitleString, HB_STRING, FUNC_TITLE, COLOR_WHITE, COLOR_CYAN, 0 },
 	{ (uint32_t)1, "Ax_T", FUNC_MON_HDR, COLOR_WHITE, COLOR_YELLOW, 0 },

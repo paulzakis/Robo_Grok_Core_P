@@ -411,12 +411,35 @@ static void Format_MonHdr(uint8_t row, void *info, uint16_t *colorTable)
 	}
 	else
 	{
-		DrawString(COL_PULSE, PADDING, "743", colorTable[COLOR_YELLOW]);
-		DrawString(COL_UNITS, PADDING, "407", colorTable[COLOR_YELLOW]);
-		StoreDiagLine(row, "Ax_T", "743 407");
+		DrawString(COL_PULSE, PADDING, "743 DEG", colorTable[COLOR_YELLOW]);
+		DrawString(COL_UNITS, PADDING, "407 PLS", colorTable[COLOR_YELLOW]);
+		StoreDiagLine(row, "Ax_T", "743 DEG 407 PLS");
 	}
 	DrawString(HOME_BOX_H1_X, PADDING, "H1", colorTable[COLOR_YELLOW]);
 	DrawString(HOME_BOX_H2_X, PADDING, "H2", colorTable[COLOR_YELLOW]);
+}
+
+/* Joint angle, two decimals, right aligned to the 8-character pulse column.
+   Same number as >PO: (pulses/PPU + M216 + fixture). Linear axes are mm: 'm'. */
+static void fmt_work_units(char *buf, size_t n, int axis)
+{
+	char num[16];
+	float v = AxisWorkUnits(axis);
+	long hundredths;
+	int neg = 0;
+
+	if (v < 0.0f)
+	{
+		neg = 1;
+		v = -v;
+	}
+	hundredths = (long)(v * 100.0f + 0.5f);
+	if (hundredths == 0)
+		neg = 0; /* no "-0.00" */
+	snprintf(num, sizeof(num), "%s%ld.%02ld%s", neg ? "-" : "",
+		hundredths / 100, hundredths % 100,
+		(Motors[axis].AxisType == ROTARY) ? "" : "m");
+	snprintf(buf, n, "%8s", num);
 }
 
 static void Format_MonCount(uint8_t row, void *info, uint16_t *colorTable)
@@ -451,6 +474,7 @@ static void Format_MonCount(uint8_t row, void *info, uint16_t *colorTable)
 	else
 	{
 		int32_t c407 = CanMonCount((int)ax);
+		fmt_work_units(sCnt, sizeof(sCnt), (int)ax); /* 743 column in degrees, 407 in pulses */
 		if (c407 < 0)
 			snprintf(sUnits, sizeof(sUnits), "-%07ld", (long)(-c407));
 		else
