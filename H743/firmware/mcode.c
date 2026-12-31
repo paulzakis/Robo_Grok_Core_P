@@ -113,6 +113,8 @@ static void apply_axis_mcode(int code)
 		case 92: /* stepper: pulses per unit. servo: microseconds per degree */
 			if (v <= 0.0f)
 				break;
+			if (M->PulsesPerUnit != v)
+				HomeForget((int)(M - Motors));
 			M->PulsesPerUnit = v;
 			M->ServoScaleValid = (M->DriveMode != 0) ? 1 : 0;
 			UpdateAxisLimitAndRates(M);
@@ -127,6 +129,8 @@ static void apply_axis_mcode(int code)
 			apply_home_sense(&M->HomeSense, mode);
 			break;
 		case 94: /* DIR pin polarity: 0=normal, 1=inverted, 2=leave as-is */
+			if ((v < 1.5f) && ((v < 0.5f) != (M->Direction.InvertDefault == NO)))
+				HomeForget((int)(M - Motors));
 			if (v < 0.5f)
 				M->Direction.InvertDefault = NO;
 			else if (v < 1.5f)
@@ -198,6 +202,7 @@ static void apply_axis_mcode(int code)
 			M->AxisType = (v >= 0.5f) ? ROTARY : LINEAR;
 			break;
 		case 215: /* 0=home toward 0, 1=home away from zero */
+			HomeForget((int)(M - Motors));
 			M->HomingDirection = (v >= 0.5f) ? HOME_AWAY_FROM_ZERO : HOME_TOWARD_ZERO;
 			break;
 		case 216: /* stepper: home offset. servo: PWM µs at 0 degrees */

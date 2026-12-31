@@ -540,6 +540,7 @@ boolean HomingIsBusy(void); /* G28 sequence; parser holds later G-code */
 boolean MotionDriveIsBusy(void); /* TIM1/G28 only; not Cartesian cartRun */
 void MotionAbortRapidDecel(void); /* 0x08: keep pos, DECEL to vmin, then stop */
 void HomingBeginG28(void); /* G28: coarse-home canned sequence */
+void HomeForget(int axis); /* POSITION was rewritten: next G28 may not trust it */
 void HomeTroll_1kHz(void); /* watch home sensors while a seek/pop move runs */
 void loadMotorTimer(MotorStructure *M);
 void StartMove(void);

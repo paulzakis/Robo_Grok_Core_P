@@ -375,6 +375,7 @@ void G_Code_G928(void)
 			Motors[i].POSITION = (int32_t)(p + 0.5f);
 		else
 			Motors[i].POSITION = (int32_t)(p - 0.5f);
+		HomeForget(i);
 		Motors[i].Q_LastRequestedPositionInUnits = loc;
 		delta[i] = 0.0f - loc;
 		any = 1;

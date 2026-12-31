@@ -1203,8 +1203,10 @@ static uint32_t lptim2StallLastMs;    /* milliseconds at last CNT change */
 /* Per-axis G28 machine (spec 0..10). HOME speed (M205) hunts and pops;
    REHOME (M223) + M206 hysteresis is the repeatable pass.
    X and Y with both sensors (M235 1, and M98 0 or 1) then go on:
-   coarse H1 is ignored and the same hunt, pop-off and re-home run on H2,
-   further in the homing direction. Only that last trip is the home angle. */
+   H1 is ignored and the axis turns back to the first H2 mark on the side it
+   came from, pops off past it and re-homes onto it in the homing direction.
+   So home is never beyond H1, and the next G28 meets H1 after a short way.
+   H2 marks repeat along the travel; only that last trip is the home angle. */
 #define HOME_ST_IDLE         0
 #define HOME_ST_APPLY        1
 #define HOME_ST_REHOME_WAIT  2
@@ -1216,13 +1218,27 @@ static uint32_t lptim2StallLastMs;    /* milliseconds at last CNT change */
 #define HOME_ST_FINE_START   8
 #define HOME_ST_SEEK_WAIT    9
 #define HOME_ST_CHECK        10
+#define HOME_ST_FINE_OUT     11
+#define HOME_ST_BACK_START   12
+#define HOME_ST_BACK_WAIT    13
 
 /* H1 no longer stops the axis while H2 is hunted, so a dead H2 must not
-   let it run the whole M91 travel into the hard stop. */
+   let it run the whole M91 travel. */
 #define HOME_FINE_MAX_UNITS  15.0f
+
+/* X and Y: a hunt that starts beyond H1 would wind the cables right round.
+   After a finished G28 the axis knows where it is: it first moves back if it is
+   beyond home, and hunts only a little further than H1 should be. Before that
+   (power-up, aborted home) the hunt is cut off here. */
+#define HOME_BLIND_MAX_UNITS 150.0f
+#define HOME_KNOWN_MARGIN    10.0f
 
 static int homeState[MAX_NUMBER_OF_MOTORS];
 static uint32_t homeFine;     /* coarse is done: H2 is the sensor, H1 is ignored */
+static uint32_t homeOut;      /* fine hunt: moving away from H1 */
+static uint32_t homeKnown;    /* POSITION counts from a finished G28 */
+static float homeBackUnits[MAX_NUMBER_OF_MOTORS]; /* move back this far before the hunt */
+static float homeSeekMax[MAX_NUMBER_OF_MOTORS];   /* longest H1 hunt, 0 = M91 */
 static uint32_t homeAxes;     /* G28 selected, bit cleared when that axis finishes */
 static int homeHoldGcode;     /* 1 from G28 start until last axis idle */
 static uint32_t homeDeceling;
@@ -1310,6 +1326,7 @@ void MotionAbortRapidDecel(void)
 	homeSawTrip = 0;
 	homeRehomeSawOpen = 0;
 	homeFine = 0;
+	homeOut = 0;
 	homeSettleOn = 0;
 	homeAxis = -1;
 	homeReq = 0;
@@ -2156,6 +2173,12 @@ static void init_lptim1_axis1_shadow(void)
 
 #endif /* STM32H743xx LPTIM1 helpers */
 
+/* POSITION no longer counts from home: the next G28 is a blind one. */
+void HomeForget(int axis)
+{
+	homeKnown &= ~(1u << axis);
+}
+
 static void axis_load_logical_position(int axis, int32_t pulses, float units)
 {
 	MotorStructure *M;
@@ -2163,6 +2186,7 @@ static void axis_load_logical_position(int axis, int32_t pulses, float units)
 	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
 		return;
 	M = &Motors[axis];
+	HomeForget(axis);
 	M->POSITION = pulses;
 	M->PULSES_TO_GO = 0;
 	M->PULSES_IN_MOVE = 0;
@@ -2193,6 +2217,7 @@ static void axis_apply_home_destination(int axis)
 		return;
 	M = &Motors[axis];
 	axis_load_logical_position(axis, 0, M->HomeDestinationInUnits);
+	homeKnown |= (1u << axis);
 }
 
 #if defined(STM32H743xx)
@@ -2456,6 +2481,7 @@ void InitMotionTimers(void)
 		homeSawTrip = 0;
 		homeRehomeSawOpen = 0;
 		homeFine = 0;
+		homeOut = 0;
 		homeSettleOn = 0;
 		homeAxis = -1;
 		homeReq = 0;
@@ -2498,6 +2524,7 @@ void InitMotionTimers(void)
 	homeSawTrip = 0;
 	homeRehomeSawOpen = 0;
 	homeFine = 0;
+	homeOut = 0;
 	homeSettleOn = 0;
 	homeAxis = -1;
 	homeReq = 0;
@@ -3863,6 +3890,7 @@ static void home_fail_axis(int axis, const char *msg)
 	homeSawTrip &= ~(1u << axis);
 	homeRehomeSawOpen &= ~(1u << axis);
 	homeFine &= ~(1u << axis);
+	homeOut &= ~(1u << axis);
 	homeSettleOn &= ~(1u << axis);
 	homeAxes &= ~(1u << axis);
 	homeState[axis] = HOME_ST_IDLE;
@@ -3896,6 +3924,14 @@ static void home_fail_unable(int axis)
 	{
 		snprintf(line, sizeof(line), "Fine home sensor (Home2) not found on %c axis",
 			Motors[axis].AxisLabel);
+		sendError(line);
+		home_fail_axis(axis, 0);
+		return;
+	}
+	if (homeSeekMax[axis] > 0.0f)
+	{
+		snprintf(line, sizeof(line), "Coarse home (Home1) not found on %c axis in %.0f. Is it past the sensor?",
+			Motors[axis].AxisLabel, (double)homeSeekMax[axis]);
 		sendError(line);
 		home_fail_axis(axis, 0);
 		return;
@@ -3985,6 +4021,7 @@ static void home_finish_ok(int axis)
 	homeSawTrip &= ~(1u << axis);
 	homeRehomeSawOpen &= ~(1u << axis);
 	homeFine &= ~(1u << axis);
+	homeOut &= ~(1u << axis);
 	homeSettleOn &= ~(1u << axis);
 	if (!home_any_busy() && (movePhase != MOVE_IDLE))
 		motion_stop(); /* leftover TIM1 from rehome; PULSES_IN_MOVE already 0 */
@@ -4017,7 +4054,11 @@ static float home_seek_delta(int axis)
 			fine = HOME_FINE_MAX_UNITS;
 		if (travel > fine)
 			travel = fine;
+		if (homeOut & (1u << axis))
+			travel = -travel; /* back to the side the axis came from */
 	}
+	else if ((homeSeekMax[axis] > 0.0f) && (travel > homeSeekMax[axis]))
+		travel = homeSeekMax[axis];
 	if (Motors[axis].HomingDirection == HOME_AWAY_FROM_ZERO)
 		return travel;
 	return -travel;
@@ -4031,6 +4072,8 @@ static float home_pop_delta(int axis)
 		Motors[axis].HomePopOffDistanceInUnits;
 	if (popOffDistance <= 0.0f)
 		popOffDistance = 5.0f; /* M233 / M234 not set */
+	if (homeState[axis] == HOME_ST_BACK_START)
+		popOffDistance = homeBackUnits[axis];
 	if (Motors[axis].HomingDirection == HOME_AWAY_FROM_ZERO)
 		return -popOffDistance;
 	return popOffDistance;
@@ -4579,8 +4622,53 @@ static void home_run_one_axis(int axis)
 		if (movePhase != MOVE_IDLE)
 			return;
 		homeFine |= (1u << axis); /* from here H1 is not looked at */
+		homeOut |= (1u << axis);
 		homeHysteresisOn &= ~(1u << axis);
 		homeRehomeSawOpen &= ~(1u << axis);
+		if (!home_start_axis_move(axis, 0, REHOMING))
+		{
+			home_fail_unable(axis);
+			return;
+		}
+		homeMoveArmed[axis] = 1;
+		homeState[axis] = HOME_ST_FINE_OUT;
+		return;
+
+	case HOME_ST_FINE_OUT:
+		if (!home_live_tripped(axis))
+			homeRehomeSawOpen |= (1u << axis); /* a mark lying over H1 itself does not count */
+		else if ((homeRehomeSawOpen & (1u << axis)) != 0u)
+		{
+			home_freeze_axis(axis);
+			homeOut &= ~(1u << axis);
+			homeRehomeSawOpen &= ~(1u << axis);
+			homeMoveArmed[axis] = 0;
+			homeState[axis] = HOME_ST_POP1_START; /* on past the mark, then back onto it */
+			return;
+		}
+		if (home_move_finished(axis))
+			home_fail_unable(axis);
+		return;
+
+	case HOME_ST_BACK_START: /* beyond home: back to the side H1 is hunted from */
+		if (movePhase != MOVE_IDLE)
+			return;
+		if (!home_start_axis_move(axis, 1, HOMING))
+		{
+			home_fail_axis(axis, 0);
+			return;
+		}
+		homeMoveArmed[axis] = 1;
+		homeState[axis] = HOME_ST_BACK_WAIT;
+		return;
+
+	case HOME_ST_BACK_WAIT:
+		if (!home_move_finished(axis))
+			return;
+		if (!home_pop_ready_to_sample(axis))
+			return;
+		homeMoveArmed[axis] = 0;
+		HomeForget(axis);
 		homeState[axis] = HOME_ST_CHECK;
 		return;
 
@@ -4611,6 +4699,7 @@ static void home_service_move_1ms(void)
 		else if ((milliseconds - lptim2StallLastMs) >= LPTIM2_STALL_MS)
 		{
 			sendError("LPTIM2 stall: no major pulses for 2s");
+			homeKnown = 0; /* steps went out uncounted */
 			MotionAbortRapidDecel();
 			return;
 		}
@@ -4740,6 +4829,43 @@ void HomeTroll_1kHz(void)
 	home_start_pending_seeks(); /* CHECK→SEEK this slice: start X+Y together */
 }
 
+/* X and Y: where the hunt starts and how far it may go. */
+static void home_plan_start(int axis)
+{
+	MotorStructure *M;
+	float beyond;
+	float finePop;
+
+	homeBackUnits[axis] = 0.0f;
+	homeSeekMax[axis] = 0.0f;
+	homeState[axis] = HOME_ST_CHECK; /* state 10 next slice */
+	if ((axis != (int)M_X) && (axis != (int)M_Y))
+		return;
+	M = &Motors[axis];
+	if (((homeKnown & (1u << axis)) == 0u) || (M->PulsesPerUnit <= 0.0f))
+	{
+		homeSeekMax[axis] = HOME_BLIND_MAX_UNITS;
+		return;
+	}
+	beyond = -(float)M->POSITION / M->PulsesPerUnit;
+	if (M->HomingDirection == HOME_AWAY_FROM_ZERO)
+		beyond = -beyond;
+	finePop = M->FineHomePopOffDistanceInUnits;
+	if (finePop <= 0.0f)
+		finePop = 5.0f;
+	homeSeekMax[axis] = HOME_FINE_MAX_UNITS + (2.0f * finePop) + HOME_KNOWN_MARGIN;
+	if (beyond > 0.0f)
+	{
+		homeBackUnits[axis] = beyond + ((M->HomePopOffDistanceInUnits > 0.0f) ?
+			M->HomePopOffDistanceInUnits : 5.0f);
+		homeSeekMax[axis] += homeBackUnits[axis] - beyond;
+		homeState[axis] = HOME_ST_BACK_START; /* still knows its place if stopped here */
+		return;
+	}
+	homeSeekMax[axis] -= beyond;
+	HomeForget(axis); /* until this G28 is finished */
+}
+
 void HomingBeginG28(void)
 {
 	int i;
@@ -4825,6 +4951,7 @@ void HomingBeginG28(void)
 	homeSawTrip = 0;
 	homeRehomeSawOpen = 0;
 	homeFine = 0;
+	homeOut = 0;
 	homeSettleOn = 0;
 	homeZeroMask = 0;
 	homeZeroPhase = 0;
@@ -4836,7 +4963,7 @@ void HomingBeginG28(void)
 		{
 			if (homeAxis < 0)
 				homeAxis = i;
-			homeState[i] = HOME_ST_CHECK; /* state 10 next slice */
+			home_plan_start(i);
 		}
 		else
 			homeState[i] = HOME_ST_IDLE;
@@ -5049,6 +5176,7 @@ void MotionService_1kHz(void)
 				else if ((milliseconds - lptim2StallLastMs) >= LPTIM2_STALL_MS)
 				{
 					sendError("LPTIM2 stall: no major pulses for 2s, move aborted");
+					homeKnown = 0; /* steps went out uncounted */
 					motionStopKeepPos = 1;
 					motion_stop();
 				}
