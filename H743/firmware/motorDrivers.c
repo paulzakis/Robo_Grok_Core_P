@@ -1201,7 +1201,10 @@ static uint32_t lptim2StallLastMs;    /* milliseconds at last CNT change */
 #endif
 
 /* Per-axis G28 machine (spec 0..10). HOME speed (M205) hunts and pops;
-   REHOME (M223) + M206 hysteresis is the repeatable pass. */
+   REHOME (M223) + M206 hysteresis is the repeatable pass.
+   X and Y with both sensors (M235 1, and M98 0 or 1) then go on:
+   coarse H1 is ignored and the same hunt, pop-off and re-home run on H2,
+   further in the homing direction. Only that last trip is the home angle. */
 #define HOME_ST_IDLE         0
 #define HOME_ST_APPLY        1
 #define HOME_ST_REHOME_WAIT  2
@@ -1210,10 +1213,16 @@ static uint32_t lptim2StallLastMs;    /* milliseconds at last CNT change */
 #define HOME_ST_POP2_START   5
 #define HOME_ST_POP1_WAIT    6
 #define HOME_ST_POP1_START   7
+#define HOME_ST_FINE_START   8
 #define HOME_ST_SEEK_WAIT    9
 #define HOME_ST_CHECK        10
 
+/* H1 no longer stops the axis while H2 is hunted, so a dead H2 must not
+   let it run the whole M91 travel into the hard stop. */
+#define HOME_FINE_MAX_UNITS  15.0f
+
 static int homeState[MAX_NUMBER_OF_MOTORS];
+static uint32_t homeFine;     /* coarse is done: H2 is the sensor, H1 is ignored */
 static uint32_t homeAxes;     /* G28 selected, bit cleared when that axis finishes */
 static int homeHoldGcode;     /* 1 from G28 start until last axis idle */
 static uint32_t homeDeceling;
@@ -1300,6 +1309,7 @@ void MotionAbortRapidDecel(void)
 	homeHysteresisOn = 0;
 	homeSawTrip = 0;
 	homeRehomeSawOpen = 0;
+	homeFine = 0;
 	homeSettleOn = 0;
 	homeAxis = -1;
 	homeReq = 0;
@@ -2445,6 +2455,7 @@ void InitMotionTimers(void)
 		homeHysteresisOn = 0;
 		homeSawTrip = 0;
 		homeRehomeSawOpen = 0;
+		homeFine = 0;
 		homeSettleOn = 0;
 		homeAxis = -1;
 		homeReq = 0;
@@ -2486,6 +2497,7 @@ void InitMotionTimers(void)
 	homeHysteresisOn = 0;
 	homeSawTrip = 0;
 	homeRehomeSawOpen = 0;
+	homeFine = 0;
 	homeSettleOn = 0;
 	homeAxis = -1;
 	homeReq = 0;
@@ -3779,24 +3791,55 @@ static void home_account_pulses_1ms(void)
 	}
 }
 
-/* Live Home1 GPIO, same pin and polarity as the LCD. Homing never uses a
-   cached State — other slices only read; they do not own this pin. */
+/* X and Y, and only when M235 says so: H2 may be enabled (M98) for the LCD
+   on an axis that has no fine sensor. */
+static int home_has_fine(int axis)
+{
+	return (((axis == (int)M_X) || (axis == (int)M_Y)) &&
+		(Motors[axis].FineHomeInstalled != FALSE) &&
+		(Motors[axis].FineHomeSense.Enabled != FALSE) &&
+		(Motors[axis].Timer.Home2 != PIN_UNDEFINED)) ? 1 : 0;
+}
+
+/* Live GPIO of the sensor being homed on (H1, or H2 in the fine stage), same
+   pin and polarity as the LCD. Homing never uses a cached State — other
+   slices only read; they do not own this pin. */
 static int home_live_tripped(int axis)
 {
 	MotorStructure *M;
+	const sensorStruct *sense;
+	pinType pin;
 	uint32_t high;
 
 	if ((axis < 0) || (axis >= (int)MAX_NUMBER_OF_MOTORS))
 		return 0;
 	M = &Motors[axis];
-	if (M->HomeSense.Enabled == FALSE)
+	if (homeFine & (1u << axis))
+	{
+		sense = &M->FineHomeSense;
+		pin = M->Timer.Home2;
+	}
+	else
+	{
+		sense = &M->HomeSense;
+		pin = M->Timer.Home1;
+	}
+	if (sense->Enabled == FALSE)
 		return 0;
-	if (M->Timer.Home1 == PIN_UNDEFINED)
+	if (pin == PIN_UNDEFINED)
 		return 0;
-	high = pinRead(M->Timer.Home1);
-	if (M->HomeSense.Polarity == ACTIVE_LOW)
+	high = pinRead(pin);
+	if (sense->Polarity == ACTIVE_LOW)
 		return (high == 0u) ? 1 : 0;
 	return (high != 0u) ? 1 : 0;
+}
+
+/* The hunt for H2 is short and has no H1 to stop it: re-home speed. */
+static rate_t home_axis_rate(int axis, int isPopOff, rate_t rate)
+{
+	if (!isPopOff && ((homeFine & (1u << axis)) != 0u))
+		return REHOMING;
+	return rate;
 }
 
 static void home_fail_axis(int axis, const char *msg)
@@ -3811,13 +3854,15 @@ static void home_fail_axis(int axis, const char *msg)
 	M->SearchingForHomeSensor = FALSE;
 	if (msg != 0)
 	{
-		snprintf(line, sizeof(line), msg, M->AxisLabel, M->HomePopOffDistanceInUnits);
+		snprintf(line, sizeof(line), msg, M->AxisLabel,
+			(homeFine & (1u << axis)) ? M->FineHomePopOffDistanceInUnits : M->HomePopOffDistanceInUnits);
 		sendError(line);
 	}
 	homeDeceling &= ~(1u << axis);
 	homeHysteresisOn &= ~(1u << axis);
 	homeSawTrip &= ~(1u << axis);
 	homeRehomeSawOpen &= ~(1u << axis);
+	homeFine &= ~(1u << axis);
 	homeSettleOn &= ~(1u << axis);
 	homeAxes &= ~(1u << axis);
 	homeState[axis] = HOME_ST_IDLE;
@@ -3847,6 +3892,14 @@ static void home_fail_unable(int axis)
 	char line[96];
 	int32_t steps;
 
+	if (homeFine & (1u << axis))
+	{
+		snprintf(line, sizeof(line), "Fine home sensor (Home2) not found on %c axis",
+			Motors[axis].AxisLabel);
+		sendError(line);
+		home_fail_axis(axis, 0);
+		return;
+	}
 	steps = Motors[axis].MaximumTravelInPulses;
 	if (steps < 1)
 		steps = Motors[axis].PULSES_IN_MOVE;
@@ -3901,7 +3954,7 @@ static int home_start_axis_move(int axis, int isPopOff, rate_t rate)
 			trgoHz = (float)tim1ClkHz /
 				((float)(pscCruise + 1u) * (float)(TIM1_ARR_VAL + 1u));
 		}
-		pulsesPerSecond = (uint32_t)(M->RatesInUPS[rate] * M->PulsesPerUnit);
+		pulsesPerSecond = (uint32_t)(M->RatesInUPS[home_axis_rate(axis, isPopOff, rate)] * M->PulsesPerUnit);
 		if (pulsesPerSecond < 1u)
 			pulsesPerSecond = 1u;
 		ticks = (uint32_t)(trgoHz / (float)pulsesPerSecond + 0.5f);
@@ -3931,6 +3984,7 @@ static void home_finish_ok(int axis)
 	homeHysteresisOn &= ~(1u << axis);
 	homeSawTrip &= ~(1u << axis);
 	homeRehomeSawOpen &= ~(1u << axis);
+	homeFine &= ~(1u << axis);
 	homeSettleOn &= ~(1u << axis);
 	if (!home_any_busy() && (movePhase != MOVE_IDLE))
 		motion_stop(); /* leftover TIM1 from rehome; PULSES_IN_MOVE already 0 */
@@ -3949,10 +4003,21 @@ static void home_finish_ok(int axis)
 static float home_seek_delta(int axis)
 {
 	float travel;
+	float fine;
 
 	travel = Motors[axis].MaximumTravelInUnits;
 	if (travel < 1.0f)
 		travel = 300.0f;
+	if (homeFine & (1u << axis))
+	{
+		fine = home_pop_delta(axis) * 3.0f; /* a re-home starts up to 2 pop-offs away */
+		if (fine < 0.0f)
+			fine = -fine;
+		if (fine < HOME_FINE_MAX_UNITS)
+			fine = HOME_FINE_MAX_UNITS;
+		if (travel > fine)
+			travel = fine;
+	}
 	if (Motors[axis].HomingDirection == HOME_AWAY_FROM_ZERO)
 		return travel;
 	return -travel;
@@ -3962,9 +4027,10 @@ static float home_pop_delta(int axis)
 {
 	float popOffDistance;
 
-	popOffDistance = Motors[axis].HomePopOffDistanceInUnits;
+	popOffDistance = (homeFine & (1u << axis)) ? Motors[axis].FineHomePopOffDistanceInUnits :
+		Motors[axis].HomePopOffDistanceInUnits;
 	if (popOffDistance <= 0.0f)
-		popOffDistance = 5.0f; /* M233 not set */
+		popOffDistance = 5.0f; /* M233 / M234 not set */
 	if (Motors[axis].HomingDirection == HOME_AWAY_FROM_ZERO)
 		return -popOffDistance;
 	return popOffDistance;
@@ -4026,7 +4092,7 @@ static int home_group_move(uint32_t mask, int isPopOff, rate_t rate)
 		M->PULSES_TO_GO = (int32_t)pulsesAbs;
 		if (pulsesAbs == 0u)
 			continue;
-		pulsesPerSecond = M->RatesInUPS[rate] * M->PulsesPerUnit;
+		pulsesPerSecond = M->RatesInUPS[home_axis_rate(axis, isPopOff, rate)] * M->PulsesPerUnit;
 		if (pulsesPerSecond < 1.0f)
 			pulsesPerSecond = 1.0f;
 		if (pulsesPerSecond > maxPulsesPerSecond)
@@ -4056,7 +4122,7 @@ static int home_group_move(uint32_t mask, int isPopOff, rate_t rate)
 		pulsesAbs = (uint32_t)M->PULSES_IN_MOVE;
 		if ((mask & (1u << axis)) == 0u || (pulsesAbs == 0u))
 			continue;
-		pulsesPerSecond = M->RatesInUPS[rate] * M->PulsesPerUnit;
+		pulsesPerSecond = M->RatesInUPS[home_axis_rate(axis, isPopOff, rate)] * M->PulsesPerUnit;
 		if (pulsesPerSecond < 1.0f)
 			pulsesPerSecond = 1.0f;
 		ticks = (uint32_t)(trgo / pulsesPerSecond + 0.5f);
@@ -4497,7 +4563,25 @@ static void home_run_one_axis(int axis)
 		return;
 
 	case HOME_ST_APPLY:
+		if (home_has_fine(axis) && ((homeFine & (1u << axis)) == 0u))
+		{
+			home_freeze_axis(axis); /* on the coarse trip */
+			homeMoveArmed[axis] = 0;
+			homeState[axis] = HOME_ST_FINE_START;
+			return;
+		}
 		home_finish_ok(axis);
+		return;
+
+	case HOME_ST_FINE_START:
+		if (!home_any_other_pulses(axis) && (movePhase != MOVE_IDLE))
+			motion_stop();
+		if (movePhase != MOVE_IDLE)
+			return;
+		homeFine |= (1u << axis); /* from here H1 is not looked at */
+		homeHysteresisOn &= ~(1u << axis);
+		homeRehomeSawOpen &= ~(1u << axis);
+		homeState[axis] = HOME_ST_CHECK;
 		return;
 
 	default:
@@ -4740,6 +4824,7 @@ void HomingBeginG28(void)
 	homeHysteresisOn = 0;
 	homeSawTrip = 0;
 	homeRehomeSawOpen = 0;
+	homeFine = 0;
 	homeSettleOn = 0;
 	homeZeroMask = 0;
 	homeZeroPhase = 0;
@@ -5233,6 +5318,8 @@ void InitializeMotorParameters(void)
 		Motors[i].JogAccelerationConstant = 250.0f;
 		Motors[i].HomingDirection = HOME_TOWARD_ZERO;
 		Motors[i].HomePopOffDistanceInUnits = 5.0f;
+		Motors[i].FineHomePopOffDistanceInUnits = 5.0f;
+		Motors[i].FineHomeInstalled = FALSE; /* until M235: coarse only, as before */
 		Motors[i].HomeHysteresisInPulses = 10;
 		Motors[i].Direction.InvertDefault = NO;
 		Motors[i].HomeSense.Enabled = FALSE;

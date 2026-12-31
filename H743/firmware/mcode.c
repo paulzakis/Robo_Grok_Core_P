@@ -227,10 +227,18 @@ static void apply_axis_mcode(int code)
 		case 223: /* fine-home speed, units/s */
 			store_rate_ups(M, REHOMING, v);
 			break;
-		case 233: /* pop-off distance, units away from home before fine home */
+		case 233: /* pop-off distance from the coarse home sensor, units */
 			if (v < 0.0f)
 				v = -v;
 			M->HomePopOffDistanceInUnits = v;
+			break;
+		case 234: /* pop-off distance from the fine home sensor, units */
+			if (v < 0.0f)
+				v = -v;
+			M->FineHomePopOffDistanceInUnits = v;
+			break;
+		case 235: /* home sensors: 0=coarse only, 1=coarse and fine (X and Y) */
+			M->FineHomeInstalled = (v >= 0.5f) ? TRUE : FALSE;
 			break;
 		default:
 			break;
@@ -375,8 +383,8 @@ void M_Code_M230(void) { (void)WorkingCommand; }
 void M_Code_M231(void) { (void)WorkingCommand; }
 void M_Code_M232(void) { (void)WorkingCommand; }
 void M_Code_M233(void) { apply_axis_mcode(233); }
-void M_Code_M234(void) { (void)WorkingCommand; }
-void M_Code_M235(void) { (void)WorkingCommand; }
+void M_Code_M234(void) { apply_axis_mcode(234); }
+void M_Code_M235(void) { apply_axis_mcode(235); }
 void M_Code_M236(void) { (void)WorkingCommand; }
 void M_Code_M237(void) { (void)WorkingCommand; }
 void M_Code_M238(void) { (void)WorkingCommand; }

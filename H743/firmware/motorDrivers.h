@@ -277,7 +277,9 @@ typedef struct MotorStructure {
 	int32_t HomeDestinationInPulses;
 	int32_t HomeHysteresisInPulses;
 	float HomeHysteresisInUnits;
-	float HomePopOffDistanceInUnits;
+	float HomePopOffDistanceInUnits;     /* M233: off the coarse sensor */
+	float FineHomePopOffDistanceInUnits; /* M234: off the fine sensor */
+	boolean FineHomeInstalled;           /* M235: 1 = coarse and fine sensor, 0 = coarse only */
 	boolean HasBeenHomed;
 	boolean HasBeenHomed_BlockedMsgSent;
 	boolean HomingFailed;
